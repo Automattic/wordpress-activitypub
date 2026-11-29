@@ -29,7 +29,6 @@ class Create {
 	 */
 	public static function init() {
 		\add_action( 'activitypub_handled_inbox_create', array( self::class, 'handle_create' ), 10, 3 );
-		\add_filter( 'activitypub_validate_object', array( self::class, 'validate_object' ), 10, 3 );
 		\add_action( 'post_activitypub_add_to_outbox', array( self::class, 'maybe_unbury' ), 10, 2 );
 	}
 
@@ -130,6 +129,8 @@ class Create {
 
 	/**
 	 * Validate the object.
+	 *
+	 * @deprecated unreleased Inbox_Activity validates incoming documents.
 	 *
 	 * @param bool             $valid   The validation state.
 	 * @param string           $param   The object parameter.

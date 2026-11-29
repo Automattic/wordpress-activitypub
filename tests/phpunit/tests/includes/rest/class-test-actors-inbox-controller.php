@@ -110,6 +110,39 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 	}
 
 	/**
+	 * A delivery can address only the actor in the matched URL.
+	 */
+	public function test_inbox_recipient_comes_from_the_path() {
+		$body = array(
+			'id'     => 'https://remote.example/offer',
+			'type'   => 'Offer',
+			'actor'  => 'https://remote.example/alice',
+			'object' => 'https://remote.example/item',
+		);
+
+		$recipients = array();
+		$received   = static function ( $data, $recipient ) use ( &$recipients ) {
+			$recipients[] = (int) $recipient;
+		};
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\add_action( 'activitypub_inbox_offer', $received, 10, 2 );
+		foreach ( array( false, true ) as $collision ) {
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/actors/' . self::$user_id . '/inbox' );
+			if ( $collision ) {
+				$body['user_id'] = self::$editor_id;
+			}
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $body ) );
+			$request->set_body_params( array( 'user_id' => self::$editor_id ) );
+			$response = \rest_do_request( $request );
+			$this->assertSame( $collision ? 400 : 202, $response->get_status() );
+		}
+		$this->assertSame( array( self::$user_id ), $recipients );
+		\remove_action( 'activitypub_inbox_offer', $received );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+	}
+
+	/**
 	 * Test missing attribute.
 	 */
 	public function test_missing_attribute() {

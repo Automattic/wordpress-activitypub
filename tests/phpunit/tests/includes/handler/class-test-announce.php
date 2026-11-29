@@ -195,6 +195,36 @@ class Test_Announce extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * An origin-authentic activity must also meet its own type's schema.
+	 */
+	public function test_announced_create_with_invalid_object_does_not_reach_handlers() {
+		$url      = 'https://remote.example/create';
+		$fetch    = static function ( $pre, $id ) use ( $url ) {
+			if ( $id !== $url ) {
+				return $pre;
+			}
+			return array(
+				'id'     => $url,
+				'actor'  => 'https://remote.example/alice',
+				'type'   => 'Create',
+				'object' => 'https://remote.example/post',
+			);
+		};
+		$announce = array(
+			'id'     => 'https://booster.example/announce',
+			'type'   => 'Announce',
+			'actor'  => 'https://booster.example/bob',
+			'to'     => 'as:Public',
+			'object' => $url,
+		);
+		$before   = \did_action( 'activitypub_inbox_create' );
+		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch );
+		$this->assertSame( $before, \did_action( 'activitypub_inbox_create' ) );
+	}
+
+	/**
 	 * An announced activity is relayed on the hook the inbox uses for its type, a request is not relayed.
 	 *
 	 * Loops over every activity type, so a new type is checked as well.
@@ -214,12 +244,28 @@ class Test_Announce extends \WP_UnitTestCase {
 					return $pre;
 				}
 
-				return array(
+				$activity = array(
 					'id'     => $activity_url,
 					'type'   => $type,
 					'actor'  => 'https://example.com/user',
 					'object' => $this->post_permalink,
 				);
+				if ( 'Create' === $type ) {
+					$activity['object'] = array(
+						'id'      => $this->post_permalink,
+						'content' => 'A relayed post.',
+					);
+				} elseif ( \in_array( $type, array( 'Accept', 'Reject' ), true ) ) {
+					$activity['object'] = array(
+						'id'     => 'https://example.com/follow',
+						'type'   => 'Follow',
+						'actor'  => $activity['actor'],
+						'object' => $this->post_permalink,
+					);
+				} elseif ( \str_ends_with( $type, 'Request' ) ) {
+					$activity['instrument'] = 'https://example.com/instrument';
+				}
+				return $activity;
 			};
 			\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
 

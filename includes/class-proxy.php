@@ -7,6 +7,8 @@
 
 namespace Activitypub;
 
+use Activitypub\Rest\Inbox_Activity;
+
 /**
  * The one way to get a remote ActivityPub object.
  *
@@ -33,6 +35,58 @@ namespace Activitypub;
  * @since 9.4.0
  */
 class Proxy {
+	/**
+	 * Resolve an Announce at the activity's own origin before handing it to local handlers.
+	 *
+	 * @param mixed $value The object of the Announce.
+	 * @return array|null Validated activity, or null when it cannot be relayed.
+	 */
+	public static function get_announced_activity( $value ) {
+		$url = object_to_id( $value );
+		if ( ! $url ) {
+			return null;
+		}
+
+		// Proxy drops the fragment on fetch. Compare that URL but let Proxy check the original ID.
+		$requested_url = \strip_fragment_from_url( $url );
+		$no_redirects  = static function ( $args, $fetch_url ) use ( $requested_url ) {
+			if ( $fetch_url === $requested_url ) {
+				$args['redirection'] = 0;
+			}
+			return $args;
+		};
+
+		// A cached or redirected response cannot establish which host served the activity.
+		\add_filter( 'http_request_args', $no_redirects, 10, 2 );
+		$activity = self::get( $url, array( 'cached' => false ) );
+		\remove_filter( 'http_request_args', $no_redirects, 10 );
+
+		if ( ! \is_array( $activity ) || ! is_activity( $activity ) ) {
+			return null;
+		}
+
+		// The proxy may re-fetch at a declared ID. Bind both the requested and final hosts to the actor.
+		if ( ! isset( $activity['id'] ) || '' === $activity['id'] ) {
+			$activity['id'] = $url;
+		}
+
+		if ( ! is_same_host( $url, $activity['actor'] ?? null ) || ! is_same_host( $activity['id'], $activity['actor'] ?? null ) ) {
+			return null;
+		}
+
+		$activity = Inbox_Activity::prepare( $activity );
+		if ( \is_wp_error( $activity ) || ! is_same_host( $activity['id'], $activity['actor'] ) || ! is_same_host( $url, $activity['actor'] ) ) {
+			return null;
+		}
+
+		// Only one relay level. Requests for consent must arrive in the owner's own inbox.
+		if ( 'Announce' === $activity['type'] || \str_ends_with( $activity['type'], 'Request' ) ) {
+			return null;
+		}
+
+		return $activity;
+	}
+
 	/**
 	 * Get a remote object.
 	 *

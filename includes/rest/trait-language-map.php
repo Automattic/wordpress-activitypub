@@ -108,7 +108,7 @@ trait Language_Map {
 		/* Check the *Map variant for a locale match. */
 		if ( \is_array( $map ) ) {
 			$resolved = $this->resolve_language_map( $map, $languages );
-			if ( $resolved ) {
+			if ( null !== $resolved ) {
 				return $resolved;
 			}
 		}
@@ -117,9 +117,13 @@ trait Language_Map {
 			return $value;
 		}
 
-		/* No base value and no language match: use first map entry. */
-		if ( \is_array( $map ) && ! empty( $map ) ) {
-			return \current( $map );
+		/* Use the first available translation when no preferred language matches. */
+		if ( \is_array( $map ) ) {
+			foreach ( $map as $translation ) {
+				if ( \is_string( $translation ) ) {
+					return $translation;
+				}
+			}
 		}
 
 		return null;
@@ -174,7 +178,7 @@ trait Language_Map {
 		}
 
 		foreach ( $languages as $lang ) {
-			if ( isset( $map[ $lang ] ) ) {
+			if ( \is_string( $map[ $lang ] ?? null ) ) {
 				return $map[ $lang ];
 			}
 		}

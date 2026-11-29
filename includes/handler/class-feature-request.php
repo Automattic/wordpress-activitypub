@@ -48,8 +48,6 @@ class Feature_Request {
 	public static function init() {
 		\add_action( 'activitypub_inbox_feature_request', array( self::class, 'handle_feature_request' ), 10, 4 );
 		\add_action( 'activitypub_rest_inbox_disallowed', array( self::class, 'handle_blocked_request' ), 10, 3 );
-
-		\add_filter( 'activitypub_validate_object', array( self::class, 'validate_object' ), 10, 3 );
 	}
 
 	/**
@@ -359,6 +357,8 @@ class Feature_Request {
 
 	/**
 	 * Validate the object on incoming FeatureRequest activities.
+	 *
+	 * @deprecated unreleased Inbox_Activity validates incoming documents.
 	 *
 	 * @param bool             $valid   The current validation state.
 	 * @param string           $param   The object parameter name.

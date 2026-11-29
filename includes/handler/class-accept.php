@@ -29,7 +29,6 @@ class Accept {
 	 */
 	public static function init() {
 		\add_action( 'activitypub_inbox_accept', array( self::class, 'handle_accept' ), 10, 2 );
-		\add_filter( 'activitypub_validate_object', array( self::class, 'validate_object' ), 10, 3 );
 	}
 
 	/**
@@ -194,6 +193,8 @@ class Accept {
 
 	/**
 	 * Validate the object.
+	 *
+	 * @deprecated unreleased Inbox_Activity validates incoming documents.
 	 *
 	 * @param bool             $valid   The validation state.
 	 * @param string           $param   The object parameter.

@@ -74,6 +74,7 @@ class Actors_Inbox_Controller extends Actors_Controller {
 					'methods'             => \WP_REST_Server::CREATABLE,
 					'callback'            => array( $this, 'create_item' ),
 					'permission_callback' => array( $this, 'verify_signature' ),
+					'validate_callback'   => array( Inbox_Activity::class, 'validate_request' ),
 					'args'                => array(
 						'user_id' => array(
 							'description'       => 'The ID of the actor.',
@@ -81,44 +82,7 @@ class Actors_Inbox_Controller extends Actors_Controller {
 							'required'          => true,
 							'validate_callback' => array( $this, 'validate_inbox_user_id' ),
 						),
-						'id'      => array(
-							'description' => 'The unique identifier for the activity.',
-							'type'        => 'string',
-							'format'      => 'uri',
-							'required'    => true,
-						),
-						'actor'   => array(
-							'description'       => 'The actor performing the activity.',
-							'type'              => 'string',
-							'required'          => true,
-							'sanitize_callback' => '\Activitypub\object_to_id',
-						),
-						'type'    => array(
-							'description'       => 'The type of the activity.',
-							'type'              => 'string',
-							'required'          => true,
-							'sanitize_callback' => 'sanitize_html_class',
-							'validate_callback' => static function ( $param ) {
-								// Reject values that sanitize to empty so dynamic hook names always have a suffix.
-								return '' !== \sanitize_html_class( (string) $param );
-							},
-						),
-						'object'  => array(
-							'description'       => 'The object of the activity.',
-							'required'          => true,
-							'sanitize_callback' => array( $this, 'localize_language_maps' ),
-							'validate_callback' => static function ( $param, $request, $key ) {
-								/**
-								 * Filter the ActivityPub object validation.
-								 *
-								 * @param bool             $validate The validation result.
-								 * @param array            $param    The object data.
-								 * @param \WP_REST_Request $request  The request object.
-								 * @param string           $key      The key.
-								 */
-								return \apply_filters( 'activitypub_validate_object', true, $param, $request, $key );
-							},
-						),
+						'object'  => array( 'validate_callback' => array( Inbox_Activity::class, 'validate_legacy_object' ) ),
 					),
 				),
 				'schema' => array( $this, 'get_item_schema' ),
@@ -158,11 +122,15 @@ class Actors_Inbox_Controller extends Actors_Controller {
 	 *
 	 * @since 9.1.0
 	 *
-	 * @param int $user_id The user ID.
+	 * @param int                   $user_id The user ID.
+	 * @param \WP_REST_Request|null $request Inbox request when called from the REST API.
 	 *
 	 * @return true|\WP_Error True if the user ID is valid, WP_Error otherwise.
 	 */
-	public function validate_inbox_user_id( $user_id ) {
+	public function validate_inbox_user_id( $user_id, $request = null ) {
+		if ( $request ) {
+			$user_id = $request->get_url_params()['user_id'] ?? $user_id;
+		}
 		if ( Actors::APPLICATION_USER_ID === (int) $user_id ) {
 			return true;
 		}
@@ -396,7 +364,7 @@ class Actors_Inbox_Controller extends Actors_Controller {
 	 * @return \WP_REST_Response|\WP_Error Response object or WP_Error.
 	 */
 	public function create_item( $request ) {
-		$user_id = $request->get_param( 'user_id' );
+		$user_id = $request->get_url_params()['user_id'] ?? $request->get_param( 'user_id' );
 
 		/*
 		 * Deliveries to the retired Application actor's inbox come from remote
@@ -411,7 +379,7 @@ class Actors_Inbox_Controller extends Actors_Controller {
 		}
 
 		$data = $request->get_json_params();
-		$type = camel_to_snake_case( $request->get_param( 'type' ) );
+		$type = camel_to_snake_case( $data['type'] );
 
 		/* @var Activity $activity Activity object.*/
 		$activity = Activity::init_from_array( $data );
