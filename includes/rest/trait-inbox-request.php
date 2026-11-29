@@ -1,6 +1,6 @@
 <?php
 /**
- * Incoming ActivityStreams documents.
+ * Shared REST callbacks for inbox deliveries.
  *
  * @package Activitypub
  */
@@ -14,7 +14,26 @@ use Activitypub\Schema\Registry;
  *
  * @since unreleased
  */
-class Inbox_Activity {
+trait Inbox_Request {
+	/**
+	 * Describe the POST endpoint shared by the actor inbox and the shared inbox.
+	 *
+	 * @param array $args Additional route arguments, such as the receiving actor's user_id.
+	 * @return array REST endpoint definition.
+	 */
+	protected function get_inbox_post_endpoint( $args = array() ) {
+		$args['object'] = array( 'validate_callback' => array( $this, 'validate_legacy_object' ) );
+
+		return array(
+			'methods'             => \WP_REST_Server::CREATABLE,
+			'callback'            => array( $this, 'create_item' ),
+			'permission_callback' => array( $this, 'verify_signature' ),
+			'validate_callback'   => array( $this, 'validate_inbox_request' ),
+			'args'                => $args,
+		);
+	}
+
+
 	/**
 	 * Let existing integrations veto an inbox object through the original REST argument.
 	 *
@@ -23,7 +42,7 @@ class Inbox_Activity {
 	 * @param string           $key     Argument name.
 	 * @return bool|\WP_Error
 	 */
-	public static function validate_legacy_object( $value, $request, $key ) {
+	public function validate_legacy_object( $value, $request, $key ) {
 		/**
 		 * Filters the ActivityPub object validation.
 		 *
@@ -44,7 +63,7 @@ class Inbox_Activity {
 	 * @param \WP_REST_Request $request The inbox request.
 	 * @return true|\WP_Error
 	 */
-	public static function validate_request( $request ) {
+	public function validate_inbox_request( $request ) {
 		$document = $request->get_json_params();
 		$activity = Registry::prepare( $document, true );
 		if ( \is_wp_error( $activity ) ) {
