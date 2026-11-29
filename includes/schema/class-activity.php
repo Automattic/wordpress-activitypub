@@ -42,6 +42,10 @@ class Activity extends Base_Object {
 	 * @return array|\WP_Error
 	 */
 	public function validate_and_sanitize( $document ) {
+		// The legacy inbox validators considered the literal string '0' an empty activity type.
+		if ( '0' === ( $document['type'] ?? null ) ) {
+			return new \WP_Error( 'rest_invalid_param', \__( 'The activity needs a valid type.', 'activitypub' ), array( 'status' => 400 ) );
+		}
 		if ( \is_string( $document['type'] ?? null ) ) {
 			$document['type'] = \sanitize_html_class( $document['type'] );
 		}

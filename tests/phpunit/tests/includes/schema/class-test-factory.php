@@ -173,6 +173,13 @@ class Test_Schema_Factory extends \WP_UnitTestCase {
 	public function activity_documents() {
 		$id = 'https://remote.example/object';
 		return array(
+			'zero activity type'           => array(
+				array(
+					'type'   => '0',
+					'object' => $id,
+				),
+				false,
+			),
 			'Arrive without object'        => array( array( 'type' => 'Arrive' ), true ),
 			'Follow without object'        => array( array( 'type' => 'Follow' ), false ),
 			'Undo reference'               => array(
