@@ -15,7 +15,9 @@ use Activitypub\Moderation;
 use Activitypub\Proxy;
 
 use function Activitypub\camel_to_snake_case;
+use function Activitypub\is_activity;
 use function Activitypub\is_activity_public;
+use function Activitypub\is_same_host;
 use function Activitypub\object_to_id;
 
 /**
@@ -59,8 +61,72 @@ class Announce {
 
 		self::maybe_save_announce( $announcement, $user_ids );
 
-		$object = Proxy::get_announced_activity( $announcement['object'] );
-		if ( ! $object ) {
+		$object_url = object_to_id( $announcement['object'] );
+
+		/*
+		 * The filter below recognizes the request by its URL, and `Proxy::get()` drops the
+		 * fragment before it fetches, so the comparison uses that form. The identifier itself
+		 * is passed on as it arrived, so the proxy still gets to refuse what it should refuse.
+		 */
+		$requested_url = \strip_fragment_from_url( $object_url );
+
+		// Force no redirects for this object's request only, so the requested host stays the authoritative origin.
+		$no_redirects = static function ( $args, $url ) use ( $requested_url ) {
+			if ( $url === $requested_url ) {
+				$args['redirection'] = 0;
+			}
+			return $args;
+		};
+
+		/*
+		 * Fetch the activity from its own id rather than the inline copy the Announce
+		 * carries: that copy is the announcer's, who is not necessarily the activity's
+		 * author. Redirects are forbidden (above) and the cache is bypassed so the
+		 * requested host is the authoritative origin — otherwise a redirect, or a
+		 * response cached from an earlier redirect-following fetch, could resolve to
+		 * attacker content while the host check below still saw the trusted host.
+		 */
+		\add_filter( 'http_request_args', $no_redirects, 10, 2 );
+		$object = Proxy::get( $object_url, array( 'cached' => false ) );
+		\remove_filter( 'http_request_args', $no_redirects, 10 );
+
+		if ( ! $object || \is_wp_error( $object ) || ! \is_array( $object ) ) {
+			return;
+		}
+
+		if ( ! is_activity( $object ) ) {
+			return;
+		}
+
+		// Only one level: an announced Announce is not handed on, so a chain of them ends here.
+		if ( 'Announce' === $object['type'] ) {
+			return;
+		}
+
+		/*
+		 * Only an actor's own server may vouch for an activity attributed to it, so the
+		 * host it was fetched from must equal its actor's host — the same key-host ==
+		 * actor-host binding verify_key_id() enforces for signed requests, generalised
+		 * to every relayed activity type.
+		 */
+		if ( ! is_same_host( $object_url, $object['actor'] ?? '' ) ) {
+			return;
+		}
+
+		/*
+		 * The requested URL is not always the host that answered: Proxy::get() re-fetches a
+		 * document from the id it declares when the two disagree, and returns the re-fetched copy.
+		 * Bind the actor to that id as well, which an authentic activity shares a host with.
+		 *
+		 * Only when the document declares one. The id is derived exactly as Proxy::get()
+		 * derives it, so the two cannot disagree about what counts as declared: whatever it treats
+		 * as id-less it returns as served, without re-fetching, and the origin check above is
+		 * already authoritative for those. Binding them here would drop relayed activities that
+		 * legitimately omit an id.
+		 */
+		$declared_id = isset( $object['id'] ) && \is_string( $object['id'] ) ? $object['id'] : '';
+
+		if ( '' !== $declared_id && ! is_same_host( $declared_id, $object['actor'] ?? '' ) ) {
 			return;
 		}
 
@@ -80,6 +146,11 @@ class Announce {
 		);
 
 		if ( ! $user_ids ) {
+			return;
+		}
+
+		// A request asks the owner of an object in their own inbox, an Announce of it asks nobody.
+		if ( \str_ends_with( $object['type'], 'Request' ) ) {
 			return;
 		}
 

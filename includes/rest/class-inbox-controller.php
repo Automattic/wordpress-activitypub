@@ -33,7 +33,7 @@ use function Activitypub\user_can_activitypub;
  */
 class Inbox_Controller extends \WP_REST_Controller {
 	use Verification;
-	use Inbox_Request;
+	use Activity_Validation;
 	use Language_Map;
 
 	/**
@@ -60,7 +60,15 @@ class Inbox_Controller extends \WP_REST_Controller {
 			$this->namespace,
 			'/' . $this->rest_base,
 			array(
-				$this->get_inbox_post_endpoint(),
+				array(
+					'methods'             => \WP_REST_Server::CREATABLE,
+					'callback'            => array( $this, 'create_item' ),
+					'permission_callback' => array( $this, 'verify_signature' ),
+					'validate_callback'   => array( $this, 'prepare_activity' ),
+					'args'                => array(
+						'object' => array( 'validate_callback' => array( $this, 'apply_legacy_object_validation_filter' ) ),
+					),
+				),
 				'schema' => array( $this, 'get_item_schema' ),
 			)
 		);

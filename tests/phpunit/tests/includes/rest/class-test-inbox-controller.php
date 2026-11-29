@@ -2530,11 +2530,10 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			'temporary' => true,
 		);
 
-		$select = static function ( $classes ) {
-			$classes['reading_offer'] = Reading_Offer_Schema::class;
-			return $classes;
+		$select = static function ( $schema, $document ) {
+			return 'ReadingOffer' === $document['type'] ? new Reading_Offer_Schema() : $schema;
 		};
-		\add_filter( 'activitypub_schema_classes', $select );
+		\add_filter( 'activitypub_schema', $select, 10, 2 );
 		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
 		\add_filter( 'activitypub_skip_inbox_storage', '__return_true' );
 		foreach ( array( '/inbox', '/actors/' . self::$user_id . '/inbox' ) as $path ) {
@@ -2577,6 +2576,6 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		}
 		\remove_filter( 'activitypub_skip_inbox_storage', '__return_true' );
 		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
-		\remove_filter( 'activitypub_schema_classes', $select );
+		\remove_filter( 'activitypub_schema', $select );
 	}
 }

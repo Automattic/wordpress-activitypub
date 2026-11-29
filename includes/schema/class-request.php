@@ -14,7 +14,7 @@ use function Activitypub\is_same_host;
  *
  * @since unreleased
  */
-class Request extends Activity {
+abstract class Request extends Activity {
 	/**
 	 * Describe the fields of this document.
 	 *

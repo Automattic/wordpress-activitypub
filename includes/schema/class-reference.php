@@ -19,12 +19,19 @@ final class Reference {
 		'pattern' => '^[Hh][Tt][Tt][Pp][Ss]?://[^/?#\s]+',
 	);
 
+	// An embedded object may name an ActivityStreams type alongside extension types.
+	const OBJECT_TYPE = array(
+		'type'     => array( 'string', 'array' ),
+		'minItems' => 1,
+		'items'    => array( 'type' => 'string' ),
+	);
+
 	const IDENTIFIED = array(
 		'type'       => 'object',
 		'required'   => array( 'id' ),
 		'properties' => array(
 			'id'   => self::URI,
-			'type' => array( 'type' => 'string' ),
+			'type' => self::OBJECT_TYPE,
 		),
 	);
 
@@ -44,10 +51,7 @@ final class Reference {
 	const OBJECT_ID = array(
 		'properties' => array(
 			'id'   => self::URI,
-			'type' => array(
-				'type'    => 'string',
-				'pattern' => '^(?!(?:Link|Mention)$)',
-			),
+			'type' => array( 'pattern' => '^(?!(?:Link|Mention)$)' ) + self::OBJECT_TYPE,
 		),
 	) + self::IDENTIFIED;
 

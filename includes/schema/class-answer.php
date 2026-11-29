@@ -12,7 +12,7 @@ namespace Activitypub\Schema;
  *
  * @since unreleased
  */
-class Answer extends Activity {
+abstract class Answer extends Activity {
 	/**
 	 * Describe the fields of this document.
 	 *

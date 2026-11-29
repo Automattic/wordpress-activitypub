@@ -41,11 +41,11 @@ class Activity extends Base_Object {
 	 * @param array $document Decoded activity.
 	 * @return array|\WP_Error
 	 */
-	public function prepare( $document ) {
+	public function validate_and_sanitize( $document ) {
 		if ( \is_string( $document['type'] ?? null ) ) {
 			$document['type'] = \sanitize_html_class( $document['type'] );
 		}
-		return parent::prepare( $document );
+		return parent::validate_and_sanitize( $document );
 	}
 
 	/**

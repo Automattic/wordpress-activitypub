@@ -1,6 +1,6 @@
 <?php
 /**
- * Example third-party activity schema used by the inbox and proxy tests.
+ * Example third-party activity schema used by the inbox tests.
  *
  * @package Activitypub
  */

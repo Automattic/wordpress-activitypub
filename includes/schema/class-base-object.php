@@ -56,7 +56,7 @@ class Base_Object {
 	 * @param array $document Decoded document.
 	 * @return array|\WP_Error
 	 */
-	public function prepare( $document ) {
+	public function validate_and_sanitize( $document ) {
 		foreach ( self::AUDIENCE as $key ) {
 			if ( \array_key_exists( $key, $document ) && ! ( \is_array( $document[ $key ] ) && \array_is_list( $document[ $key ] ) ) ) {
 				$document[ $key ] = array( $document[ $key ] );

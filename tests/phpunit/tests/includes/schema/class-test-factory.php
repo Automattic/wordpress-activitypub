@@ -7,14 +7,30 @@
 
 namespace Activitypub\Tests\Schema;
 
-use Activitypub\Schema\Registry;
+use Activitypub\Schema\Activity;
+use Activitypub\Schema\Base_Object;
+use Activitypub\Schema\Create;
+use Activitypub\Schema\Factory;
+use Activitypub\Schema\Mention;
+use Activitypub\Schema\Question;
+use Activitypub\Schema\Quote_Request;
 
 /**
  * Document-level validation and normalization.
  *
- * @coversDefaultClass \Activitypub\Schema\Registry
+ * @coversDefaultClass \Activitypub\Schema\Factory
  */
-class Test_Schema_Registry extends \WP_UnitTestCase {
+class Test_Schema_Factory extends \WP_UnitTestCase {
+	/**
+	 * Compound type names and types that inherit all their fields resolve by name.
+	 */
+	public function test_resolves_schema_classes_by_name() {
+		$this->assertInstanceOf( Quote_Request::class, Factory::get_schema( array( 'type' => 'QuoteRequest' ) ) );
+		$this->assertInstanceOf( Quote_Request::class, Factory::get_schema( array( 'type' => 'quote_request' ) ) );
+		$this->assertInstanceOf( Question::class, Factory::get_schema( array( 'type' => 'Question' ) ) );
+		$this->assertInstanceOf( Mention::class, Factory::get_schema( array( 'type' => 'Mention' ) ) );
+	}
+
 	/**
 	 * A valid non-activity can be prepared for storage without inbox-only fields.
 	 *
@@ -24,10 +40,26 @@ class Test_Schema_Registry extends \WP_UnitTestCase {
 	 * @param array $expected Fields in its storage representation.
 	 */
 	public function test_remote_object_storage( $document, $expected ) {
-		$result = Registry::prepare( $document );
+		$schema = Factory::get_schema( $document );
+		$this->assertInstanceOf( Base_Object::class, $schema );
+		$this->assertNotInstanceOf( Activity::class, $schema );
+		$result = $schema->validate_and_sanitize( $document );
 		$this->assertNotWPError( $result );
 		$this->assertSame( $expected, \array_intersect_key( $result, $expected ) );
-		$this->assertWPError( Registry::prepare( $document, true ) );
+	}
+
+	/**
+	 * Unknown types use the generic object or activity schema.
+	 */
+	public function test_unknown_document_types() {
+		$document = array( 'type' => 'CustomObject' );
+		$this->assertSame( Base_Object::class, \get_class( Factory::get_schema( $document ) ) );
+		$this->assertSame( Base_Object::class, \get_class( Factory::get_schema( array( 'type' => 'Answer' ) ) ) );
+		$this->assertSame( Base_Object::class, \get_class( Factory::get_schema( array( 'type' => 'Factory' ) ) ) );
+
+		$document['actor']  = 'https://remote.example/alice';
+		$document['object'] = 'https://remote.example/book';
+		$this->assertInstanceOf( Activity::class, Factory::get_schema( $document ) );
 	}
 
 	/**
@@ -81,28 +113,32 @@ class Test_Schema_Registry extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * The same Create rule and normalized result apply to delivery and ordinary storage.
+	 * A selected Create schema validates and sanitizes its document.
 	 */
 	public function test_create_has_one_storage_representation() {
 		$document = array(
 			'id'     => 'https://remote.example/create',
 			'type'   => 'Create',
-			'actor'  => array( 'id' => 'https://remote.example/alice' ),
+			'actor'  => array(
+				'id'   => 'https://remote.example/alice',
+				'type' => array( 'Person', 'vcard:Individual' ),
+			),
 			'object' => array(
 				'id'         => 'https://remote.example/note',
-				'type'       => 'Note',
+				'type'       => array( 'Note', 'prov:Entity' ),
 				'contentMap' => array( 'en' => 'Hello' ),
 			),
 		);
-		$stored   = Registry::prepare( $document );
+		$schema   = Factory::get_schema( $document );
+		$this->assertInstanceOf( Create::class, $schema );
+		$stored = $schema->validate_and_sanitize( $document );
 		$this->assertNotWPError( $stored );
 		$this->assertSame( $document['actor']['id'], $stored['actor'] );
 		$this->assertSame( 'Hello', $stored['object']['content'] );
-		$this->assertSame( $stored, Registry::prepare( $document, true ) );
+		$this->assertSame( $document['object']['type'], $stored['object']['type'] );
 
 		unset( $document['object']['contentMap'] );
-		$this->assertWPError( Registry::prepare( $document ) );
-		$this->assertWPError( Registry::prepare( $document, true ) );
+		$this->assertWPError( $schema->validate_and_sanitize( $document ) );
 	}
 
 	/**
@@ -118,7 +154,9 @@ class Test_Schema_Registry extends \WP_UnitTestCase {
 			'id'    => 'https://remote.example/activity',
 			'actor' => 'https://remote.example/actor',
 		);
-		$result    = Registry::prepare( $document, true );
+		$schema    = Factory::get_schema( $document );
+		$this->assertInstanceOf( Activity::class, $schema );
+		$result = $schema->validate_and_sanitize( $document );
 		if ( $valid ) {
 			$this->assertNotWPError( $result );
 		} else {

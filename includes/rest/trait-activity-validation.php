@@ -1,39 +1,21 @@
 <?php
 /**
- * Shared REST callbacks for inbox deliveries.
+ * REST callbacks for incoming activities.
  *
  * @package Activitypub
  */
 
 namespace Activitypub\Rest;
 
-use Activitypub\Schema\Registry;
+use Activitypub\Schema\Activity;
+use Activitypub\Schema\Factory;
 
 /**
- * Apply document validation to inbox REST requests.
+ * Prepare incoming activities for both inbox controllers.
  *
  * @since unreleased
  */
-trait Inbox_Request {
-	/**
-	 * Describe the POST endpoint shared by the actor inbox and the shared inbox.
-	 *
-	 * @param array $args Additional route arguments, such as the receiving actor's user_id.
-	 * @return array REST endpoint definition.
-	 */
-	protected function get_inbox_post_endpoint( $args = array() ) {
-		$args['object'] = array( 'validate_callback' => array( $this, 'validate_legacy_object' ) );
-
-		return array(
-			'methods'             => \WP_REST_Server::CREATABLE,
-			'callback'            => array( $this, 'create_item' ),
-			'permission_callback' => array( $this, 'verify_signature' ),
-			'validate_callback'   => array( $this, 'validate_inbox_request' ),
-			'args'                => $args,
-		);
-	}
-
-
+trait Activity_Validation {
 	/**
 	 * Let existing integrations veto an inbox object through the original REST argument.
 	 *
@@ -42,18 +24,18 @@ trait Inbox_Request {
 	 * @param string           $key     Argument name.
 	 * @return bool|\WP_Error
 	 */
-	public function validate_legacy_object( $value, $request, $key ) {
+	public function apply_legacy_object_validation_filter( $value, $request, $key ) {
 		/**
 		 * Filters the ActivityPub object validation.
 		 *
-		 * @deprecated unreleased Use activitypub_schema_classes.
+		 * @deprecated unreleased Use activitypub_schema.
 		 *
 		 * @param bool|\WP_Error   $valid   Validation result.
 		 * @param mixed            $value  Object from the incoming activity.
 		 * @param \WP_REST_Request $request Inbox request.
 		 * @param string           $key     Argument name.
 		 */
-		return \apply_filters_deprecated( 'activitypub_validate_object', array( true, $value, $request, $key ), 'unreleased', 'activitypub_schema_classes' );
+		return \apply_filters_deprecated( 'activitypub_validate_object', array( true, $value, $request, $key ), 'unreleased', 'activitypub_schema' );
 	}
 
 	/**
@@ -63,9 +45,17 @@ trait Inbox_Request {
 	 * @param \WP_REST_Request $request The inbox request.
 	 * @return true|\WP_Error
 	 */
-	public function validate_inbox_request( $request ) {
+	public function prepare_activity( $request ) {
 		$document = $request->get_json_params();
-		$activity = Registry::prepare( $document, true );
+		$schema   = Factory::get_schema( $document );
+		if ( \is_wp_error( $schema ) ) {
+			return $schema;
+		}
+		if ( ! $schema instanceof Activity ) {
+			return new \WP_Error( 'rest_invalid_param', \__( 'The inbox accepts activities.', 'activitypub' ), array( 'status' => 400 ) );
+		}
+
+		$activity = $schema->validate_and_sanitize( $document );
 		if ( \is_wp_error( $activity ) ) {
 			return $activity;
 		}

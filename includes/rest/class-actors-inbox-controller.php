@@ -28,7 +28,7 @@ use function Activitypub\object_to_id;
 class Actors_Inbox_Controller extends Actors_Controller {
 	use Collection;
 	use Event_Stream;
-	use Inbox_Request;
+	use Activity_Validation;
 	use Language_Map;
 
 	/**
@@ -71,15 +71,20 @@ class Actors_Inbox_Controller extends Actors_Controller {
 					),
 					'schema'              => array( $this, 'get_collection_schema' ),
 				),
-				$this->get_inbox_post_endpoint(
-					array(
+				array(
+					'methods'             => \WP_REST_Server::CREATABLE,
+					'callback'            => array( $this, 'create_item' ),
+					'permission_callback' => array( $this, 'verify_signature' ),
+					'validate_callback'   => array( $this, 'prepare_activity' ),
+					'args'                => array(
 						'user_id' => array(
 							'description'       => 'The ID of the actor.',
 							'type'              => 'integer',
 							'required'          => true,
 							'validate_callback' => array( $this, 'validate_inbox_user_id' ),
 						),
-					)
+						'object'  => array( 'validate_callback' => array( $this, 'apply_legacy_object_validation_filter' ) ),
+					),
 				),
 				'schema' => array( $this, 'get_item_schema' ),
 			)
