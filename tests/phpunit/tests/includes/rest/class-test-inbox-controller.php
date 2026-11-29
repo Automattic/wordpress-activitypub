@@ -11,6 +11,7 @@ use Activitypub\Collection\Actors;
 use Activitypub\Collection\Inbox as Inbox_Collection;
 use Activitypub\Collection\Remote_Posts;
 use Activitypub\Moderation;
+use Activitypub\Tests\Reading_Offer_Schema;
 
 /**
  * Test class for Activitypub Rest Inbox.
@@ -2513,10 +2514,12 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	 * Both inbox routes process the signed JSON through the selected schema once.
 	 */
 	public function test_inbox_schema_receives_only_json_and_normalizes_before_dispatch() {
+		require_once AP_TESTS_DIR . '/includes/class-reading-offer-schema.php';
+
 		$actor = 'https://remote.example/users/alice';
 		$body  = array(
 			'id'        => 'https://remote.example/offer',
-			'type'      => 'Offer',
+			'type'      => 'ReadingOffer',
 			'actor'     => array(
 				'id'   => $actor,
 				'type' => 'Image',
@@ -2527,33 +2530,17 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			'temporary' => true,
 		);
 
-		$calls  = array();
-		$select = static function ( $schema, $type ) use ( &$calls ) {
-			if ( 'Offer' === $type ) {
-				$calls[]                       = 'select';
-				$schema['required'][]          = 'label';
-				$schema['properties']['label'] = array( 'type' => 'string' );
-				$schema['validate_callback']   = static function ( $activity ) use ( &$calls ) {
-					$calls[] = 'validate';
-					return 'refuse' !== $activity['label'];
-				};
-				$schema['sanitize_callback']   = static function ( $activity ) use ( &$calls ) {
-					$calls[]             = 'sanitize';
-					$activity['label']   = \strtolower( $activity['label'] );
-					$activity['display'] = $activity['label'];
-					unset( $activity['temporary'] );
-					return $activity;
-				};
-			}
-			return $schema;
+		$select = static function ( $classes ) {
+			$classes['reading_offer'] = Reading_Offer_Schema::class;
+			return $classes;
 		};
-		\add_filter( 'activitypub_rest_activity_schema', $select, 10, 2 );
+		\add_filter( 'activitypub_schema_classes', $select );
 		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
 		\add_filter( 'activitypub_skip_inbox_storage', '__return_true' );
 		foreach ( array( '/inbox', '/actors/' . self::$user_id . '/inbox' ) as $path ) {
 			foreach ( array( null, 'refuse', 'ACCEPT' ) as $label ) {
-				$calls    = array();
-				$document = $body;
+				Reading_Offer_Schema::$calls = array();
+				$document                    = $body;
 				if ( null !== $label ) {
 					$document['label'] = $label;
 				}
@@ -2573,13 +2560,13 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 				$this->assertSame( $raw, $request->get_body() );
 				if ( null === $label ) {
 					$this->assertSame( 400, $response->get_status() );
-					$this->assertSame( array( 'select' ), $calls );
+					$this->assertSame( array( 'select' ), Reading_Offer_Schema::$calls );
 				} elseif ( 'refuse' === $label ) {
 					$this->assertSame( 400, $response->get_status() );
-					$this->assertSame( array( 'select', 'validate' ), $calls );
+					$this->assertSame( array( 'select', 'validate' ), Reading_Offer_Schema::$calls );
 				} else {
 					$this->assertSame( 202, $response->get_status() );
-					$this->assertSame( array( 'select', 'validate', 'sanitize' ), $calls );
+					$this->assertSame( array( 'select', 'validate', 'sanitize' ), Reading_Offer_Schema::$calls );
 					$this->assertSame( 'accept', $request->get_json_params()['label'] );
 					$this->assertSame( 'accept', $request->get_json_params()['display'] );
 					$this->assertArrayNotHasKey( 'temporary', $request->get_json_params() );
@@ -2590,6 +2577,6 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		}
 		\remove_filter( 'activitypub_skip_inbox_storage', '__return_true' );
 		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
-		\remove_filter( 'activitypub_rest_activity_schema', $select );
+		\remove_filter( 'activitypub_schema_classes', $select );
 	}
 }

@@ -9,6 +9,7 @@ namespace Activitypub\Tests;
 
 use Activitypub\Http;
 use Activitypub\Proxy;
+use Activitypub\Schema\Registry;
 
 /**
  * Test class for the Proxy class.
@@ -17,6 +18,40 @@ use Activitypub\Proxy;
  */
 class Test_Proxy extends \WP_UnitTestCase {
 	use Remote_Request_Stub;
+
+	/**
+	 * Registering a schema makes its activity eligible for relay with the same storage rules.
+	 */
+	public function test_registered_activity_is_prepared_for_relay() {
+		require_once AP_TESTS_DIR . '/includes/class-reading-offer-schema.php';
+		$document = array(
+			'id'        => 'https://remote.example/offer',
+			'actor'     => 'https://remote.example/alice',
+			'type'      => 'ReadingOffer',
+			'object'    => 'https://remote.example/book',
+			'label'     => 'ACCEPT',
+			'temporary' => true,
+		);
+		$register = static function ( $classes ) {
+			$classes['reading_offer'] = Reading_Offer_Schema::class;
+			return $classes;
+		};
+		$fetch    = static function () use ( $document ) {
+			return $document;
+		};
+		\add_filter( 'activitypub_schema_classes', $register );
+		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch );
+		$expected                    = Registry::prepare( $document, true );
+		Reading_Offer_Schema::$calls = array();
+		$relayed                     = Proxy::get_announced_activity( $document['id'] );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch );
+		\remove_filter( 'activitypub_schema_classes', $register );
+
+		$this->assertSame( $expected, $relayed );
+		$this->assertSame( 'accept', $relayed['display'] );
+		$this->assertArrayNotHasKey( 'temporary', $relayed );
+		$this->assertSame( array( 'select', 'validate', 'sanitize' ), Reading_Offer_Schema::$calls );
+	}
 
 	/**
 	 * Set up.

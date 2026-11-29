@@ -194,7 +194,7 @@ class Accept {
 	/**
 	 * Validate the object.
 	 *
-	 * @deprecated unreleased Inbox_Activity validates incoming documents.
+	 * @deprecated unreleased The activity schema validates incoming documents.
 	 *
 	 * @param bool             $valid   The validation state.
 	 * @param string           $param   The object parameter.

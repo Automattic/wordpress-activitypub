@@ -358,7 +358,7 @@ class Feature_Request {
 	/**
 	 * Validate the object on incoming FeatureRequest activities.
 	 *
-	 * @deprecated unreleased Inbox_Activity validates incoming documents.
+	 * @deprecated unreleased The activity schema validates incoming documents.
 	 *
 	 * @param bool             $valid   The current validation state.
 	 * @param string           $param   The object parameter name.

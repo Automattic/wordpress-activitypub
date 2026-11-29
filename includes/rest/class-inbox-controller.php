@@ -14,6 +14,7 @@ use Activitypub\Collection\Inbox;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Moderation;
 use Activitypub\Proxy;
+use Activitypub\Schema\Activity as Activity_Schema;
 
 use function Activitypub\camel_to_snake_case;
 use function Activitypub\extract_recipients_from_activity;
@@ -228,8 +229,7 @@ class Inbox_Controller extends \WP_REST_Controller {
 			return $this->add_additional_fields_schema( $this->schema );
 		}
 
-		$this->schema = Inbox_Activity::get_schema();
-		unset( $this->schema['validate_callback'], $this->schema['sanitize_callback'] );
+		$this->schema = ( new Activity_Schema() )->get_schema();
 
 		return $this->add_additional_fields_schema( $this->schema );
 	}

@@ -7,7 +7,8 @@
 
 namespace Activitypub;
 
-use Activitypub\Rest\Inbox_Activity;
+use Activitypub\Schema\Activity as Activity_Schema;
+use Activitypub\Schema\Registry;
 
 /**
  * The one way to get a remote ActivityPub object.
@@ -61,7 +62,11 @@ class Proxy {
 		$activity = self::get( $url, array( 'cached' => false ) );
 		\remove_filter( 'http_request_args', $no_redirects, 10 );
 
-		if ( ! \is_array( $activity ) || ! is_activity( $activity ) ) {
+		if ( ! \is_array( $activity ) || ! \is_string( $activity['type'] ?? null ) ) {
+			return null;
+		}
+		$schema = Registry::get( $activity['type'] );
+		if ( ! $schema instanceof Activity_Schema ) {
 			return null;
 		}
 
@@ -74,13 +79,14 @@ class Proxy {
 			return null;
 		}
 
-		$activity = Inbox_Activity::prepare( $activity );
+		$activity = $schema->prepare( $activity );
 		if ( \is_wp_error( $activity ) || ! is_same_host( $activity['id'], $activity['actor'] ) || ! is_same_host( $url, $activity['actor'] ) ) {
 			return null;
 		}
 
 		// Only one relay level. Requests for consent must arrive in the owner's own inbox.
-		if ( 'Announce' === $activity['type'] || \str_ends_with( $activity['type'], 'Request' ) ) {
+		$hook = camel_to_snake_case( $activity['type'] );
+		if ( 'announce' === $hook || \str_ends_with( $hook, 'request' ) ) {
 			return null;
 		}
 
