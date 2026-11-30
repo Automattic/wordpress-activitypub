@@ -118,15 +118,27 @@ const updateReadmeWithChangelog = ( version ) => {
 	// 1. Increase the header level by one (add one more #)
 	// 2. Remove the square brackets from the version numbers.
 	// 3. Remove PR numbers like [#123] from the ends of lines.
-	let formattedChangelog = releases
-		.map( ( entry ) => {
-			return entry.content
-				.replace( /### /g, '#### ' )
-				.replace( `## [${ entry.version }] - ${ entry.date }`, `### ${ entry.version } - ${ entry.date }` )
-				.replace( /\s+\[#\d+\]$/gm, '' )
-				.trim();
-		} )
-		.join( '\n\n' );
+	const formattedReleases = releases.map( ( entry ) => {
+		return entry.content
+			.replace( /### /g, '#### ' )
+			.replace( `## [${ entry.version }] - ${ entry.date }`, `### ${ entry.version } - ${ entry.date }` )
+			.replace( /\s+\[#\d+\]$/gm, '' )
+			.trim();
+	} );
+
+	const changelogFooter =
+		'See full Changelog on [GitHub](https://github.com/Automattic/wordpress-activitypub/blob/trunk/CHANGELOG.md).';
+
+	// WordPress.org truncates a Changelog section longer than 5,000 words, so drop the oldest releases until it fits.
+	const countWords = ( text ) => text.split( /\s+/ ).filter( Boolean ).length;
+	while (
+		formattedReleases.length > 1 &&
+		countWords( formattedReleases.join( ' ' ) ) + countWords( changelogFooter ) > 5000
+	) {
+		formattedReleases.pop();
+	}
+
+	let formattedChangelog = formattedReleases.join( '\n\n' );
 
 	// Find the changelog section in readme.txt
 	const changelogSectionRegex = /== Changelog ==([\s\S]*?)(?=== |$)/;
@@ -138,8 +150,7 @@ const updateReadmeWithChangelog = ( version ) => {
 	}
 
 	// At the bottom of the changelog section, add a link to the full changelog on GitHub.
-	formattedChangelog +=
-		'\n\nSee full Changelog on [GitHub](https://github.com/Automattic/wordpress-activitypub/blob/trunk/CHANGELOG.md).';
+	formattedChangelog += `\n\n${ changelogFooter }`;
 
 	// Update the readme.txt with the new changelog section
 	const updatedReadmeContent = readmeContent.replace(
@@ -149,7 +160,7 @@ const updateReadmeWithChangelog = ( version ) => {
 
 	fs.writeFileSync( 'readme.txt', updatedReadmeContent );
 	console.log(
-		`Updated readme.txt with changelog entries for version ${ version } and other entries from major version ${ majorVersion }`
+		`Updated readme.txt with changelog entries from ${ releases[ formattedReleases.length - 1 ].version } to ${ version }`
 	);
 };
 
