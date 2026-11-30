@@ -135,6 +135,56 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 	}
 
 	/**
+	 * Data provider for actors that cannot be read.
+	 *
+	 * @return array[] Test cases: [ actor ].
+	 */
+	public function data_unreadable_actor() {
+		return array(
+			'object without id' => array( array( 'type' => 'Person' ) ),
+			'empty object'      => array( new \stdClass() ),
+			'empty list'        => array( array() ),
+			'empty string'      => array( '' ),
+			'list without ids'  => array( array( array( 'type' => 'Person' ) ) ),
+		);
+	}
+
+	/**
+	 * A delivery whose actor cannot be read is rejected, whatever its type.
+	 *
+	 * @dataProvider data_unreadable_actor
+	 * @covers ::register_routes
+	 *
+	 * @param mixed $actor The actor value.
+	 */
+	public function test_unreadable_actor_is_rejected( $actor ) {
+		$types = array( 'Create', 'Update', 'Delete', 'Undo', 'Follow', 'Like', 'Announce', 'Accept', 'Reject', 'Move', 'QuoteRequest', 'FeatureRequest' );
+
+		foreach ( $types as $type ) {
+			$json = array(
+				'id'     => 'https://remote.example/activities/1',
+				'type'   => $type,
+				'actor'  => $actor,
+				'object' => array(
+					'id'      => 'https://other.example/notes/1',
+					'type'    => 'Note',
+					'content' => 'Hello',
+				),
+			);
+
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/users/1/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $json ) );
+
+			$response = \rest_do_request( $request );
+
+			// Some types check their object first, before the sender is checked.
+			$this->assertSame( 400, $response->get_status(), $type );
+			$this->assertContains( $response->get_data()['code'], array( 'activitypub_actor_without_id', 'rest_invalid_param' ), $type );
+		}
+	}
+
+	/**
 	 * An inbox activity that omits `actor` but is signed (e.g. Mastodon's FeatureRequest,
 	 * FEP-7aa9) must be accepted: the actor is backfilled from the signature keyId, the
 	 * activity is stored, and the handler can respond.

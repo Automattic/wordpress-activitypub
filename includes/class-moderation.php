@@ -607,6 +607,11 @@ class Moderation {
 		// Extract actor information.
 		$actor_id = object_to_id( $activity->get_actor() );
 
+		// Without a readable actor, neither the blocked actors nor their domains can be checked.
+		if ( ! $actor_id ) {
+			return true;
+		}
+
 		/*
 		 * Domains are checked before anything that goes to the network: the webfinger lookup
 		 * below and the actor check both issue requests, and a blocked domain must not be

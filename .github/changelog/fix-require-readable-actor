@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Incoming activities without a valid sender are now rejected.

@@ -76,6 +76,56 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	}
 
 	/**
+	 * Data provider for actors that cannot be read.
+	 *
+	 * @return array[] Test cases: [ actor ].
+	 */
+	public function data_unreadable_actor() {
+		return array(
+			'object without id' => array( array( 'type' => 'Person' ) ),
+			'empty object'      => array( new \stdClass() ),
+			'empty list'        => array( array() ),
+			'empty string'      => array( '' ),
+			'list without ids'  => array( array( array( 'type' => 'Person' ) ) ),
+		);
+	}
+
+	/**
+	 * A delivery whose actor cannot be read is rejected, whatever its type.
+	 *
+	 * @dataProvider data_unreadable_actor
+	 * @covers ::register_routes
+	 *
+	 * @param mixed $actor The actor value.
+	 */
+	public function test_unreadable_actor_is_rejected( $actor ) {
+		$types = array( 'Create', 'Update', 'Delete', 'Undo', 'Follow', 'Like', 'Announce', 'Accept', 'Reject', 'Move', 'QuoteRequest', 'FeatureRequest' );
+
+		foreach ( $types as $type ) {
+			$json = array(
+				'id'     => 'https://remote.example/activities/1',
+				'type'   => $type,
+				'actor'  => $actor,
+				'object' => array(
+					'id'      => 'https://other.example/notes/1',
+					'type'    => 'Note',
+					'content' => 'Hello',
+				),
+			);
+
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $json ) );
+
+			$response = \rest_do_request( $request );
+
+			// Some types check their object first, before the sender is checked.
+			$this->assertSame( 400, $response->get_status(), $type );
+			$this->assertContains( $response->get_data()['code'], array( 'activitypub_actor_without_id', 'rest_invalid_param' ), $type );
+		}
+	}
+
+	/**
 	 * Test create request global inbox.
 	 *
 	 * @covers ::create_item
@@ -302,8 +352,9 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	 * @param string $target   Where the activity points: `post`, `comment`, `remote comment`, `remote post` or `comment on remote post`.
 	 * @param string $property How it points there: `object`, `inReplyTo` or `quote`.
 	 * @param bool   $blocked  Whether the owner's block stops it.
+	 * @param bool   $as_object Whether an object names the target, by its id, with a url elsewhere.
 	 */
-	public function test_owner_block_stops_activity( $type, $target, $property, $blocked = true ) {
+	public function test_owner_block_stops_activity( $type, $target, $property, $blocked = true, $as_object = false ) {
 		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
 		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
 
@@ -346,6 +397,15 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 						'protocol'  => 'activitypub',
 					),
 				)
+			);
+		}
+
+		if ( $as_object ) {
+			// The block check has to find the target the way the handlers do: by its id, not its url.
+			$target_id = array(
+				'id'   => $target_id,
+				'type' => 'Image',
+				'url'  => 'https://elsewhere.example/file.jpg',
 			);
 		}
 
@@ -516,6 +576,10 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			'reply to a comment on a remote post' => array( 'Create', 'comment on remote post', 'inReplyTo' ),
 			'deleting its own reply'              => array( 'Delete', 'remote comment', 'object', false ),
 			'undoing its own reaction'            => array( 'Undo', 'remote comment', 'object', false ),
+			'like named by an object'             => array( 'Like', 'post', 'object', true, true ),
+			'reply named by an object'            => array( 'Create', 'post', 'inReplyTo', true, true ),
+			'quote named by an object'            => array( 'Create', 'post', 'quote', true, true ),
+			'quote request named by an object'    => array( 'QuoteRequest', 'post', 'object', true, true ),
 		);
 	}
 
