@@ -780,8 +780,7 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * A More between blocks cuts the summary, on and off the permalink. One inside another block cuts
-	 * only from WordPress 7.2 on, older versions would repeat the text, so it is dropped there.
+	 * The summary stops at the first More, off the permalink, on it and on its second page.
 	 *
 	 * @dataProvider more_block_data
 	 * @covers \Activitypub\generate_post_summary
@@ -800,6 +799,8 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 		$this->assertSame( $expected, \Activitypub\generate_post_summary( $post_id ) );
 		$this->go_to( \get_permalink( $post_id ) );
 		$this->assertSame( $expected, \Activitypub\generate_post_summary( $post_id ) );
+		$this->go_to( \add_query_arg( 'page', 2, \get_permalink( $post_id ) ) );
+		$this->assertSame( $expected, \Activitypub\generate_post_summary( $post_id ) );
 	}
 
 	/**
@@ -813,18 +814,18 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 		$more    = '<!-- wp:more {"customText":"Read on"} --><!--more Read on--><!-- /wp:more -->';
 		$columns = '<!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column">'
 			. $first . $more . $rest . '</div><!-- /wp:column --></div><!-- /wp:columns -->';
-		$cuts    = \is_wp_version_compatible( '7.2' ); // Core cuts inside a block without repeating the text.
 
 		return array(
 			'top level'      => array( $first . $more . $rest, 'First' ),
-			'columns'        => array( $columns, $cuts ? 'First' : 'First Rest' ),
-			'second marker'  => array( $columns . $more . $rest, $cuts ? 'First' : 'First Rest' ),
+			'columns'        => array( $columns, 'First Rest' ),
+			'second marker'  => array( $columns . $more . $rest, 'First Rest Rest' ),
 			'details'        => array(
 				'<!-- wp:details --><details class="wp-block-details"><summary>Title</summary>' . $first . $more . $rest . '</details><!-- /wp:details -->',
-				$cuts ? 'Title First' : 'Title First Rest',
+				'Title First',
 			),
-			'inside HTML'    => array( $first . '<!-- wp:html --><p>Code</p><!--more--><p>More</p><!-- /wp:html -->' . $rest, $cuts ? 'First Code' : 'First Code More Rest' ),
-			'first in group' => array( '<!-- wp:group --><div class="wp-block-group">' . $more . $rest . '</div><!-- /wp:group -->', $cuts ? '' : 'Rest' ),
+			'inside HTML'    => array( $first . '<!-- wp:html --><p>Code</p><!--more--><p>More</p><!-- /wp:html -->' . $rest, 'First Code' ),
+			'first in group' => array( '<!-- wp:group --><div class="wp-block-group">' . $more . $rest . '</div><!-- /wp:group -->', '' ),
+			'paginated'      => array( 'Page one<!--nextpage-->Intro<!--more-->Rest', 'Page one' ),
 		);
 	}
 

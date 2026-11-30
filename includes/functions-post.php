@@ -375,35 +375,32 @@ function generate_post_summary( $post, $length = 500 ) {
 	/*
 	 * Core ignores the more tag on the post's own permalink, where remote servers fetch the object
 	 * and the preview renders, so the summary would not match the one sent in the Create. The page
-	 * core reads is cut at the tag instead, while excerpt filters still get the full post.
+	 * core reads is cut at the tag instead, while excerpt filters still get the full post. Only the
+	 * first page is kept, the one the Create is built from.
 	 *
-	 * Before WordPress 7.2, only a More block between blocks or classic content (one block without
-	 * a name) cuts. A tag inside another block, nested or in its HTML, would leave that block open,
-	 * and core repeats its text once for each open block, so it is dropped. Core cuts itself where
-	 * `$more` is 0, so the page keeps no tag.
+	 * Core removes the More block delimiters before it cuts, otherwise the cut leaves a More block
+	 * open, and `excerpt_remove_blocks()` drops a Details block with a More block inside.
 	 *
-	 * WordPress 7.2 closes the open blocks without repeating the text (core ticket #66138), so it
-	 * cuts at every tag. Once it is the minimum version, only that cut is left.
+	 * A cut two blocks deep repeats the text before WordPress 7.2 (core ticket #66138), so such a
+	 * post is not cut.
 	 */
 	$more_tag     = '/<!--more(.*?)?-->/'; // Core's pattern, from `get_extended()`.
 	$teaser_pages = static function ( $pages, $current ) use ( $post, $more_tag ) {
-		if ( $current->ID !== $post->ID || ! \preg_match( $more_tag, $pages[0] ) ) {
+		if ( $current->ID !== $post->ID ) {
 			return $pages;
 		}
 
-		if ( \is_wp_version_compatible( '7.2' ) ) {
-			return array( \get_extended( $pages[0] )['main'] );
-		}
+		$page = \preg_replace( '/<!-- \/?wp:more(.*?) -->/', '', $pages[0] ); // Core's pattern, from `get_the_content()`.
 
-		$blocks = \parse_blocks( $pages[0] );
-		foreach ( $blocks as $index => $block ) {
-			if ( \in_array( $block['blockName'], array( null, 'core/more' ), true ) && \preg_match( $more_tag, $block['innerHTML'] ) ) {
-				return array( \preg_replace( $more_tag, '', \serialize_blocks( \array_slice( $blocks, 0, $index ) ) ) . \get_extended( $block['innerHTML'] )['main'] );
+		foreach ( \parse_blocks( $page ) as $block ) {
+			foreach ( $block['innerBlocks'] as $inner ) {
+				if ( \preg_match( $more_tag, \serialize_block( $inner ) ) ) {
+					return array( \preg_replace( $more_tag, '', $page ) );
+				}
 			}
 		}
 
-		$pages[0] = \preg_replace( $more_tag, '', $pages[0] );
-		return $pages;
+		return array( \get_extended( $page )['main'] );
 	};
 
 	$previous_post   = $GLOBALS['post'] ?? null;
