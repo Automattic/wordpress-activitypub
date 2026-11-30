@@ -134,6 +134,8 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 	 */
 	public function test_verify_signature_post_requires_signature() {
 		$request = new \WP_REST_Request( 'POST', '/activitypub/1.0/users/1/inbox' );
+		$request->set_header( 'Content-Type', 'application/activity+json' );
+		$request->set_body( \wp_json_encode( array( 'actor' => 'https://remote.example/users/alice' ) ) );
 
 		$result = $this->instance->verify_signature( $request );
 
@@ -330,6 +332,8 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
 
 		$request = new \WP_REST_Request( 'POST', '/activitypub/1.0/users/1/inbox' );
+		$request->set_header( 'Content-Type', 'application/activity+json' );
+		$request->set_body( \wp_json_encode( array( 'actor' => 'https://remote.example/users/alice' ) ) );
 
 		$this->assertTrue( $this->instance->verify_signature( $request ) );
 	}
@@ -419,7 +423,14 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 	public function test_verify_signature_delete_delivery_to_inbox_defers() {
 		$request = new \WP_REST_Request( 'POST', '/activitypub/1.0/actors/1/inbox' );
 		$request->set_header( 'Content-Type', 'application/activity+json' );
-		$request->set_body( \wp_json_encode( array( 'type' => 'Delete' ) ) );
+		$request->set_body(
+			\wp_json_encode(
+				array(
+					'type'  => 'Delete',
+					'actor' => 'https://remote.example/users/alice',
+				)
+			)
+		);
 
 		$this->assertTrue( $this->instance->verify_signature( $request ) );
 	}
@@ -977,43 +988,69 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * An actor that is present but has no id is rejected, as an object or already sanitized to null.
+	 * Data provider for deliveries without a readable actor.
 	 *
-	 * @covers ::verify_activity_id
+	 * @return array[] Test cases: [ actor, or the string 'missing' to leave it out ].
 	 */
-	public function test_verify_activity_id_rejects_actor_without_id() {
-		$method = new \ReflectionMethod( $this->instance, 'verify_activity_id' );
-		if ( \PHP_VERSION_ID < 80100 ) {
-			$method->setAccessible( true );
-		}
-
-		$actors = array(
-			array(
-				'type' => 'Person',
-				'url'  => 'https://remote.example/users/alice',
+	public function data_delivery_without_actor() {
+		return array(
+			'object without id' => array( array( 'type' => 'Person' ) ),
+			'object with a url' => array(
+				array(
+					'type' => 'Person',
+					'url'  => 'https://remote.example/users/alice',
+				),
 			),
-			null,
+			'empty list'        => array( array() ),
+			'list without ids'  => array( array( array( 'type' => 'Person' ) ) ),
+			'empty string'      => array( '' ),
+			'null'              => array( null ),
+			'missing'           => array( 'missing' ),
 		);
+	}
 
-		foreach ( $actors as $actor ) {
-			$request = new \WP_REST_Request( 'POST', '/activitypub/1.0/inbox' );
-			$request->set_header( 'Content-Type', 'application/json' );
-			$request->set_body(
-				\wp_json_encode(
-					array(
-						'type'  => 'Create',
-						'id'    => 'https://remote.example/activity/1',
-						'actor' => $actor,
-					)
-				)
-			);
-
-			$result = $method->invoke( $this->instance, $request );
-
-			$this->assertWPError( $result );
-			$this->assertEquals( 'activitypub_actor_without_id', $result->get_error_code() );
-			$this->assertEquals( 400, $result->get_error_data()['status'] );
+	/**
+	 * A delivery without a readable actor is rejected before anything else.
+	 *
+	 * The key binding would have nothing to bind, and the activity would take its actor from
+	 * its object. Runs ahead of the deferral, so a deferred delivery is rejected too.
+	 *
+	 * @dataProvider data_delivery_without_actor
+	 * @covers ::verify_signature
+	 *
+	 * @param mixed $actor The actor value, or 'missing'.
+	 */
+	public function test_verify_signature_rejects_delivery_without_actor( $actor ) {
+		$body = array(
+			'type' => 'Create',
+			'id'   => 'https://remote.example/activity/1',
+		);
+		if ( 'missing' !== $actor ) {
+			$body['actor'] = $actor;
 		}
+
+		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_body( \wp_json_encode( $body ) );
+
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		$result = $this->instance->verify_signature( $request );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+
+		$this->assertWPError( $result );
+		$this->assertEquals( 'activitypub_actor_without_id', $result->get_error_code() );
+		$this->assertEquals( 400, $result->get_error_data()['status'] );
+	}
+
+	/**
+	 * A read has no body and no actor, and still passes.
+	 *
+	 * @covers ::verify_signature
+	 */
+	public function test_verify_signature_lets_reads_without_actor_pass() {
+		$request = new \WP_REST_Request( 'GET', '/' . ACTIVITYPUB_REST_NAMESPACE . '/actors/1' );
+
+		$this->assertTrue( $this->instance->verify_signature( $request ) );
 	}
 
 	/**

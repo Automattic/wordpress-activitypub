@@ -56,6 +56,22 @@ trait Verification {
 		}
 
 		/*
+		 * A delivery has to name its sender: the key binding below compares the signer with the
+		 * actor. Core sanitizes the body before this runs, so an actor without an id arrives here
+		 * as nothing. Only reads (an authorized-fetch GET) come without a body.
+		 */
+		if (
+			! \in_array( $request->get_method(), array( 'GET', 'HEAD' ), true ) &&
+			! object_to_id( $request->get_json_params()['actor'] ?? null )
+		) {
+			return new \WP_Error(
+				'activitypub_actor_without_id',
+				\__( 'The activity actor has no id.', 'activitypub' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		/*
 		 * Runs before the deferral and before any key work: it costs a URL parse, while everything
 		 * below it can go to the network, either to fetch the signing key or, on the deferred
 		 * Delete path, to check the named object for a tombstone.
@@ -131,11 +147,9 @@ trait Verification {
 	 * the named object. A body that cannot even name itself consistently should not buy a request
 	 * to another host.
 	 *
-	 * Passes when the body carries no id or no actor. An authorized-fetch GET has neither, and on
-	 * the inbox routes core rejects a body missing either field before the permission callback
-	 * runs. Core also sanitizes before it, so the actor read here is already reduced to its id. An
-	 * actor that is present but has no id is rejected, because no check after this one could bind
-	 * it to the signing key.
+	 * Passes when the body carries no id or no actor. Only a read (an authorized-fetch GET) gets here
+	 * without an actor: {@see self::verify_signature()} rejects a delivery without a readable one
+	 * first, and core rejects one without an id.
 	 *
 	 * @since 9.3.0
 	 *
@@ -146,15 +160,6 @@ trait Verification {
 		$json  = $request->get_json_params();
 		$id    = isset( $json['id'] ) ? object_to_id( $json['id'] ) : null;
 		$actor = isset( $json['actor'] ) ? object_to_id( $json['actor'] ) : null;
-
-		// The sanitized actor is null when it has no id, so the key decides, not isset().
-		if ( \is_array( $json ) && \array_key_exists( 'actor', $json ) && ! $actor ) {
-			return new \WP_Error(
-				'activitypub_actor_without_id',
-				\__( 'The activity actor has no id.', 'activitypub' ),
-				array( 'status' => 400 )
-			);
-		}
 
 		if ( ! $id || ! $actor ) {
 			return true;
@@ -197,7 +202,10 @@ trait Verification {
 		$json  = $request->get_json_params();
 		$actor = isset( $json['actor'] ) ? object_to_id( $json['actor'] ) : null;
 
-		// A signed request without a body actor (e.g. an authorized-fetch GET) has nothing to bind.
+		/*
+		 * A signed request without a body actor (e.g. an authorized-fetch GET) has nothing to bind.
+		 * A delivery always has one, see verify_signature().
+		 */
 		if ( ! $actor ) {
 			return true;
 		}

@@ -1464,4 +1464,31 @@ class Test_Moderation extends \WP_UnitTestCase {
 		$this->assertTrue( Moderation::is_actor_blocked( $uri, $user_id ) );
 		$this->assertContains( $uri, Moderation::get_user_blocks( $user_id )['actors'] );
 	}
+
+	/**
+	 * An activity without a readable actor is blocked by any list that has entries.
+	 *
+	 * Neither the blocked actors nor their domains can be checked without one.
+	 *
+	 * @covers ::activity_is_blocked_for_user
+	 */
+	public function test_activity_without_actor_is_blocked() {
+		$activity = Activity::init_from_array(
+			array(
+				'id'     => 'https://remote.example/activities/1',
+				'type'   => 'Create',
+				'object' => array(
+					'id'      => 'https://remote.example/notes/1',
+					'type'    => 'Note',
+					'content' => 'Hello',
+				),
+			)
+		);
+
+		$this->assertFalse( Moderation::activity_is_blocked_for_user( $activity, $this->test_user_id ), 'Without blocks nothing is blocked.' );
+
+		Moderation::add_user_block( $this->test_user_id, 'domain', 'blocked.example' );
+
+		$this->assertTrue( Moderation::activity_is_blocked_for_user( $activity, $this->test_user_id ) );
+	}
 }

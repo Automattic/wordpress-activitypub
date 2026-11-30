@@ -572,6 +572,45 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that update() refuses an Update without an actor.
+	 *
+	 * Without an actor nothing ties the Update to the post's author, like in add().
+	 *
+	 * @covers ::update
+	 */
+	public function test_update_rejects_missing_actor() {
+		$activity = array(
+			'actor'  => 'https://example.com/users/testuser',
+			'object' => array(
+				'id'           => 'https://example.com/objects/owned-no-actor',
+				'type'         => 'Note',
+				'name'         => 'Original Title',
+				'content'      => '<p>Original content</p>',
+				'attributedTo' => 'https://example.com/users/testuser',
+			),
+		);
+
+		$original_post = Remote_Posts::add( $activity, 1 );
+		$this->assertInstanceOf( '\WP_Post', $original_post );
+
+		$result = Remote_Posts::update(
+			array(
+				'object' => array(
+					'id'      => 'https://example.com/objects/owned-no-actor',
+					'type'    => 'Note',
+					'name'    => 'Changed Title',
+					'content' => '<p>Changed content</p>',
+				),
+			),
+			1
+		);
+
+		$this->assertWPError( $result );
+		$this->assertEquals( 'activitypub_update_forbidden', $result->get_error_code() );
+		$this->assertEquals( 'Original Title', \get_post( $original_post->ID )->post_title, 'Post must be unchanged.' );
+	}
+
+	/**
 	 * Test updating a non-existent object.
 	 *
 	 * @covers ::update
