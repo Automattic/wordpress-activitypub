@@ -2947,7 +2947,7 @@ class Test_Post extends \WP_UnitTestCase {
 		\wp_set_post_terms( $post_id, array( $tag->term_id ), 'post_tag' );
 		\wp_set_post_terms( $post_id, array( $category->term_id ), 'category' );
 
-		$object = Post::transform( get_post( $post_id ) )->to_object();
+		$object = Post::transform( \get_post( $post_id ) )->to_object();
 		$tags   = $object->get_tag();
 
 		$this->assertNotEmpty( $tags );
@@ -2995,7 +2995,7 @@ class Test_Post extends \WP_UnitTestCase {
 		);
 
 		$categories = static function () use ( $post_id ) {
-			$tags = Post::transform( get_post( $post_id ) )->to_object()->get_tag();
+			$tags = Post::transform( \get_post( $post_id ) )->to_object()->get_tag();
 
 			return \array_column(
 				\array_filter(

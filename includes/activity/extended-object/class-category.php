@@ -28,13 +28,22 @@ use Activitypub\Activity\Base_Object;
  */
 class Category extends Base_Object {
 	/**
-	 * The JSON-LD context for the object.
+	 * The JSON-LD context for the object. `Category` and `broader` are defined inline too, because
+	 * the FEP-2fa1 context URL serves no JSON-LD yet (as in `Base_Object::JSON_LD_CONTEXT`).
 	 *
 	 * @var array
 	 */
 	const JSON_LD_CONTEXT = array(
 		'https://www.w3.org/ns/activitystreams',
 		'https://w3id.org/fep/2fa1',
+		array(
+			'skos'     => 'http://www.w3.org/2004/02/skos/core#',
+			'Category' => 'skos:Concept',
+			'broader'  => array(
+				'@id'   => 'skos:broader',
+				'@type' => '@id',
+			),
+		),
 	);
 
 	/**

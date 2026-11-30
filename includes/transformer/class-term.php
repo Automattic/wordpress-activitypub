@@ -28,7 +28,7 @@ class Term extends Base {
 	/**
 	 * Transforms the WP_Term object to its ActivityPub representation.
 	 *
-	 * @return Base_Object|Category The ActivityPub object.
+	 * @return Base_Object The ActivityPub object.
 	 */
 	public function to_object() {
 		if ( 'Category' === $this->get_type() ) {
@@ -93,14 +93,15 @@ class Term extends Base {
 	}
 
 	/**
-	 * Returns the name of the term as plain text.
+	 * Returns the name of the term as plain text, as ActivityStreams defines `name`.
 	 *
-	 * Term names are stored HTML-escaped (e.g. "Cars &amp; Boats").
+	 * Term names are stored HTML-escaped (e.g. "Cars &amp; Boats"): the entities are decoded and
+	 * tags are stripped, so a name never reaches a remote server as markup.
 	 *
 	 * @return string The term's name.
 	 */
 	public function get_name() {
-		return \wp_specialchars_decode( $this->item->name, ENT_QUOTES );
+		return \wp_strip_all_tags( \wp_specialchars_decode( $this->item->name, ENT_QUOTES ) );
 	}
 
 	/**
@@ -147,7 +148,7 @@ class Term extends Base {
 	 * Child transformers can override this method to extend the Category
 	 * with additional vocabulary terms, such as SKOS properties.
 	 *
-	 * @return Base_Object The Category.
+	 * @return Category The Category.
 	 */
 	protected function to_category() {
 		$category_object = new Category();

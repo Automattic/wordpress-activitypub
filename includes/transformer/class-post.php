@@ -540,20 +540,46 @@ class Post extends Base {
 			}
 		}
 
-		// The name core gives the default category on install, translated or not.
-		$uncategorized = array( \__( 'Uncategorized', 'default' ), 'Uncategorized' );
+		$default_category = (int) \get_option( 'default_category' );
 
 		foreach ( \get_the_category( $this->item->ID ) as $term ) {
-			if ( (int) \get_option( 'default_category' ) === (int) $term->term_id && \in_array( $term->name, $uncategorized, true ) ) {
+			if ( (int) $term->term_id === $default_category && $this->is_uncategorized( $term->name ) ) {
 				continue;
 			}
 
-			$tags[] = ( new Term( $term ) )->to_object()->to_array( false );
+			$transformer = Factory::get_transformer( $term );
+
+			if ( ! \is_wp_error( $transformer ) ) {
+				$tags[] = $transformer->to_object()->to_array( false );
+			}
 		}
 
 		$this->tags = \array_unique( $tags, SORT_REGULAR );
 
 		return $this->tags;
+	}
+
+	/**
+	 * Whether a name is the one core gives the default category on install: "Uncategorized", in
+	 * English or in the site's language (not the user's). The locale is only switched when needed.
+	 *
+	 * @param string $name The name of the category.
+	 *
+	 * @return bool True if it is the install name.
+	 */
+	private function is_uncategorized( $name ) {
+		if ( 'Uncategorized' === $name ) {
+			return true;
+		}
+
+		$switched      = \switch_to_locale( \get_locale() );
+		$uncategorized = \__( 'Uncategorized', 'default' );
+
+		if ( $switched ) {
+			\restore_previous_locale();
+		}
+
+		return $uncategorized === $name;
 	}
 
 	/**

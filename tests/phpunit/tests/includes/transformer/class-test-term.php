@@ -192,4 +192,22 @@ class Test_Term extends \WP_UnitTestCase {
 		$expected_broader = \add_query_arg( 'term_id', $parent->term_id, \home_url( '/' ) );
 		$this->assertEquals( $expected_broader, $object->get_broader() );
 	}
+
+	/**
+	 * A category name reaches remote servers as plain text, never as markup.
+	 *
+	 * @covers ::get_name
+	 */
+	public function test_category_name_is_escaped() {
+		$category = self::factory()->term->create_and_get(
+			array(
+				'taxonomy' => 'category',
+				'name'     => 'Cars & <b>Boats</b>',
+			)
+		);
+
+		$name = ( new Term( $category ) )->to_object()->get_name();
+
+		$this->assertSame( 'Cars & Boats', $name );
+	}
 }
