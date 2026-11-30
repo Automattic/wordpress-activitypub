@@ -39,6 +39,7 @@ The WordPress plugin largely follows ActivityPub's server-to-server specificatio
 ### Partially supported FEPs
 
 - [FEP-1b12: Group federation](https://codeberg.org/fediverse/fep/src/branch/main/fep/1b12/fep-1b12.md)
+- [FEP-2fa1: Federated Categories](https://codeberg.org/fediverse/fep/src/branch/main/fep/2fa1/fep-2fa1.md) (mapping to remote categories is not yet implemented)
 - [FEP-65ca: Common Client Configuration](https://codeberg.org/fediverse/fep/src/branch/main/fep/65ca/fep-65ca.md)
 - [FEP-7aa9: Featuring recommendations using a dedicated collection](https://codeberg.org/fediverse/fep/src/branch/main/fep/7aa9/fep-7aa9.md) (answers `FeatureRequest` with a `FeatureAuthorization`; the plugin does not publish featured collections of its own)
 - [FEP-ae0c: Fediverse Relay Protocols](https://codeberg.org/fediverse/fep/src/branch/main/fep/ae0c/fep-ae0c.md)
@@ -158,6 +159,10 @@ The context is included as `https://purl.archive.org/miscellany`.
 
 When a quoted author revokes a `QuoteAuthorization` by deleting the stamp, the plugin clears the stamp
 and sends an `Update` of the quote post, but does not forward the `Delete` to the post's audience.
+
+**[FEP-2fa1](https://codeberg.org/fediverse/fep/src/branch/main/fep/2fa1/fep-2fa1.md)**
+
+- `Object` - `Category` tags for WordPress categories, with `broader` for the parent category
 
 **[GoToSocial](https://gotosocial.org/ns)**
 

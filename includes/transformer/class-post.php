@@ -509,9 +509,13 @@ class Post extends Base {
 	/**
 	 * Returns a list of Tags, used in the Post.
 	 *
-	 * This includes Hash-Tags and Mentions.
+	 * This includes hashtags, mentions, and categories.
 	 *
-	 * @return array The list of Tags.
+	 * The default category is excluded while it still has the name WordPress gives it on
+	 * install ("Uncategorized"): then it says nothing about the post. A renamed default
+	 * category is used on purpose and federates like any other.
+	 *
+	 * @return array The list of tags.
 	 */
 	protected function get_tag() {
 		if ( false !== $this->tags ) {
@@ -536,9 +540,46 @@ class Post extends Base {
 			}
 		}
 
+		$default_category = (int) \get_option( 'default_category' );
+
+		foreach ( \get_the_category( $this->item->ID ) as $term ) {
+			if ( (int) $term->term_id === $default_category && $this->is_uncategorized( $term->name ) ) {
+				continue;
+			}
+
+			$transformer = Factory::get_transformer( $term );
+
+			if ( ! \is_wp_error( $transformer ) ) {
+				$tags[] = $transformer->to_object()->to_array( false );
+			}
+		}
+
 		$this->tags = \array_unique( $tags, SORT_REGULAR );
 
 		return $this->tags;
+	}
+
+	/**
+	 * Whether a name is the one core gives the default category on install: "Uncategorized", in
+	 * English or in the site's language (not the user's). The locale is only switched when needed.
+	 *
+	 * @param string $name The name of the category.
+	 *
+	 * @return bool True if it is the install name.
+	 */
+	private function is_uncategorized( $name ) {
+		if ( 'Uncategorized' === $name ) {
+			return true;
+		}
+
+		$switched      = \switch_to_locale( \get_locale() );
+		$uncategorized = \__( 'Uncategorized', 'default' );
+
+		if ( $switched ) {
+			\restore_previous_locale();
+		}
+
+		return $uncategorized === $name;
 	}
 
 	/**
