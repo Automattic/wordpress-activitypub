@@ -712,6 +712,30 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A membership plugin can replace the excerpt using a block anywhere in the saved post.
+	 *
+	 * @covers \Activitypub\generate_post_summary
+	 */
+	public function test_generate_post_summary_respects_excerpt_visibility_filter() {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content' => '<!-- wp:paragraph --><p>Intro.</p><!-- /wp:paragraph -->'
+					. '<!-- wp:more --><!--more--><!-- /wp:more -->'
+					. '<!-- wp:example/premium /-->',
+				'post_excerpt' => '',
+			)
+		);
+		$hide    = static function ( $excerpt, $post ) {
+			return \has_block( 'example/premium', $post ) ? 'Subscribers only.' : $excerpt;
+		};
+		\add_filter( 'get_the_excerpt', $hide, 20, 2 );
+		$summary = \Activitypub\generate_post_summary( $post_id );
+		\remove_filter( 'get_the_excerpt', $hide, 20 );
+
+		$this->assertSame( 'Subscribers only.', $summary );
+	}
+
+	/**
 	 * The summary stops at the more tag also on the post's own permalink, where core ignores the tag.
 	 *
 	 * @covers \Activitypub\generate_post_summary
@@ -732,39 +756,76 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * A more block between blocks cuts the summary, one inside another block does not.
+	 * Excerpt callbacks reading content from the loop see the same cutoff on the permalink.
 	 *
 	 * @covers \Activitypub\generate_post_summary
 	 */
-	public function test_generate_post_summary_more_block() {
-		$more = '<!-- wp:more --><!--more--><!-- /wp:more -->';
-		$post = self::factory()->post->create_and_get(
-			array(
-				'post_content' => '<!-- wp:paragraph --><p>Teaser</p><!-- /wp:paragraph -->' . $more . '<!-- wp:paragraph --><p>Rest</p><!-- /wp:paragraph -->',
-				'post_excerpt' => '',
-			)
-		);
-
-		$this->assertSame( 'Teaser', \Activitypub\generate_post_summary( $post ) );
-
+	public function test_generate_post_summary_loop_content_respects_more() {
 		$post_id = self::factory()->post->create(
 			array(
-				'post_content' => '<!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>Teaser</p><!-- /wp:paragraph -->' . $more . '<!-- wp:paragraph --><p>Rest</p><!-- /wp:paragraph --></div><!-- /wp:column --></div><!-- /wp:columns -->',
+				'post_content' => 'Intro<!--more-->After More',
+				'post_excerpt' => '',
+			)
+		);
+		$this->go_to( \get_permalink( $post_id ) );
+
+		$from_loop = static function () {
+			return \get_the_content();
+		};
+		\add_filter( 'get_the_excerpt', $from_loop, 20 );
+		$summary = \Activitypub\generate_post_summary( $post_id );
+		\remove_filter( 'get_the_excerpt', $from_loop, 20 );
+
+		$this->assertSame( 'Intro', $summary );
+	}
+
+	/**
+	 * A More between blocks cuts the summary, on and off the permalink. One inside another block cuts
+	 * only from WordPress 7.2 on, older versions would repeat the text, so it is dropped there.
+	 *
+	 * @dataProvider more_block_data
+	 * @covers \Activitypub\generate_post_summary
+	 *
+	 * @param string $content  Post markup.
+	 * @param string $expected The summary.
+	 */
+	public function test_generate_post_summary_more_block( $content, $expected ) {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content' => $content,
 				'post_excerpt' => '',
 			)
 		);
 
-		// Outside the permalink, where the Create is built, and on it, where the object is fetched.
-		$this->assertSame( 'Teaser Rest', \Activitypub\generate_post_summary( $post_id ) );
-
+		$this->assertSame( $expected, \Activitypub\generate_post_summary( $post_id ) );
 		$this->go_to( \get_permalink( $post_id ) );
+		$this->assertSame( $expected, \Activitypub\generate_post_summary( $post_id ) );
+	}
 
-		$this->assertSame( 'Teaser Rest', \Activitypub\generate_post_summary( $post_id ) );
+	/**
+	 * More markers in saved block content.
+	 *
+	 * @return array[]
+	 */
+	public function more_block_data() {
+		$first   = '<!-- wp:paragraph --><p>First</p><!-- /wp:paragraph -->';
+		$rest    = '<!-- wp:paragraph --><p>Rest</p><!-- /wp:paragraph -->';
+		$more    = '<!-- wp:more {"customText":"Read on"} --><!--more Read on--><!-- /wp:more -->';
+		$columns = '<!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column">'
+			. $first . $more . $rest . '</div><!-- /wp:column --></div><!-- /wp:columns -->';
+		$cuts    = \is_wp_version_compatible( '7.2' ); // Core cuts inside a block without repeating the text.
 
-		// A tag in the HTML of another block does not cut either.
-		$post->post_content = '<!-- wp:paragraph --><p>Teaser</p><!-- /wp:paragraph --><!-- wp:html --><p>Code</p><!--more--><!-- /wp:html --><!-- wp:paragraph --><p>Rest</p><!-- /wp:paragraph -->';
-
-		$this->assertSame( 'Teaser Code Rest', \Activitypub\generate_post_summary( $post ) );
+		return array(
+			'top level'      => array( $first . $more . $rest, 'First' ),
+			'columns'        => array( $columns, $cuts ? 'First' : 'First Rest' ),
+			'second marker'  => array( $columns . $more . $rest, $cuts ? 'First' : 'First Rest' ),
+			'details'        => array(
+				'<!-- wp:details --><details class="wp-block-details"><summary>Title</summary>' . $first . $more . $rest . '</details><!-- /wp:details -->',
+				$cuts ? 'Title First' : 'Title First Rest',
+			),
+			'inside HTML'    => array( $first . '<!-- wp:html --><p>Code</p><!--more--><p>More</p><!-- /wp:html -->' . $rest, $cuts ? 'First Code' : 'First Code More Rest' ),
+			'first in group' => array( '<!-- wp:group --><div class="wp-block-group">' . $more . $rest . '</div><!-- /wp:group -->', $cuts ? '' : 'Rest' ),
+		);
 	}
 
 	/**
