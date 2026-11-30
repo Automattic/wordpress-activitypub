@@ -169,7 +169,7 @@ function accept_prefers_activitypub( $accept ) {
  * Unlike an Accept header, see accept_prefers_activitypub(), a Content-Type names exactly one
  * media type.
  *
- * @since unreleased
+ * @since 9.5.0
  *
  * @param string|string[] $content_type The header value. An array when the header was sent more
  *                                      than once; the last value counts then.

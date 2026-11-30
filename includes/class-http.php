@@ -23,7 +23,7 @@ class Http {
 	 * collection that is only read for its `totalItems`. With the default of 1 MiB the remote
 	 * server decides how large the cached entry gets.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @var int
 	 */

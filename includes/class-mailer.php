@@ -526,7 +526,7 @@ class Mailer {
 	/**
 	 * Get the address a recipient's mails go to.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param int $user_id The recipient (or BLOG_USER_ID for the blog actor).
 	 *
@@ -547,7 +547,7 @@ class Mailer {
 	 *
 	 * Sent once per window, for the first mail that is not sent, see maybe_throttle_mail().
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string $email The recipient's address.
 	 * @param int    $limit How many notification mails an address can get in this window.
@@ -581,7 +581,7 @@ class Mailer {
 	 * New follower, direct message and mention notifications go through here and share one
 	 * allowance per address, whoever sends them.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string   $email        The recipient's address.
 	 * @param string   $subject      The subject.
@@ -611,7 +611,7 @@ class Mailer {
 	 * allowance. A mail counts even when sending it fails. The first mail that is not sent in a window sends the recipient a
 	 * notice instead, see send_limit_notice().
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string $bucket `mail` for new followers, direct messages and mentions, `comment_mail` for
 	 *                       replies and reactions.
@@ -737,7 +737,7 @@ class Mailer {
 	 * mail that is switched off does not reach this filter. The current user's own address is not
 	 * counted: WordPress drops it afterwards, for example when a post author approves a reply.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string[] $emails     The addresses the mail goes to.
 	 * @param int      $comment_id The comment ID.

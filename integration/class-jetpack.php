@@ -62,7 +62,7 @@ class Jetpack {
 	/**
 	 * Name the class of the VideoPress block, which is not the one WordPress generates for it.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string $block_class The class that tells that the block's own markup is in its output.
 	 * @param string $block_name  The block name.
@@ -76,7 +76,7 @@ class Jetpack {
 	/**
 	 * Add the media of the Jetpack and VideoPress blocks.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param array $media The media array grouped by type.
 	 * @param array $block The parsed block.

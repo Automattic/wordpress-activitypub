@@ -43,7 +43,7 @@ class Router {
 	 * the old value of the option. Without stored rules, WordPress builds them again on the next
 	 * request, after `init` has added the rules for the new value.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return void
 	 */

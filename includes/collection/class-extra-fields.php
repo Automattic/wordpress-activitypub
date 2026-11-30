@@ -23,7 +23,7 @@ class Extra_Fields {
 	/**
 	 * Get the extra fields for a user.
 	 *
-	 * @since unreleased Added the `$all_statuses` parameter; only published fields by default.
+	 * @since 9.5.0 Added the `$all_statuses` parameter; only published fields by default.
 	 *
 	 * @param int  $user_id      The user ID.
 	 * @param bool $all_statuses Optional. Whether to include drafts, pending, scheduled, private and

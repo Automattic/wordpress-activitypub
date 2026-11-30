@@ -18,7 +18,7 @@ namespace Activitypub;
  * for an allowance; a side effect that must happen only once claims its unit of work instead,
  * see `Scheduler\Statistics::send_monthly_email()`.
  *
- * @since unreleased
+ * @since 9.5.0
  */
 class Throttle {
 	/**

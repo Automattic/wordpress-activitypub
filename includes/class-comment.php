@@ -874,7 +874,7 @@ class Comment {
 	 * `pre_get_comments`, so the same list is asked here. The hook runs without the query, which
 	 * also leaves out the post types that hide their comments in the admin.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param int|\WP_Comment $comment The comment or its ID.
 	 *

@@ -252,7 +252,7 @@ class Migration {
 			self::migrate_oauth_token_keys();
 		}
 
-		if ( \version_compare( $version_from_db, 'unreleased', '<' ) ) {
+		if ( \version_compare( $version_from_db, '9.5.0', '<' ) ) {
 			// Files cached before may not be readable for the web server, they are downloaded again.
 			self::clear_remote_media_caches();
 
