@@ -381,8 +381,8 @@ function generate_post_summary( $post, $length = 500 ) {
 	 * Core removes the More block delimiters before it cuts, otherwise the cut leaves a More block
 	 * open, and `excerpt_remove_blocks()` drops a Details block with a More block inside.
 	 *
-	 * A cut two blocks deep repeats the text before WordPress 7.2 (core ticket #66138), so such a
-	 * post is not cut.
+	 * Before WordPress 7.2, a cut two blocks deep repeats the text (core ticket #66138). Such a post
+	 * is therefore not cut. Once the plugin requires 7.2, this check can be removed.
 	 */
 	$more_tag     = '/<!--more(.*?)?-->/'; // Core's pattern, from `get_extended()`.
 	$teaser_pages = static function ( $pages, $current ) use ( $post, $more_tag ) {
@@ -390,7 +390,11 @@ function generate_post_summary( $post, $length = 500 ) {
 			return $pages;
 		}
 
-		$page = \preg_replace( '/<!-- \/?wp:more(.*?) -->/', '', $pages[0] ); // Core's pattern, from `get_the_content()`.
+		if ( ! \preg_match( $more_tag, $pages[0] ) ) {
+			return array( $pages[0] );
+		}
+
+		$page = \preg_replace( '/<!-- \/?wp:more(?: \{.*?\})? -->/', '', $pages[0] ); // Only the More block's own delimiters.
 
 		foreach ( \parse_blocks( $page ) as $block ) {
 			foreach ( $block['innerBlocks'] as $inner ) {
