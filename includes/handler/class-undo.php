@@ -62,7 +62,6 @@ class Undo {
 				\is_wp_error( $result ) &&
 				'activitypub_inbox_item_not_found' === $result->get_error_code() &&
 				'Follow' === ( $activity['object']['type'] ?? '' ) &&
-				null !== $actor &&
 				object_to_id( $activity['object']['actor'] ?? '' ) === $actor
 			) {
 				$user_id = Actors::get_id_by_resource( object_to_id( $activity['object']['object'] ?? '' ) );
