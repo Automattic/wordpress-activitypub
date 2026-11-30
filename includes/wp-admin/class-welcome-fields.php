@@ -114,7 +114,7 @@ class Welcome_Fields {
 	 * Newcomers have no way of knowing their own address, so it gets a prominent
 	 * spot in the welcome header, next to a button that copies it.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return void
 	 */
@@ -172,7 +172,7 @@ class Welcome_Fields {
 	 * Which profiles exist depends on the actor mode, so both the blog and the current
 	 * user are asked whether they are enabled for ActivityPub at all.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return array[] List of handles, each with an `id`, `label`, `handle` and `copy_label` key.
 	 */

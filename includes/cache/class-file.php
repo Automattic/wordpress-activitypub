@@ -355,7 +355,7 @@ abstract class File {
 	 * would refuse to serve it. It gets the permissions of its new directory without the
 	 * executable bits instead, see _wp_handle_upload().
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string $source      The file to move.
 	 * @param string $destination The path in the cache.

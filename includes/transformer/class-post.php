@@ -1030,7 +1030,7 @@ class Post extends Base {
 			/**
 			 * Filters the class that tells that a block's own markup is in its output.
 			 *
-			 * @since unreleased
+			 * @since 9.5.0
 			 *
 			 * @param string $class      The class, by default the one WordPress generates for the block.
 			 * @param string $block_name The block name.
@@ -1103,7 +1103,7 @@ class Post extends Base {
 			 * the class WordPress generates for it has to name its class with the
 			 * `activitypub_block_class` filter, or it never counts as visible.
 			 *
-			 * @since unreleased
+			 * @since 9.5.0
 			 *
 			 * @param array $media The media array grouped by type (`image`, `audio`, `video`), each item with an `id`.
 			 * @param array $block The parsed block. It always has a name.

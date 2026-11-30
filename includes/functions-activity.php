@@ -271,7 +271,7 @@ function object_to_uri( $data ) {
  * this returns only the `id`, so an object is stored, looked up and compared by its identity.
  * A string is already an ID, and a Link or Mention refers to an object by its `href`.
  *
- * @since unreleased
+ * @since 9.5.0
  *
  * @param mixed $data The ActivityPub object, an array of it, or its ID.
  *
@@ -579,7 +579,7 @@ function is_actor( $data ) {
 /**
  * Check whether an actor's preferredUsername can be used as the local part of a handle.
  *
- * @since unreleased
+ * @since 9.5.0
  *
  * @param mixed $username The actor's preferredUsername.
  * @return bool Whether the entire value matches the username pattern.

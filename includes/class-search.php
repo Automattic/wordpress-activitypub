@@ -179,7 +179,7 @@ class Search {
 	/**
 	 * Explain the search for a reply URL in the Help tab of the comments screen.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return void
 	 */
@@ -208,7 +208,7 @@ class Search {
 	/**
 	 * Import a reply from the Fediverse, requested from the comments screen.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return void
 	 */
@@ -246,7 +246,7 @@ class Search {
 	/**
 	 * Redirect to a comment, or to its moderation view when it is not approved.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param int $comment_id The comment ID.
 	 *
@@ -271,7 +271,7 @@ class Search {
 	/**
 	 * Check whether the object at a URL can be imported as a reply, without storing anything.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string $url The URL to check.
 	 *

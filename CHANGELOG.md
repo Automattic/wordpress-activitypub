@@ -5,6 +5,66 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [9.5.0] - 2026-11-30
+### Security
+- Add security checks to the bulk actions on the Users screen and to a few settings links in the admin. [#4093]
+- Answers from other servers that the plugin keeps for a while, like account lookups, are limited in size. [#4149]
+- Audio and video from other servers can no longer add other blocks to replies and posts shown in the Reader. [#4113]
+- Comments in the trash, marked as spam or waiting for approval are no longer shown to other servers, whatever address they are requested with. [#4114]
+- Connected apps can now only look up content from other sites when you have allowed them to read. [#4094]
+- Data the plugin keeps for itself, like the outbox, can no longer be changed through the WordPress editor or its APIs, and your site only accepts activities from its own outbox in the name of the account that sends them. [#4109]
+- Documents from other servers are only accepted when they are served as ActivityPub. [#4130]
+- Email notifications about activity from the Fediverse are limited to 30 per hour for each recipient, and one more email tells you when further ones will not be sent. [#4131]
+- Handle shared and edited posts from other servers only once, so they can no longer keep your site busy. [#4106]
+- Images, audio and video that visitors cannot see on your site, for example in content for paying members or in hidden blocks, are no longer attached to posts in the Fediverse. [#4135]
+- Images from other servers that would take too much memory to process are no longer imported or cached. [#4142]
+- Improve the reliability of remote account handles. [#4163]
+- Incoming activities without a valid sender are now rejected. [#4172]
+- Only published profile fields are shared with the Fediverse; drafts, private and password-protected fields stay on your site. [#4128]
+- Quote requests for drafts, private or password-protected posts are now declined, like requests for posts that do not exist. [#4105]
+- Searching for a reply URL no longer imports it by itself. On the comments screen, a reply that is not stored yet is imported with an extra click, and blocked accounts, domains and keywords are respected. [#4108]
+- With signed requests required, servers you blocked for the whole site no longer get your posts and profiles either. [#4129]
+
+### Added
+- Before publishing, the tag and post format suggestions now explain what tags and formats do on the Fediverse. [#4040]
+- Other plugins can now add the media of their own blocks to posts in the Fediverse. [#4135]
+- Posts now share their categories with other Fediverse platforms, so platforms that support categories can show them. [#4159]
+- Site Health now warns when another plugin or the web server takes over the addresses that apps use to find the ActivityPub API. [#4132]
+- The "Welcome to the Fediverse" page now shows your Fediverse address, with a button to copy it. [#4013]
+- Third-party apps can now find your site's account pages and posting options, like login, password reset and content warnings, when the ActivityPub API is enabled. [#3961]
+- You can now cancel a move with `wp activitypub move <url> --cancel`, so your profile no longer points at the other account. [#4160]
+- Your monthly and annual Fediverse stats emails now include a link that takes you straight to the Fediverse Stats widget on your dashboard. [#4015]
+
+### Changed
+- Cached profile pictures of remote accounts are stored by account address, so they no longer depend on internal IDs. For these pictures, the `activitypub_remote_media_url` filter now passes the address of the account in place of a post ID. [#4162]
+- Error responses now tell apps and other Fediverse servers more precisely what went wrong, so they can handle refused requests better. [#4027]
+
+### Fixed
+- Adding or removing a blocked domain or keyword is now announced to screen readers, and removing one keeps keyboard focus in the form instead of losing it. [#4100]
+- Avatars, emoji and other images from the Fediverse show again on hosts where they could not be loaded. [#4120]
+- Avoid redundant filter parameters in Posts & Replies tab links. [#4171]
+- Copying a handle or link in the Follow, Reactions and Reply dialogs is now announced to screen readers. [#4110]
+- Copying a link in the admin and removing a blocklist subscription are now announced to screen readers. [#4116]
+- Embedded posts in the Reply and Quote blocks no longer stick out of the page on small screens. [#4103]
+- Handles in comments are only turned into mention links when the comment is sent to the Fediverse. [#4151]
+- Handles in posts from other servers are no longer looked up when the post is shown. [#4151]
+- Images in replies no longer break the layout of the comments list on sites that allow images in comments. [#4156]
+- Remote posts with non-media attachments no longer fail to load in Mastodon apps. [#4104]
+- Removing users from the Fediverse after disabling them now only affects the selected users that are no longer enabled. [#4119]
+- Replies and posts deleted on another server are now also removed when that server still shows a cached copy. [#4087]
+- Row checkboxes in the Followers, Following and Blocked accounts lists now have labels, so screen readers announce which account each one selects. [#4096]
+- Shared activities from other servers now reach the same handlers as activities sent to your site directly, and shared requests are no longer answered. [#4107]
+- The "Follow back" link in the Followers list now has an accessible name that starts with its visible text, so voice control users can activate it by saying what they see. [#4099]
+- The fields for adding blocked domains, blocked keywords and blocklist subscriptions now have labels, so screen readers announce what each field is for instead of only its example text. [#4097]
+- The Follow, Reply and Reactions dialogs are now named by their heading, so screen readers announce what each dialog is for when it opens. [#4098]
+- The information an app provides about itself when it connects to the site is limited in size. [#4152]
+- The labels in the Blog Profile box on the dashboard now point to the blog's own fields instead of the author fields. [#4150]
+- The summary of a post no longer repeats its text when the "more" tag is placed inside another block. [#4166]
+- Unfollowing now also works for accounts that followed a long time ago. [#4086]
+- When someone you follow moves their account, you now follow the new account, and your blocks carry over. [#4049]
+- When the ActivityPub API is turned off, the plugin no longer blocks the OAuth discovery address for other plugins, and profiles no longer list sign-in addresses that do not work. [#4133]
+- With threaded comments, replies to a quote are no longer stored while quotes are only shown as reactions, so posts no longer count comments that are never shown. [#4157]
+
 ## [9.4.4] - 2026-11-18
 ### Security
 - Connected apps now only have access to the site they were connected on. On multisite networks, apps have to be connected again after the update. [#4079]
@@ -2199,6 +2259,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - initial
 
+[9.5.0]: https://github.com/Automattic/wordpress-activitypub/compare/9.4.4...9.5.0
 [9.4.4]: https://github.com/Automattic/wordpress-activitypub/compare/9.4.3...9.4.4
 [9.4.3]: https://github.com/Automattic/wordpress-activitypub/compare/9.4.2...9.4.3
 [9.4.2]: https://github.com/Automattic/wordpress-activitypub/compare/9.4.1...9.4.2

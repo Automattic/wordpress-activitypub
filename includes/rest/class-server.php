@@ -213,7 +213,7 @@ class Server {
 	 * the activity. A site that turns off incoming interactions refuses those with a `202`
 	 * of its own, see validate_requests().
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return \WP_REST_Response The response.
 	 */

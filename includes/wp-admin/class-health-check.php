@@ -829,7 +829,7 @@ class Health_Check {
 	 * Same nonce and capability core uses for Site Health. The screen reads `response.data`,
 	 * hence `wp_send_json_success()`.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return void
 	 */
@@ -851,7 +851,7 @@ class Health_Check {
 	 * reaches the plugin's rewrite rules, so the test requests them and checks that the answer is
 	 * the plugin's own document.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return array The test result.
 	 */

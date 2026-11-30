@@ -759,7 +759,7 @@ class Admin {
 	 * field in `$_GET` it runs the action right away. `wp_get_referer()` reads the field from
 	 * `$_REQUEST`, so the URL to send the user back to stays the same.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return void
 	 */

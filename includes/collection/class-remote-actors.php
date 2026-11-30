@@ -221,7 +221,7 @@ class Remote_Actors {
 	 * The followers, comments and Reader posts of the old actor go to the new one, and the old post
 	 * is deleted. The follows and blocks of our users do not carry over; use `Move::remote()` for that.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param int $from The post ID of the old actor.
 	 * @param int $to   The post ID of the new actor.
@@ -311,7 +311,7 @@ class Remote_Actors {
 	 *
 	 * The guid of a remote actor post is its actor URI, see get_by_uri().
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param int          $post_id The ID of the remote actor post.
 	 * @param array|string $actor   The actor.
