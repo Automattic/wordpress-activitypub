@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Avoid redundant filter parameters in Posts & Replies tab links.
