@@ -374,16 +374,42 @@ function generate_post_summary( $post, $length = 500 ) {
 
 	/*
 	 * Core ignores the more tag on the post's own permalink, where remote servers fetch the object
-	 * and the preview renders, so the summary would not match the one sent in the Create. Core gets
-	 * a copy cut at the tag instead. `get_post()` reloads a post that is not raw from the database,
-	 * which would drop the cut.
+	 * and the preview renders, so the summary would not match the one sent in the Create. The page
+	 * core reads is cut at the tag instead, while excerpt filters still get the full post. Only the
+	 * first page is kept, the one the Create is built from.
+	 *
+	 * Core removes the More block delimiters before it cuts, otherwise the cut leaves a More block
+	 * open, and `excerpt_remove_blocks()` drops a Details block with a More block inside.
+	 *
+	 * Before WordPress 7.2, a cut two blocks deep repeats the text (core ticket #66138). Such a post
+	 * is therefore not cut. Once the plugin requires 7.2, this check can be removed.
 	 */
-	$teaser               = clone $post;
-	$teaser->post_content = \get_extended( $post->post_content )['main'];
-	$teaser->filter       = 'raw';
+	$more_tag     = '/<!--more(.*?)?-->/'; // Core's pattern, from `get_extended()`.
+	$teaser_pages = static function ( $pages, $current ) use ( $post, $more_tag ) {
+		if ( $current->ID !== $post->ID ) {
+			return $pages;
+		}
+
+		if ( ! \preg_match( $more_tag, $pages[0] ) ) {
+			return array( $pages[0] );
+		}
+
+		$page = \preg_replace( '/<!-- \/?wp:more(?: \{.*?\})? -->/', '', $pages[0] ); // Only the More block's own delimiters.
+
+		foreach ( \parse_blocks( $page ) as $block ) {
+			foreach ( $block['innerBlocks'] as $inner ) {
+				if ( \preg_match( $more_tag, \serialize_block( $inner ) ) ) {
+					return array( \preg_replace( $more_tag, '', $page ) );
+				}
+			}
+		}
+
+		return array( \get_extended( $page )['main'] );
+	};
 
 	$previous_post   = $GLOBALS['post'] ?? null;
 	$GLOBALS['post'] = $post; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+	\add_filter( 'content_pagination', $teaser_pages, \PHP_INT_MAX, 2 ); // Before `setup_postdata()`, which fills the global `$pages`.
 	\setup_postdata( $post );
 	\add_filter( 'excerpt_length', $no_limit, \PHP_INT_MAX );
 	\add_filter( 'excerpt_allowed_wrapper_blocks', $containers );
@@ -399,12 +425,13 @@ function generate_post_summary( $post, $length = 500 ) {
 		\remove_filter( 'get_the_excerpt', $mention, $mention_priority );
 	}
 
-	$content = \get_the_excerpt( $teaser );
+	$content = \get_the_excerpt( $post );
 
 	if ( false !== $mention_priority ) {
 		\add_filter( 'get_the_excerpt', $mention, $mention_priority, 2 );
 	}
 
+	\remove_filter( 'content_pagination', $teaser_pages, \PHP_INT_MAX );
 	\remove_filter( 'excerpt_allowed_blocks', $details );
 	\remove_filter( 'excerpt_allowed_wrapper_blocks', $containers );
 	\remove_filter( 'excerpt_length', $no_limit, \PHP_INT_MAX );
