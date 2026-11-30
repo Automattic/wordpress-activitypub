@@ -511,9 +511,9 @@ class Post extends Base {
 	 *
 	 * This includes hashtags, mentions, and categories.
 	 *
-	 * The default category is excluded for now, as it may or may not carry
-	 * meaningful information in the context of federation (see the discussion in
-	 * {@link https://github.com/Automattic/wordpress-activitypub/pull/4159 PR #4159}).
+	 * The default category is excluded while it still has the name WordPress gives it on
+	 * install ("Uncategorized"): then it says nothing about the post. A renamed default
+	 * category is used on purpose and federates like any other.
 	 *
 	 * @return array The list of tags.
 	 */
@@ -540,10 +540,11 @@ class Post extends Base {
 			}
 		}
 
-		$default_category = (int) \get_option( 'default_category' );
+		// The name core gives the default category on install, translated or not.
+		$uncategorized = array( \__( 'Uncategorized', 'default' ), 'Uncategorized' );
 
 		foreach ( \get_the_category( $this->item->ID ) as $term ) {
-			if ( (int) $term->term_id === $default_category ) {
+			if ( (int) \get_option( 'default_category' ) === (int) $term->term_id && \in_array( $term->name, $uncategorized, true ) ) {
 				continue;
 			}
 

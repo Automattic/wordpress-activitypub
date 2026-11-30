@@ -2978,4 +2978,40 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertSame( 'Test Category', $category['name'] );
 		$this->assertSame( 'Test category description', $category['summary'] );
 	}
+
+	/**
+	 * The default category federates only once it is renamed: "Uncategorized" says nothing.
+	 *
+	 * @covers ::get_tag
+	 */
+	public function test_default_category_only_when_renamed() {
+		$default = (int) \get_option( 'default_category' );
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content'  => 'Test content',
+				'post_status'   => 'publish',
+				'post_category' => array( $default ),
+			)
+		);
+
+		$categories = static function () use ( $post_id ) {
+			$tags = Post::transform( get_post( $post_id ) )->to_object()->get_tag();
+
+			return \array_column(
+				\array_filter(
+					(array) $tags,
+					static function ( $tag ) {
+						return 'Category' === $tag['type'];
+					}
+				),
+				'name'
+			);
+		};
+
+		\wp_update_term( $default, 'category', array( 'name' => 'Uncategorized' ) );
+		$this->assertSame( array(), $categories(), 'The untouched default category is skipped.' );
+
+		\wp_update_term( $default, 'category', array( 'name' => 'Notes' ) );
+		$this->assertSame( array( 'Notes' ), $categories(), 'A renamed default category federates.' );
+	}
 }
