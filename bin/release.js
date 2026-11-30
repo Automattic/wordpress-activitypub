@@ -251,7 +251,7 @@ async function createRelease() {
 		},
 	] );
 
-	const phpFiles = execWithOutput( 'find . -name "*.php"' ).split( '\n' );
+	const phpFiles = execWithOutput( 'git ls-files "*.php"' ).split( '\n' );
 
 	phpFiles.forEach( ( filePath ) => {
 		updateVersionInFile( filePath, version, phpVersionPatterns( version ) );
