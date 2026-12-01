@@ -223,58 +223,74 @@ class Mastodon {
 		\WP_Filesystem();
 
 		global $wp_filesystem;
-		$import_folder = $wp_filesystem->wp_content_dir() . 'import/';
-		self::$archive = $import_folder . \basename( \basename( $file, '.txt' ), '.zip' );
 
-		// Clean up working directory.
-		if ( $wp_filesystem->is_dir( self::$archive ) ) {
-			$wp_filesystem->delete( self::$archive, true );
+		// A working directory of its own, outside the web root, so nothing from the archive can be requested.
+		$working_dir   = \trailingslashit( \get_temp_dir() ) . 'activitypub-import-' . \wp_generate_password( 12, false );
+		self::$archive = $working_dir;
+
+		// Local media may only be read from this archive.
+		$only_archive = static function () use ( $working_dir ) {
+			return array( \realpath( $working_dir ) );
+		};
+		\add_filter( 'activitypub_allowed_import_directories', $only_archive );
+
+		try {
+			// Only the web server's user may read the working directory.
+			$wp_filesystem->mkdir( $working_dir, 0700 );
+
+			// Unzip package to working directory.
+			$unzipped = \unzip_file( $file, $working_dir );
+			if ( \is_wp_error( $unzipped ) ) {
+				echo '<p><strong>' . \esc_html( $error_message ) . '</strong><br />';
+				echo \esc_html( $unzipped->get_error_message() ) . '</p>';
+				return;
+			}
+
+			self::maybe_unwrap_archive();
+
+			if ( ! $wp_filesystem->exists( self::$archive . '/outbox.json' ) ) {
+				echo '<p><strong>' . \esc_html( $error_message ) . '</strong><br />';
+				echo \esc_html__( 'The archive does not contain an Outbox file, please try again.', 'activitypub' ) . '</p>';
+				return;
+			}
+
+			self::$outbox = \json_decode( $wp_filesystem->get_contents( self::$archive . '/outbox.json' ), true );
+
+			\wp_suspend_cache_invalidation();
+			\wp_defer_term_counting( true );
+			\wp_defer_comment_counting( true );
+
+			/**
+			 * Fires when the Mastodon import starts.
+			 */
+			\do_action( 'import_start' );
+
+			$result = self::import_posts();
+
+			\wp_suspend_cache_invalidation( false );
+			\wp_defer_term_counting( false );
+			\wp_defer_comment_counting( false );
+
+			\wp_import_cleanup( (string) self::$import_id );
+
+			if ( \is_wp_error( $result ) ) {
+				echo '<p><strong>' . \esc_html( $error_message ) . '</strong><br />';
+				echo \esc_html( $result->get_error_message() ) . '</p>';
+			} else {
+				echo '<p>';
+				/* translators: Home URL */
+				\printf( \wp_kses_post( \__( 'All done. <a href="%s">Have fun!</a>', 'activitypub' ) ), \esc_url( \admin_url() ) );
+				echo '</p>';
+			}
+
+			/**
+			 * Fires when the Mastodon import ends.
+			 */
+			\do_action( 'import_end' );
+		} finally {
+			\remove_filter( 'activitypub_allowed_import_directories', $only_archive );
+			$wp_filesystem->delete( $working_dir, true );
 		}
-
-		// Unzip package to working directory.
-		\unzip_file( $file, self::$archive );
-		self::maybe_unwrap_archive();
-
-		if ( ! $wp_filesystem->exists( self::$archive . '/outbox.json' ) ) {
-			echo '<p><strong>' . \esc_html( $error_message ) . '</strong><br />';
-			echo \esc_html__( 'The archive does not contain an Outbox file, please try again.', 'activitypub' ) . '</p>';
-			return;
-		}
-
-		self::$outbox = \json_decode( $wp_filesystem->get_contents( self::$archive . '/outbox.json' ), true );
-
-		\wp_suspend_cache_invalidation();
-		\wp_defer_term_counting( true );
-		\wp_defer_comment_counting( true );
-
-		/**
-		 * Fires when the Mastodon import starts.
-		 */
-		\do_action( 'import_start' );
-
-		$result = self::import_posts();
-
-		\wp_suspend_cache_invalidation( false );
-		\wp_defer_term_counting( false );
-		\wp_defer_comment_counting( false );
-
-		$wp_filesystem->delete( $import_folder, true );
-		\wp_import_cleanup( (string) self::$import_id );
-
-		if ( \is_wp_error( $result ) ) {
-			echo '<p><strong>' . \esc_html( $error_message ) . '</strong><br />';
-			echo \esc_html( $result->get_error_message() ) . '</p>';
-		} else {
-			echo '<p>';
-			/* translators: Home URL */
-			\printf( \wp_kses_post( \__( 'All done. <a href="%s">Have fun!</a>', 'activitypub' ) ), \esc_url( \admin_url() ) );
-			echo '</p>';
-		}
-
-		/**
-		 * Fires when the Mastodon import ends.
-		 */
-		\do_action( 'import_end' );
 	}
 
 	/**

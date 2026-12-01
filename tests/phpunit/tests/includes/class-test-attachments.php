@@ -366,6 +366,36 @@ class Test_Attachments extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that a local file is only imported from inside an allowed directory.
+	 *
+	 * A directory whose name only starts like the allowed one is outside of it.
+	 *
+	 * @covers ::import
+	 */
+	public function test_process_local_file_only_inside_allowed_directory() {
+		$base = \trailingslashit( \get_temp_dir() ) . 'activitypub-test-' . \uniqid();
+		\wp_mkdir_p( $base . '/archive' );
+		\wp_mkdir_p( $base . '/archive-other' );
+		\copy( AP_TESTS_DIR . '/data/assets/test.jpg', $base . '/archive/inside.jpg' );
+		\copy( AP_TESTS_DIR . '/data/assets/test.jpg', $base . '/archive-other/outside.jpg' );
+
+		$only_archive = static function () use ( $base ) {
+			return array( \realpath( $base . '/archive' ) );
+		};
+		\add_filter( 'activitypub_allowed_import_directories', $only_archive, 20 );
+
+		$outside = Attachments::import( array( array( 'url' => $base . '/archive-other/outside.jpg' ) ), self::$post_id, self::$author_id );
+		$inside  = Attachments::import( array( array( 'url' => $base . '/archive/inside.jpg' ) ), self::$post_id, self::$author_id );
+
+		\remove_filter( 'activitypub_allowed_import_directories', $only_archive, 20 );
+		\WP_Filesystem();
+		$GLOBALS['wp_filesystem']->delete( $base, true );
+
+		$this->assertSame( array(), $outside, 'A file outside the allowed directory is not imported.' );
+		$this->assertCount( 1, $inside, 'A file inside the allowed directory is imported.' );
+	}
+
+	/**
 	 * Test that script markup in an attachment name is stripped before storage.
 	 *
 	 * Covers scripts and inline styles in `post_content`, and plain text in the title
