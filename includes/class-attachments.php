@@ -387,9 +387,10 @@ class Attachments {
 		// Remove any false values from realpath failures.
 		$allowed_dirs = \array_filter( $allowed_dirs );
 
-		// Check if the file is within any allowed directory.
+		// Check if the file is within any allowed directory, with forward slashes on every OS.
+		$real_path = \wp_normalize_path( $real_path );
 		foreach ( $allowed_dirs as $allowed_dir ) {
-			if ( \str_starts_with( $real_path, $allowed_dir ) ) {
+			if ( \str_starts_with( $real_path, \trailingslashit( \wp_normalize_path( $allowed_dir ) ) ) ) {
 				return true;
 			}
 		}

@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+The Mastodon importer now unpacks archives in a private folder, removes it when done, and only reads media from that archive.

@@ -1711,4 +1711,85 @@ class Test_Mastodon extends \WP_UnitTestCase {
 		// Cleanup.
 		$wp_filesystem->delete( $temp_dir, true );
 	}
+
+	/**
+	 * Data provider for archives, with and without an outbox.
+	 *
+	 * @return array[]
+	 */
+	public function archive_provider() {
+		return array(
+			'without outbox' => array( array( 'notes.txt' => 'notes' ) ),
+			'with outbox'    => array( array( 'outbox.json' => '{"orderedItems":[]}' ) ),
+		);
+	}
+
+	/**
+	 * Test that import() unpacks the archive outside wp-content and removes it afterwards.
+	 *
+	 * @dataProvider archive_provider
+	 * @covers \Activitypub\WP_Admin\Import\Mastodon::import
+	 *
+	 * @param array $entries File names and contents of the archive.
+	 */
+	public function test_import_removes_its_working_directory( $entries ) {
+		if ( ! \class_exists( 'ZipArchive' ) ) {
+			$this->markTestSkipped( 'ZipArchive is not available.' );
+		}
+
+		$zip_file = \wp_tempnam( 'archive.zip' );
+		$zip      = new \ZipArchive();
+		$zip->open( $zip_file, \ZipArchive::OVERWRITE );
+		foreach ( $entries as $name => $content ) {
+			$zip->addFromString( $name, $content );
+		}
+		$zip->close();
+
+		$import_id = self::factory()->attachment->create( array( 'post_mime_type' => 'application/zip' ) );
+		\update_attached_file( $import_id, $zip_file );
+
+		$reflection = new ReflectionClass( Mastodon::class );
+		$property   = $reflection->getProperty( 'import_id' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$property->setAccessible( true );
+		}
+		$property->setValue( null, $import_id );
+
+		$working_dirs = \glob( \trailingslashit( \get_temp_dir() ) . 'activitypub-import-*' );
+		$import_files = \glob( WP_CONTENT_DIR . '/import/*' );
+
+		// What the import works with, seen while it runs.
+		$during   = array();
+		$on_start = static function () use ( $reflection, &$during ) {
+			$archive = $reflection->getProperty( 'archive' );
+			if ( \PHP_VERSION_ID < 80100 ) {
+				$archive->setAccessible( true );
+			}
+			$during = array(
+				'archive'   => $archive->getValue(),
+				'real_path' => \realpath( $archive->getValue() ),
+				'allowed'   => \apply_filters( 'activitypub_allowed_import_directories', array( WP_CONTENT_DIR ), '' ),
+			);
+		};
+		\add_action( 'import_start', $on_start );
+
+		\ob_start();
+		Mastodon::import();
+		\ob_end_clean();
+
+		\remove_action( 'import_start', $on_start );
+
+		if ( isset( $entries['outbox.json'] ) ) {
+			$this->assertStringStartsWith( \trailingslashit( \get_temp_dir() ) . 'activitypub-import-', $during['archive'], 'The archive is unpacked into the temp directory.' );
+			$this->assertNotFalse( $during['real_path'], 'The working directory exists during the import.' );
+			$this->assertSame( array( $during['real_path'] ), $during['allowed'], 'Only the archive is allowed for local media.' );
+			$this->assertDirectoryDoesNotExist( $during['archive'], 'The working directory is removed.' );
+			$this->assertSame( array( WP_CONTENT_DIR ), \apply_filters( 'activitypub_allowed_import_directories', array( WP_CONTENT_DIR ), '' ), 'The restriction ends with the import.' );
+		}
+
+		$this->assertSame( $working_dirs, \glob( \trailingslashit( \get_temp_dir() ) . 'activitypub-import-*' ), 'No working directory is left behind.' );
+		$this->assertSame( $import_files, \glob( WP_CONTENT_DIR . '/import/*' ), 'Nothing is unpacked into wp-content.' );
+
+		\wp_delete_file( $zip_file );
+	}
 }
