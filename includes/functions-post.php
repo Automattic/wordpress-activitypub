@@ -230,7 +230,8 @@ function is_ap_post( $post ) {
  * @return boolean True if the post is a remote actor, false otherwise.
  */
 function is_ap_actor( $post ) {
-	$post = \get_post( $post );
+	// An empty value would make get_post() return the global post.
+	$post = $post ? \get_post( $post ) : null;
 
 	if ( ! $post ) {
 		return false;

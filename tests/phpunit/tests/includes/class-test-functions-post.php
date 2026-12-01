@@ -1205,6 +1205,12 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 		$this->assertFalse( \Activitypub\is_ap_actor( $post_id ), 'A regular post.' );
 		$this->assertFalse( \Activitypub\is_ap_actor( 999999 ), 'A post ID that does not exist.' );
 		$this->assertFalse( \Activitypub\is_ap_actor( null ), 'No post.' );
+
+		// An empty value does not fall back to the global post.
+		$GLOBALS['post'] = \get_post( $actor_id ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$this->assertFalse( \Activitypub\is_ap_actor( null ), 'No post, with a remote actor as the global post.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( 0 ), 'Zero, with a remote actor as the global post.' );
+		unset( $GLOBALS['post'] );
 	}
 
 	/**

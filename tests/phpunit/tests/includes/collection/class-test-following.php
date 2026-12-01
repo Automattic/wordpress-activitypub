@@ -677,4 +677,26 @@ class Test_Following extends \WP_UnitTestCase {
 		$this->assertEmpty( \get_post_meta( $post_id, Following::PENDING_META_KEY, false ) );
 		$this->assertEmpty( \get_post_meta( $post_id, Following::FOLLOWING_META_KEY, false ) );
 	}
+
+	/**
+	 * A post that does not exist is not found, even with a remote actor as the global post.
+	 *
+	 * @dataProvider follow_state_method_provider
+	 * @covers ::follow
+	 * @covers ::accept
+	 * @covers ::reject
+	 * @covers ::unfollow
+	 *
+	 * @param string $method The Following method.
+	 */
+	public function test_follow_state_ignores_global_post( $method ) {
+		$user_id         = self::factory()->user->create();
+		$GLOBALS['post'] = self::factory()->post->create_and_get( array( 'post_type' => Remote_Actors::POST_TYPE ) ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+
+		$result = Following::$method( 999999, $user_id );
+		unset( $GLOBALS['post'] );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_remote_actor_not_found', $result->get_error_code() );
+	}
 }

@@ -1073,22 +1073,36 @@ class Test_Client extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Data provider for client ids that storage would change.
+	 *
+	 * @return array[]
+	 */
+	public function changed_by_storage_provider() {
+		return array(
+			'percent-encoded octet' => array( 'https://app.example/app%41.json' ),
+			'backslash'             => array( 'https://app.example/app\.json' ),
+		);
+	}
+
+	/**
 	 * A client id that would be stored differently is not registered.
 	 *
-	 * The id is stored through sanitize_text_field(), which removes percent-encoded octets,
-	 * so a lookup for the requested id would not find it, and another id would.
+	 * The id is stored unslashed and through sanitize_text_field(), which removes percent-encoded
+	 * octets, so a lookup for the requested id would not find it, and another id would.
 	 *
+	 * @dataProvider changed_by_storage_provider
 	 * @covers ::discover_and_register
+	 *
+	 * @param string $client_id The requested client id.
 	 */
-	public function test_discover_refuses_an_id_that_would_be_stored_differently() {
-		$client_id = 'https://app.example/app%41.json';
-		$resolve   = static function () {
+	public function test_discover_refuses_an_id_that_would_be_stored_differently( $client_id ) {
+		$resolve = static function () {
 			return array(
 				'ipv4' => array( '93.184.216.34' ),
 				'ipv6' => array(),
 			);
 		};
-		$respond   = static function () use ( $client_id ) {
+		$respond = static function () use ( $client_id ) {
 			return array(
 				'response' => array( 'code' => 200 ),
 				'headers'  => array( 'content-type' => 'application/json' ),
