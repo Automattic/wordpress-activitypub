@@ -117,12 +117,13 @@ class Extra_Fields {
 		\add_filter( 'activitypub_link_rel', array( self::class, 'add_rel_me' ) );
 
 		foreach ( $fields as $post ) {
-			$title         = \html_entity_decode( \get_the_title( $post ), \ENT_QUOTES, 'UTF-8' );
-			$content       = self::get_formatted_content( $post );
+			$title   = \html_entity_decode( \get_the_title( $post ), \ENT_QUOTES, 'UTF-8' );
+			$content = self::get_formatted_content( $post );
+			// The value is sanitized HTML: decoding it would turn text that looks like markup into markup.
 			$attachments[] = array(
 				'type'  => 'PropertyValue',
 				'name'  => $title,
-				'value' => \html_entity_decode( $content, \ENT_QUOTES, 'UTF-8' ),
+				'value' => $content,
 			);
 
 			$attachment = false;
@@ -157,7 +158,7 @@ class Extra_Fields {
 				$attachment = array(
 					'type'    => 'Note',
 					'name'    => $title,
-					'content' => \html_entity_decode( $content, \ENT_QUOTES, 'UTF-8' ),
+					'content' => $content,
 				);
 			}
 

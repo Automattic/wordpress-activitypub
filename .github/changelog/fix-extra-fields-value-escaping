@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Text in profile fields that looks like HTML is now shown as text, instead of being turned into HTML.
