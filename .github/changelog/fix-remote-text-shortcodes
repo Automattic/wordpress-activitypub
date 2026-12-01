@@ -1,4 +1,4 @@
 Significance: patch
 Type: security
 
-Text from other servers in replies, quotes, reactions and media is now escaped the same way as the content of their posts.
+Text from other servers in replies, quotes and media is now escaped the same way as the content of their posts.

@@ -450,3 +450,18 @@ function get_meta_ids_by_value( $meta_type, $object_id, $meta_key, $meta_value )
 
 	return \array_map( 'intval', $meta_ids );
 }
+
+/**
+ * Encode the opening bracket of shortcodes in HTML from other servers.
+ *
+ * Browsers show `&#91;` as `[` again, in text and in attributes.
+ *
+ * @since unreleased
+ *
+ * @param string $html The HTML.
+ *
+ * @return string The HTML with `[` encoded.
+ */
+function encode_shortcode_brackets( $html ) {
+	return \str_replace( '[', '&#91;', (string) $html );
+}
