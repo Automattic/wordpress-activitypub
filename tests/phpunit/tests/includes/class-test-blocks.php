@@ -2158,6 +2158,79 @@ class Test_Blocks extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Data provider for the forms an actor's icon can take.
+	 *
+	 * @return array[]
+	 */
+	public function actor_icon_provider() {
+		return array(
+			'url'               => array( 'https://remote.example/a.png' ),
+			'image'             => array(
+				array(
+					'type' => 'Image',
+					'url'  => 'https://remote.example/a.png',
+				),
+			),
+			'image with link'   => array(
+				array(
+					'type' => 'Image',
+					'url'  => array(
+						'type' => 'Link',
+						'href' => 'https://remote.example/a.png',
+					),
+				),
+			),
+			'list of images'    => array(
+				array(
+					array(
+						'type' => 'Image',
+						'url'  => 'https://remote.example/a.png',
+					),
+					array(
+						'type' => 'Image',
+						'url'  => 'https://remote.example/b.png',
+					),
+				),
+			),
+			'image with a list' => array(
+				array(
+					'type' => 'Image',
+					'url'  => array( 'https://remote.example/a.png', 'https://remote.example/b.png' ),
+				),
+			),
+		);
+	}
+
+	/**
+	 * The avatar of an account is rendered on the server whatever form its icon has.
+	 *
+	 * @dataProvider actor_icon_provider
+	 * @covers ::render_actor_list
+	 *
+	 * @param mixed $icon The icon of the account.
+	 */
+	public function test_actor_list_renders_every_icon_form( $icon ) {
+		\ob_start();
+		Blocks::render_actor_list(
+			array(
+				'show_avatars' => true,
+				'namespace'    => 'activitypub/followers',
+				'items'        => array(
+					array(
+						'handle' => '@fan@remote.example',
+						'icon'   => $icon,
+						'name'   => 'Fan',
+						'url'    => 'https://remote.example/@fan',
+					),
+				),
+			)
+		);
+		$output = \ob_get_clean();
+
+		$this->assertStringContainsString( 'src="https://remote.example/a.png"', $output );
+	}
+
+	/**
 	 * Test shortcode callback that marks the output when it runs.
 	 *
 	 * @return string The marker.

@@ -1182,8 +1182,7 @@ class Blocks {
 		 * servers are encoded like other remote text before the content's shortcodes run.
 		 */
 		$render_item = static function ( $item = null ) use ( $args ) {
-			$icon = $item['icon'] ?? null;
-			$icon = \is_array( $icon ) ? ( $icon['url'] ?? '' ) : (string) $icon;
+			$icon = (string) object_to_uri( $item['icon'] ?? null );
 			?>
 					<li class="activitypub-actor-item"<?php echo $item ? ' data-wp-each-child="' . \esc_attr( $args['namespace'] . '::context.items' ) . '"' : ''; ?>>
 						<a href="<?php echo $item ? \esc_url( $item['url'] ) : '#'; ?>"
