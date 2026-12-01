@@ -202,6 +202,9 @@ class Proxy_Controller extends \WP_REST_Controller {
 			Remote_Actors::upsert( $object );
 		}
 
+		// Links in the response are dispatched by core on `_embed`; a remote document must not set them.
+		unset( $object['_links'], $object['_embedded'] );
+
 		$response = new \WP_REST_Response( $object, 200 );
 		$response->header( 'Content-Type', 'application/activity+json; charset=' . \get_option( 'blog_charset' ) );
 

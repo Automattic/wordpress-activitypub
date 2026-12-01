@@ -626,6 +626,44 @@ class Test_Proxy_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A remote document cannot set the links of the response.
+	 *
+	 * Core dispatches the links of a response on `_embed`, so they must come from the plugin.
+	 *
+	 * @covers ::create_item
+	 */
+	public function test_remote_links_are_not_passed_on() {
+		$this->stub_remote_requests();
+		$this->mock_oauth_auth();
+		$id                     = 'https://example.com/notes/links';
+		$this->responses[ $id ] = array(
+			'id'        => $id,
+			'type'      => 'Note',
+			'content'   => 'Content.',
+			'_links'    => array(
+				'author' => array(
+					array(
+						'href'       => \rest_url( 'wp/v2/users' ),
+						'embeddable' => true,
+					),
+				),
+			),
+			'_embedded' => array( 'author' => array() ),
+		);
+		$request                = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/proxy' );
+		$request->set_body_params( array( 'id' => $id ) );
+
+		$response = $this->server->dispatch( $request );
+		$this->unstub_remote_requests();
+		$this->unmock_oauth_auth();
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'Content.', $response->get_data()['content'] );
+		$this->assertArrayNotHasKey( '_links', $response->get_data() );
+		$this->assertArrayNotHasKey( '_embedded', $response->get_data() );
+	}
+
+	/**
 	 * Test that the remote status reaches the client.
 	 *
 	 * A missing object and an unreachable host used to be indistinguishable, so a client could

@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Apps connected through the ActivityPub API can only use their access on ActivityPub endpoints, also through embedded links.
