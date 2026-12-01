@@ -2049,7 +2049,7 @@ class Test_Blocks extends \WP_UnitTestCase {
 		};
 		\add_filter( 'render_block_activitypub/' . $name, $rebuild );
 
-		$rendered = \apply_filters( 'render_block_activitypub/' . $name, '', array( 'blockName' => 'activitypub/' . $name ) );
+		$rendered = \apply_filters( 'render_block_activitypub/' . $name, '', array( 'blockName' => 'activitypub/' . $name ) ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Core names this hook after the block.
 		$output   = \do_shortcode( $rendered );
 
 		\remove_filter( 'render_block_activitypub/' . $name, $rebuild );
