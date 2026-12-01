@@ -535,12 +535,6 @@ parameters:
 			path: includes/wp-admin/import/class-starter-kit.php
 
 		-
-			message: '#^Parameter \#1 \$user_id of static method Activitypub\\Collection\\Followers\:\:count\(\) expects int, string given\.$#'
-			identifier: argument.type
-			count: 1
-			path: integration/class-enable-mastodon-apps.php
-
-		-
 			message: '#^Parameter \#1 \$user_id of static method Activitypub\\Integration\\Enable_Mastodon_Apps\:\:maybe_map_user_to_blog\(\) expects int, string given\.$#'
 			identifier: argument.type
 			count: 2

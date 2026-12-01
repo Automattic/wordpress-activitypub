@@ -802,6 +802,15 @@ class Admin {
 			case 'add_activitypub_cap':
 				foreach ( $users as $user_id ) {
 					$user = new \WP_User( $user_id );
+
+					/*
+					 * Like core's role change: only members of the site whose role the current user may change.
+					 * A member has capabilities stored for this site, also where sites share their user tables.
+					 */
+					if ( ! \is_array( \get_user_meta( $user->ID, $user->cap_key, true ) ) || ! \current_user_can( 'promote_user', $user->ID ) ) {
+						continue;
+					}
+
 					$user->add_cap( 'activitypub' );
 
 					// Remove user from tombstone registry if they were previously buried.
@@ -960,11 +969,13 @@ class Admin {
 			$users_to_delete       = \array_filter( $remove_from_fediverse );
 		}
 
-		// Only the users of this removal that no longer publish to the Fediverse get a Delete.
+		// Only the members of this site in this removal that no longer publish to the Fediverse get a Delete.
 		$users_to_delete = \array_filter(
 			\array_intersect( $users_to_delete, \array_map( 'absint', (array) $users ) ),
 			static function ( $user_id ) {
-				return ! user_can_activitypub( $user_id );
+				$user = new \WP_User( $user_id );
+
+				return \is_array( \get_user_meta( $user->ID, $user->cap_key, true ) ) && ! user_can_activitypub( $user_id );
 			}
 		);
 
