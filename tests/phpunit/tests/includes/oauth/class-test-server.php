@@ -162,6 +162,7 @@ class Test_Server extends \WP_UnitTestCase {
 		Server::init();
 
 		$this->assertFalse( \has_filter( 'rest_authentication_errors', array( Server::class, 'authenticate_oauth' ) ) );
+		$this->assertFalse( \has_filter( 'rest_pre_dispatch', array( Server::class, 'restrict_to_plugin_routes' ) ) );
 		$this->assertFalse( \wp_next_scheduled( 'activitypub_oauth_cleanup' ) );
 	}
 
@@ -177,10 +178,12 @@ class Test_Server extends \WP_UnitTestCase {
 		Server::init();
 
 		$this->assertSame( 20, \has_filter( 'rest_authentication_errors', array( Server::class, 'authenticate_oauth' ) ) );
+		$this->assertSame( 10, \has_filter( 'rest_pre_dispatch', array( Server::class, 'restrict_to_plugin_routes' ) ) );
 		$this->assertNotFalse( \has_action( 'activitypub_oauth_cleanup', array( Server::class, 'cleanup' ) ) );
 		$this->assertNotFalse( \wp_next_scheduled( 'activitypub_oauth_cleanup' ) );
 
 		\remove_filter( 'rest_authentication_errors', array( Server::class, 'authenticate_oauth' ), 20 );
+		\remove_filter( 'rest_pre_dispatch', array( Server::class, 'restrict_to_plugin_routes' ), 10 );
 		\remove_action( 'activitypub_oauth_cleanup', array( Server::class, 'cleanup' ) );
 		\wp_clear_scheduled_hook( 'activitypub_oauth_cleanup' );
 	}
@@ -511,5 +514,35 @@ class Test_Server extends \WP_UnitTestCase {
 
 		$expected = \array_merge( array( 'action' => 'activitypub_authorize' ), $get_params );
 		$this->assertSame( $expected, $form_query, 'Every OAuth parameter must survive the logout round trip.' );
+	}
+
+	/**
+	 * A request authenticated by a token is only dispatched to the plugin's own routes.
+	 *
+	 * Core dispatches embedded links and batch requests as the same user, past the route the
+	 * token was checked against.
+	 *
+	 * @covers ::restrict_to_plugin_routes
+	 */
+	public function test_token_request_is_only_dispatched_to_plugin_routes() {
+		$server      = new \WP_REST_Server();
+		$core_route  = new \WP_REST_Request( 'GET', '/wp/v2/users' );
+		$own_route   = new \WP_REST_Request( 'GET', '/' . ACTIVITYPUB_REST_NAMESPACE . '/actors/' . $this->user_id );
+		$lookalike   = new \WP_REST_Request( 'GET', '/' . ACTIVITYPUB_REST_NAMESPACE . '-other/actors' );
+		$not_a_token = Server::restrict_to_plugin_routes( null, $server, $core_route );
+
+		$this->set_bearer_header();
+		$this->set_rest_route( '/' . ACTIVITYPUB_REST_NAMESPACE . '/proxy' );
+		Server::authenticate_oauth( null );
+
+		$this->assertNull( $not_a_token, 'A request without a token is not affected.' );
+		$this->assertNull( Server::restrict_to_plugin_routes( null, $server, $own_route ), 'The plugin route is dispatched.' );
+
+		foreach ( array( $core_route, $lookalike ) as $request ) {
+			$result = Server::restrict_to_plugin_routes( null, $server, $request );
+			$this->assertWPError( $result, $request->get_route() );
+			$this->assertSame( 'activitypub_oauth_not_allowed', $result->get_error_code() );
+			$this->assertSame( 403, $result->get_error_data()['status'] );
+		}
 	}
 }

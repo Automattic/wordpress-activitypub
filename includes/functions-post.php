@@ -9,6 +9,7 @@
 
 namespace Activitypub;
 
+use Activitypub\Collection\Remote_Actors;
 use Activitypub\Collection\Remote_Posts;
 
 /**
@@ -217,6 +218,26 @@ function is_ap_post( $post ) {
 
 	// Check for ap_post post type.
 	return Remote_Posts::POST_TYPE === $post->post_type;
+}
+
+/**
+ * Check if a post is a cached remote actor.
+ *
+ * @since unreleased
+ *
+ * @param mixed $post The post object or ID.
+ *
+ * @return boolean True if the post is a remote actor, false otherwise.
+ */
+function is_ap_actor( $post ) {
+	// An empty value would make get_post() return the global post.
+	$post = $post ? \get_post( $post ) : null;
+
+	if ( ! $post ) {
+		return false;
+	}
+
+	return Remote_Actors::POST_TYPE === $post->post_type;
 }
 
 /**
