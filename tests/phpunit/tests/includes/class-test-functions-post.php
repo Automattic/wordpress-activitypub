@@ -1192,6 +1192,22 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test is_ap_actor with a remote actor, a regular post and invalid input.
+	 *
+	 * @covers \Activitypub\is_ap_actor
+	 */
+	public function test_is_ap_actor() {
+		$actor_id = self::factory()->post->create( array( 'post_type' => 'ap_actor' ) );
+		$post_id  = self::factory()->post->create();
+
+		$this->assertTrue( \Activitypub\is_ap_actor( $actor_id ), 'A remote actor by ID.' );
+		$this->assertTrue( \Activitypub\is_ap_actor( \get_post( $actor_id ) ), 'A remote actor as WP_Post.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( $post_id ), 'A regular post.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( 999999 ), 'A post ID that does not exist.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( null ), 'No post.' );
+	}
+
+	/**
 	 * Test is_ap_post function with different post types.
 	 *
 	 * @covers \Activitypub\is_ap_post

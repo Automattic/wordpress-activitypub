@@ -11,6 +11,7 @@ use Activitypub\Activity\Activity;
 
 use function Activitypub\add_to_outbox;
 use function Activitypub\get_stored_id_forms;
+use function Activitypub\is_ap_actor;
 use function Activitypub\unescape_guid;
 
 /**
@@ -67,7 +68,8 @@ class Following {
 	public static function follow( $post, $user_id ) {
 		$post = \get_post( $post );
 
-		if ( ! $post ) {
+		// Only a cached remote actor can be followed, not any other row.
+		if ( ! is_ap_actor( $post ) ) {
 			return new \WP_Error( 'activitypub_remote_actor_not_found', 'Remote actor not found' );
 		}
 
@@ -142,7 +144,8 @@ class Following {
 	public static function accept( $post, $user_id ) {
 		$post = \get_post( $post );
 
-		if ( ! $post ) {
+		// Only a cached remote actor can be followed, not any other row.
+		if ( ! is_ap_actor( $post ) ) {
 			return new \WP_Error( 'activitypub_remote_actor_not_found', 'Remote actor not found' );
 		}
 
@@ -169,7 +172,8 @@ class Following {
 	public static function reject( $post, $user_id ) {
 		$post = \get_post( $post );
 
-		if ( ! $post ) {
+		// Only a cached remote actor can be followed, not any other row.
+		if ( ! is_ap_actor( $post ) ) {
 			return new \WP_Error( 'activitypub_remote_actor_not_found', 'Remote actor not found' );
 		}
 
@@ -194,7 +198,7 @@ class Following {
 	public static function unfollow( $post, $user_id ) {
 		$post = \get_post( $post );
 
-		if ( ! $post ) {
+		if ( ! is_ap_actor( $post ) ) {
 			return new \WP_Error( 'activitypub_remote_actor_not_found', \__( 'Remote actor not found', 'activitypub' ) );
 		}
 

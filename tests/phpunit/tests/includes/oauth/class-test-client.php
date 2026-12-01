@@ -1073,6 +1073,52 @@ class Test_Client extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A client id that would be stored differently is not registered.
+	 *
+	 * The id is stored through sanitize_text_field(), which removes percent-encoded octets,
+	 * so a lookup for the requested id would not find it, and another id would.
+	 *
+	 * @covers ::discover_and_register
+	 */
+	public function test_discover_refuses_an_id_that_would_be_stored_differently() {
+		$client_id = 'https://app.example/app%41.json';
+		$resolve   = static function () {
+			return array(
+				'ipv4' => array( '93.184.216.34' ),
+				'ipv6' => array(),
+			);
+		};
+		$respond   = static function () use ( $client_id ) {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+				'body'     => \wp_json_encode(
+					array(
+						'client_id'     => $client_id,
+						'client_name'   => 'App',
+						'redirect_uris' => array( 'https://app.example/callback' ),
+					)
+				),
+			);
+		};
+
+		$method = new \ReflectionMethod( Client::class, 'discover_and_register' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		\add_filter( 'activitypub_pre_resolve_public_host', $resolve );
+		\add_filter( 'pre_http_request', $respond );
+		$result = $method->invoke( null, $client_id );
+		\remove_filter( 'pre_http_request', $respond );
+		\remove_filter( 'activitypub_pre_resolve_public_host', $resolve );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_client_id_mismatch', $result->get_error_code() );
+		$this->assertWPError( Client::get( 'https://app.example/app.json' ), 'No client is stored under the shortened id.' );
+	}
+
+	/**
 	 * Helper to call the private normalize_client_metadata method.
 	 *
 	 * @param array $data The raw metadata.
