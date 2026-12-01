@@ -418,7 +418,16 @@ class Webfinger {
 		$data = self::get_data( $uri );
 
 		if ( \is_wp_error( $data ) ) {
-			return $data;
+			// Visitors use this lookup, so they get the input check, not the details of the request to the other host.
+			if ( 'webfinger_invalid_identifier' === $data->get_error_code() ) {
+				return $data;
+			}
+
+			return new \WP_Error(
+				'webfinger_lookup_failed',
+				\__( 'The profile could not be found.', 'activitypub' ),
+				array( 'status' => 400 )
+			);
 		}
 
 		if ( empty( $data['links'] ) || ! \is_array( $data['links'] ) ) {
