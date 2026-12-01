@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Looking up a profile to follow or interact from now shows a short message when the lookup fails.
