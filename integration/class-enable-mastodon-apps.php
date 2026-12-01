@@ -14,6 +14,7 @@ use Activitypub\Collection\Followers;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Http;
 use Activitypub\Proxy;
+use Activitypub\Sanitize;
 use Activitypub\Transformer\Factory;
 use Activitypub\Webfinger as Webfinger_Util;
 use Enable_Mastodon_Apps\Entity\Account;
@@ -23,6 +24,7 @@ use Enable_Mastodon_Apps\Entity\Status;
 
 use function Activitypub\get_remote_metadata_by_actor;
 use function Activitypub\is_user_type_disabled;
+use function Activitypub\user_can_act_as_blog;
 
 /**
  * Class Enable_Mastodon_Apps.
@@ -109,6 +111,24 @@ class Enable_Mastodon_Apps {
 	}
 
 	/**
+	 * Whether the current user owns an actor: may change its profile and see what it hides.
+	 *
+	 * In blog-only mode every user is mapped to the blog actor for display, but only users
+	 * who may act as the blog own it.
+	 *
+	 * @param int $actor_id The actor's user ID, or the blog actor's ID.
+	 *
+	 * @return bool True if the current user owns the actor.
+	 */
+	private static function current_user_owns_actor( $actor_id ) {
+		if ( Actors::BLOG_USER_ID === (int) $actor_id ) {
+			return user_can_act_as_blog();
+		}
+
+		return \get_current_user_id() === (int) $actor_id;
+	}
+
+	/**
 	 * Update profile data for Mastodon API.
 	 *
 	 * @param array $data    The data to act on.
@@ -121,7 +141,11 @@ class Enable_Mastodon_Apps {
 		}
 
 		$user_id = self::maybe_map_user_to_blog( $user_id );
-		$user    = Actors::get_by_id( $user_id );
+		if ( ! self::current_user_owns_actor( $user_id ) ) {
+			return $data;
+		}
+
+		$user = Actors::get_by_id( $user_id );
 		if ( ! $user || \is_wp_error( $user ) ) {
 			return $data;
 		}
@@ -247,7 +271,13 @@ class Enable_Mastodon_Apps {
 	 * @return array The filtered followers
 	 */
 	public static function api_account_followers( $followers, $user_id ) {
-		$user_id               = self::maybe_map_user_to_blog( $user_id );
+		$user_id = self::maybe_map_user_to_blog( $user_id );
+
+		// A hidden social graph is only shown to the owner of the actor.
+		if ( ! Actors::show_social_graph( $user_id ) && ! self::current_user_owns_actor( $user_id ) ) {
+			return $followers;
+		}
+
 		$activitypub_followers = Followers::get_many( $user_id, 40 );
 		$mastodon_followers    = array();
 
@@ -381,7 +411,11 @@ class Enable_Mastodon_Apps {
 			$account->fields
 		);
 
-		$account->followers_count = Followers::count( $user_id );
+		// Count the followers of the actor shown, and only where its social graph may be seen.
+		$account->followers_count = 0;
+		if ( Actors::show_social_graph( $user_id_to_use ) || self::current_user_owns_actor( $user_id_to_use ) ) {
+			$account->followers_count = Followers::count( $user_id_to_use );
+		}
 
 		return $account;
 	}
@@ -471,11 +505,12 @@ class Enable_Mastodon_Apps {
 			$actor_id = $actor->get_id();
 		}
 
+		// Clients show these as received, so remote values get the same cleaning as on the site.
 		$account->id           = \strval( $actor_id );
 		$account->username     = $actor->get_preferred_username();
 		$account->acct         = $actor->get_webfinger();
-		$account->display_name = $actor->get_name();
-		$account->url          = $actor->get_url();
+		$account->display_name = \wp_strip_all_tags( (string) $actor->get_name() );
+		$account->url          = \sanitize_url( (string) $actor->get_url(), array( 'http', 'https' ) );
 		$account->created_at   = new \DateTime( 'now' );
 
 		$icon   = $actor->get_icon();
@@ -487,14 +522,15 @@ class Enable_Mastodon_Apps {
 				$avatar = $icon;
 			}
 		}
+		$avatar = \is_string( $avatar ) ? \sanitize_url( $avatar, array( 'http', 'https' ) ) : '';
 		if ( $avatar ) {
 			$account->avatar        = $avatar;
 			$account->avatar_static = $avatar;
 		}
 
 		$summary = $actor->get_summary();
-		if ( $summary ) {
-			$account->note = $summary;
+		if ( $summary && \is_string( $summary ) ) {
+			$account->note = Sanitize::content( $summary );
 		}
 
 		$image  = $actor->get_image();
@@ -506,6 +542,7 @@ class Enable_Mastodon_Apps {
 				$header = $image;
 			}
 		}
+		$header = \is_string( $header ) ? \sanitize_url( $header, array( 'http', 'https' ) ) : '';
 		if ( $header ) {
 			$account->header        = $header;
 			$account->header_static = $header;
@@ -650,8 +687,13 @@ class Enable_Mastodon_Apps {
 		$status             = new Status();
 		$status->id         = $post_id ?? $object['id'];
 		$status->created_at = new \DateTime( $object['published'] );
-		$status->content    = $object['content'];
+		$status->content    = \is_string( $object['content'] ?? null ) ? $object['content'] : '';
 		$status->account    = $account;
+
+		// A local post comes with its post ID and its content from the transformer; only remote content is cleaned.
+		if ( ! $post_id ) {
+			$status->content = Sanitize::content( $status->content );
+		}
 
 		if ( ! empty( $object['inReplyTo'] ) ) {
 			$status->in_reply_to_id = $object['inReplyTo'];
@@ -660,11 +702,12 @@ class Enable_Mastodon_Apps {
 		if ( ! empty( $object['visibility'] ) ) {
 			$status->visibility = $object['visibility'];
 		}
-		if ( ! empty( $object['url'] ) ) {
-			$status->url = $object['url'];
-			$status->uri = $object['url'];
+		$url = \is_string( $object['url'] ?? null ) ? \sanitize_url( $object['url'], array( 'http', 'https' ) ) : '';
+		if ( $url ) {
+			$status->url = $url;
+			$status->uri = $url;
 		} else {
-			$status->uri = $object['id'];
+			$status->uri = \sanitize_url( (string) $object['id'], array( 'http', 'https' ) );
 		}
 
 		if ( ! empty( $object['attachment'] ) ) {
@@ -680,13 +723,14 @@ class Enable_Mastodon_Apps {
 					);
 
 					$attachment = \array_merge( $default_attachment, $attachment );
+					$url        = \sanitize_url( $attachment['url'], array( 'http', 'https' ) );
 
 					$media_attachment              = new Media_Attachment();
-					$media_attachment->id          = $attachment['url'];
+					$media_attachment->id          = $url;
 					$media_attachment->type        = \strtok( $attachment['mediaType'], '/' );
-					$media_attachment->url         = $attachment['url'];
-					$media_attachment->preview_url = $attachment['url'];
-					$media_attachment->description = $attachment['name'];
+					$media_attachment->url         = $url;
+					$media_attachment->preview_url = $url;
+					$media_attachment->description = \is_string( $attachment['name'] ) ? \wp_strip_all_tags( $attachment['name'] ) : null;
 					if ( $attachment['blurhash'] ) {
 						$media_attachment->blurhash = $attachment['blurhash'];
 					}
@@ -1197,6 +1241,9 @@ class Enable_Mastodon_Apps {
 	 */
 	private static function add_follow_notifications( $notifications, $user_id, $limit = self::DEFAULT_NOTIFICATION_LIMIT, $before_date = null, $after_date = null ) {
 		$user_id = self::maybe_map_user_to_blog( $user_id );
+		if ( ! self::current_user_owns_actor( $user_id ) ) {
+			return $notifications;
+		}
 
 		$follower_args = array(
 			'orderby' => 'post_date',

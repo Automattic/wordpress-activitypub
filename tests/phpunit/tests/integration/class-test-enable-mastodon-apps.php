@@ -7,6 +7,7 @@
 
 namespace Activitypub\Tests\Integration;
 
+use Activitypub\Activity\Actor;
 use Activitypub\Collection\Extra_Fields;
 use Activitypub\Collection\Followers;
 use Activitypub\Collection\Remote_Actors;
@@ -820,6 +821,152 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 
 		$this->assertCount( 1, $followers );
 		$this->assertEquals( 'https://remote.example.com/follower-avatar.png', $followers[0]->avatar );
+	}
+
+	/**
+	 * In blog-only mode, only a user who may act as the blog changes the blog profile.
+	 *
+	 * @covers ::api_update_credentials
+	 */
+	public function test_update_credentials_in_blog_mode_needs_the_blog_owner() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_BLOG_MODE );
+		\update_option( 'blogdescription', 'Original tagline' );
+
+		$author = self::factory()->user->create( array( 'role' => 'author' ) );
+		\get_user_by( 'id', $author )->add_cap( 'activitypub' );
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+
+		\wp_set_current_user( $author );
+		$data = \apply_filters( 'mastodon_api_update_credentials', array( 'note' => 'Tagline from an author' ), $author );
+
+		$this->assertSame( 'Original tagline', \get_option( 'blogdescription' ), 'An author does not change the blog profile.' );
+		$this->assertArrayHasKey( 'note', $data, 'The data is left for other handlers.' );
+
+		\wp_set_current_user( $admin );
+		\apply_filters( 'mastodon_api_update_credentials', array( 'note' => 'Tagline from an admin' ), $admin );
+
+		$this->assertSame( 'Tagline from an admin', \get_option( 'blogdescription' ), 'An administrator still changes it.' );
+
+		\wp_set_current_user( 0 );
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
+	 * A hidden social graph is only listed for the owner of the actor.
+	 *
+	 * @covers ::api_account_followers
+	 */
+	public function test_hidden_followers_are_only_listed_for_the_owner() {
+		$owner = self::factory()->user->create( array( 'role' => 'author' ) );
+		\get_user_by( 'id', $owner )->add_cap( 'activitypub' );
+		$other = self::factory()->user->create();
+
+		$actor_data = array(
+			'id'                => 'https://remote.example.com/actor/hidden-follower',
+			'type'              => 'Person',
+			'url'               => 'https://remote.example.com/actor/hidden-follower',
+			'inbox'             => 'https://remote.example.com/actor/hidden-follower/inbox',
+			'name'              => 'Hidden Follower',
+			'preferredUsername' => 'hiddenfollower',
+		);
+		$metadata   = static function () use ( $actor_data ) {
+			return $actor_data;
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+
+		$this->assertNotInstanceOf( 'WP_Error', Followers::add( $owner, $actor_data['id'] ) );
+		\update_user_option( $owner, 'activitypub_hide_social_graph', '1' );
+
+		\wp_set_current_user( $other );
+		$for_other       = \apply_filters( 'mastodon_api_account_followers', array(), $owner );
+		$count_for_other = Enable_Mastodon_Apps::api_account_internal( null, $owner )->followers_count;
+
+		\wp_set_current_user( $owner );
+		$for_owner       = \apply_filters( 'mastodon_api_account_followers', array(), $owner );
+		$count_for_owner = Enable_Mastodon_Apps::api_account_internal( null, $owner )->followers_count;
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+		\wp_set_current_user( 0 );
+
+		$this->assertSame( array(), $for_other, 'Another user does not get the hidden followers.' );
+		$this->assertSame( 0, $count_for_other, 'Another user does not get their number either.' );
+		$this->assertCount( 1, $for_owner, 'The owner still gets them.' );
+		$this->assertSame( 1, $count_for_owner, 'The owner still gets the number.' );
+	}
+
+	/**
+	 * Remote values are cleaned before they reach a client.
+	 *
+	 * @covers ::activity_to_status
+	 * @covers ::actor_to_account
+	 */
+	public function test_remote_values_are_cleaned_for_clients() {
+		$to_status = new \ReflectionMethod( Enable_Mastodon_Apps::class, 'activity_to_status' );
+		$to_status->setAccessible( true );
+		$status = $to_status->invoke(
+			null,
+			array(
+				'id'         => 'https://example.org/posts/clean',
+				'type'       => 'Note',
+				'published'  => '2026-01-01T12:00:00Z',
+				'url'        => 'javascript:void(0)',
+				'content'    => '<p>Text<img src="x" onerror="void(0)"></p>',
+				'attachment' => array(
+					array(
+						'type'      => 'Image',
+						'url'       => 'https://example.org/image.jpg',
+						'mediaType' => 'image/jpeg',
+						'name'      => '<b>An image</b>',
+					),
+				),
+			),
+			new Account()
+		);
+
+		$this->assertStringContainsString( 'Text', $status->content );
+		$this->assertStringNotContainsString( 'onerror', $status->content );
+		$this->assertSame( 'https://example.org/posts/clean', $status->uri, 'A URL that is not http(s) is not used.' );
+		$this->assertSame( 'An image', $status->media_attachments[0]->description );
+
+		// A local post comes with its post ID and keeps the content the transformer built.
+		$local = $to_status->invoke(
+			null,
+			array(
+				'id'        => 'https://example.org/?p=1',
+				'type'      => 'Note',
+				'published' => '2026-01-01T12:00:00Z',
+				'content'   => '<div class="local">Local [text]</div>',
+			),
+			new Account(),
+			1
+		);
+		$this->assertSame( '<div class="local">Local [text]</div>', $local->content );
+
+		$to_account = new \ReflectionMethod( Enable_Mastodon_Apps::class, 'actor_to_account' );
+		$to_account->setAccessible( true );
+		$account = $to_account->invoke(
+			null,
+			Actor::init_from_array(
+				array(
+					'id'      => 'https://example.org/users/clean',
+					'type'    => 'Person',
+					'name'    => '<b>Name</b>',
+					'url'     => 'javascript:void(0)',
+					'summary' => '<p>Bio<img src="x" onerror="void(0)"></p>',
+					'icon'    => array(
+						'type' => 'Image',
+						'url'  => 'javascript:void(0)',
+					),
+				)
+			),
+			1
+		);
+
+		$this->assertSame( 'Name', $account->display_name );
+		$this->assertSame( '', $account->url );
+		$this->assertStringContainsString( 'Bio', $account->note );
+		$this->assertStringNotContainsString( 'onerror', $account->note );
+		$this->assertNotSame( 'javascript:void(0)', $account->avatar );
 	}
 
 	/**
