@@ -91,6 +91,11 @@ class Blocks {
 		// Before do_blocks() at 9.
 		\add_filter( 'the_content', array( Emoji::class, 'remove_blocks_in_tags' ), 8 );
 
+		foreach ( array( 'reply', 'quote', 'emoji', 'image', 'audio', 'video' ) as $remote_block ) {
+			// Late, after the callbacks that rebuild these blocks for federation.
+			\add_filter( 'render_block_activitypub/' . $remote_block, __NAMESPACE__ . '\encode_shortcode_brackets', 20 );
+		}
+
 		\add_action( 'activitypub_before_get_content', array( self::class, 'add_post_transformation_callbacks' ) );
 		\add_filter( 'activitypub_the_content', array( self::class, 'remove_post_transformation_callbacks' ) );
 	}

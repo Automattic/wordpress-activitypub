@@ -2012,4 +2012,50 @@ class Test_Blocks extends \WP_UnitTestCase {
 		$this->assertSame( ':blobcat:', $processor->get_attribute( 'title' ) );
 		$this->assertFalse( $processor->next_tag( 'img' ) );
 	}
+
+	/**
+	 * Data provider for the blocks that show content from other servers.
+	 *
+	 * @return array[]
+	 */
+	public function remote_block_provider() {
+		return array(
+			'reply' => array( 'reply' ),
+			'quote' => array( 'quote' ),
+			'emoji' => array( 'emoji' ),
+			'image' => array( 'image' ),
+			'audio' => array( 'audio' ),
+			'video' => array( 'video' ),
+		);
+	}
+
+	/**
+	 * Text from other servers in these blocks does not run local shortcodes.
+	 *
+	 * Core runs do_shortcode() on the_content after the blocks are rendered. The encoding also
+	 * applies to HTML that a callback rebuilds, as the federation callbacks do.
+	 *
+	 * @dataProvider remote_block_provider
+	 * @covers \Activitypub\encode_shortcode_brackets
+	 *
+	 * @param string $name The block name without the namespace.
+	 */
+	public function test_remote_text_in_blocks_runs_no_shortcode( $name ) {
+		\add_shortcode( 'activitypub_test_tag', '__return_empty_string' );
+
+		$html    = '<figure><img src="https://remote.example/a.png" alt="Photo [activitypub_test_tag]" /><figcaption>[activitypub_test_tag]</figcaption></figure>';
+		$rebuild = static function () use ( $html ) {
+			return $html;
+		};
+		\add_filter( 'render_block_activitypub/' . $name, $rebuild );
+
+		$rendered = \apply_filters( 'render_block_activitypub/' . $name, '', array( 'blockName' => 'activitypub/' . $name ) ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Core names this hook after the block.
+		$output   = \do_shortcode( $rendered );
+
+		\remove_filter( 'render_block_activitypub/' . $name, $rebuild );
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		$this->assertStringContainsString( '&#91;activitypub_test_tag]', $output, 'The shortcode stays as text.' );
+		$this->assertSame( \html_entity_decode( $html ), \html_entity_decode( $output ), 'The text a browser shows is the same.' );
+	}
 }
