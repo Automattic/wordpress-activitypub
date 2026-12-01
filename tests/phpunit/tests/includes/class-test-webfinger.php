@@ -420,6 +420,52 @@ class Test_Webfinger extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Data provider for failed lookups of the remote host.
+	 *
+	 * @return array[]
+	 */
+	public function failed_lookup_provider() {
+		return array(
+			'transport error' => array( 'refused.example', new \WP_Error( 'http_request_failed', 'cURL error 7: Failed to connect to refused.example port 443' ) ),
+			'not found'       => array(
+				'missing.example',
+				array(
+					'response' => array( 'code' => 404 ),
+					'headers'  => array(),
+					'body'     => 'Not Found',
+				),
+			),
+		);
+	}
+
+	/**
+	 * A failed lookup gives visitors a fixed error, not the details of the request to the other host.
+	 *
+	 * @dataProvider failed_lookup_provider
+	 * @covers ::get_intent_endpoint
+	 *
+	 * @param string          $host     The host of the looked up account.
+	 * @param array|\WP_Error $response The response of the other host.
+	 */
+	public function test_get_intent_endpoint_hides_lookup_details( $host, $response ) {
+		$filter = static function () use ( $response ) {
+			return $response;
+		};
+		\add_filter( 'pre_http_request', $filter );
+
+		$result = Webfinger::get_intent_endpoint( 'user@' . $host, 'follow', true );
+
+		\remove_filter( 'pre_http_request', $filter );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'webfinger_lookup_failed', $result->get_error_code() );
+		$this->assertSame( array( 'status' => 400 ), $result->get_error_data() );
+
+		$invalid = Webfinger::get_intent_endpoint( 'not an identifier', 'follow', true );
+		$this->assertSame( 'webfinger_invalid_identifier', $invalid->get_error_code(), 'The input check is still passed on.' );
+	}
+
+	/**
 	 * Test get_intent_endpoint without fallback returns error.
 	 *
 	 * @covers ::get_intent_endpoint
