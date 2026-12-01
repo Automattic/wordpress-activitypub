@@ -91,6 +91,10 @@ class Blocks {
 		// Before do_blocks() at 9.
 		\add_filter( 'the_content', array( Emoji::class, 'remove_blocks_in_tags' ), 8 );
 
+		foreach ( array( 'reply', 'quote', 'emoji', 'image', 'audio', 'video' ) as $remote_block ) {
+			\add_filter( 'render_block_activitypub/' . $remote_block, array( self::class, 'encode_shortcode_brackets' ) );
+		}
+
 		\add_action( 'activitypub_before_get_content', array( self::class, 'add_post_transformation_callbacks' ) );
 		\add_filter( 'activitypub_the_content', array( self::class, 'remove_post_transformation_callbacks' ) );
 	}
@@ -181,6 +185,24 @@ class Blocks {
 	 */
 	public static function handle_quotation_of_get_param() {
 		self::enqueue_intent_script( 'quotation_of', 'quote-intent' );
+	}
+
+	/**
+	 * Keep shortcodes in content from other servers from running.
+	 *
+	 * These blocks show names, titles, descriptions and URLs from other servers, and
+	 * `do_shortcode()` runs on `the_content` after the blocks are rendered. Like
+	 * {@see Sanitize::content()}, the opening bracket is encoded: browsers show `&#91;`
+	 * as `[` again, in text and in attributes, and the shortcode regex no longer matches.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string $html The rendered block, or other HTML from another server.
+	 *
+	 * @return string The HTML without an opening shortcode bracket.
+	 */
+	public static function encode_shortcode_brackets( $html ) {
+		return \str_replace( '[', '&#91;', (string) $html );
 	}
 
 	/**
@@ -594,7 +616,8 @@ class Blocks {
 			array(
 				'id'                  => \wp_unique_id( 'activitypub-' . $endpoint . '-block-' ),
 				'data-wp-interactive' => $store_name,
-				'data-wp-context'     => \wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ),
+				// The names come from other servers; the browser decodes the attribute before the JSON is read.
+				'data-wp-context'     => self::encode_shortcode_brackets( \wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ) ),
 			)
 		);
 

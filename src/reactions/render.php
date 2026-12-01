@@ -475,7 +475,8 @@ $wrapper_attrs = array(
 	'id'                  => $block_id,
 	'class'               => $attributes['className'] ?? '',
 	'data-wp-interactive' => 'activitypub/reactions',
-	'data-wp-context'     => wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ),
+	// The names come from other servers; the browser decodes the attribute before the JSON is read.
+	'data-wp-context'     => Blocks::encode_shortcode_brackets( wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ) ),
 	'data-wp-init'        => 'callbacks.initReactions',
 );
 
