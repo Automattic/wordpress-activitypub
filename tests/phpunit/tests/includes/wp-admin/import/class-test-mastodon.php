@@ -1713,7 +1713,7 @@ class Test_Mastodon extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Data provider for archives, with and without an outbox.
+	 * Data provider for archives, with and without an outbox, and a file that is no archive.
 	 *
 	 * @return array[]
 	 */
@@ -1721,6 +1721,7 @@ class Test_Mastodon extends \WP_UnitTestCase {
 		return array(
 			'without outbox' => array( array( 'notes.txt' => 'notes' ) ),
 			'with outbox'    => array( array( 'outbox.json' => '{"orderedItems":[]}' ) ),
+			'not an archive' => array( null ),
 		);
 	}
 
@@ -1730,7 +1731,7 @@ class Test_Mastodon extends \WP_UnitTestCase {
 	 * @dataProvider archive_provider
 	 * @covers \Activitypub\WP_Admin\Import\Mastodon::import
 	 *
-	 * @param array $entries File names and contents of the archive.
+	 * @param array|null $entries File names and contents of the archive, or null for a file that is no archive.
 	 */
 	public function test_import_removes_its_working_directory( $entries ) {
 		if ( ! \class_exists( 'ZipArchive' ) ) {
@@ -1738,12 +1739,16 @@ class Test_Mastodon extends \WP_UnitTestCase {
 		}
 
 		$zip_file = \wp_tempnam( 'archive.zip' );
-		$zip      = new \ZipArchive();
-		$zip->open( $zip_file, \ZipArchive::OVERWRITE );
-		foreach ( $entries as $name => $content ) {
-			$zip->addFromString( $name, $content );
+		if ( null === $entries ) {
+			\file_put_contents( $zip_file, 'not an archive' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		} else {
+			$zip = new \ZipArchive();
+			$zip->open( $zip_file, \ZipArchive::OVERWRITE );
+			foreach ( $entries as $name => $content ) {
+				$zip->addFromString( $name, $content );
+			}
+			$zip->close();
 		}
-		$zip->close();
 
 		$import_id = self::factory()->attachment->create( array( 'post_mime_type' => 'application/zip' ) );
 		\update_attached_file( $import_id, $zip_file );
@@ -1768,6 +1773,7 @@ class Test_Mastodon extends \WP_UnitTestCase {
 			$during = array(
 				'archive'   => $archive->getValue(),
 				'real_path' => \realpath( $archive->getValue() ),
+				'mode'      => \fileperms( $archive->getValue() ) & 0777,
 				'allowed'   => \apply_filters( 'activitypub_allowed_import_directories', array( WP_CONTENT_DIR ), '' ),
 			);
 		};
@@ -1775,13 +1781,18 @@ class Test_Mastodon extends \WP_UnitTestCase {
 
 		\ob_start();
 		Mastodon::import();
-		\ob_end_clean();
+		$output = \ob_get_clean();
 
 		\remove_action( 'import_start', $on_start );
+
+		if ( null === $entries ) {
+			$this->assertStringNotContainsString( 'All done', $output, 'A file that is no archive is not imported.' );
+		}
 
 		if ( isset( $entries['outbox.json'] ) ) {
 			$this->assertStringStartsWith( \trailingslashit( \get_temp_dir() ) . 'activitypub-import-', $during['archive'], 'The archive is unpacked into the temp directory.' );
 			$this->assertNotFalse( $during['real_path'], 'The working directory exists during the import.' );
+			$this->assertSame( 0700, $during['mode'], 'Only the owner can read the working directory.' );
 			$this->assertSame( array( $during['real_path'] ), $during['allowed'], 'Only the archive is allowed for local media.' );
 			$this->assertDirectoryDoesNotExist( $during['archive'], 'The working directory is removed.' );
 			$this->assertSame( array( WP_CONTENT_DIR ), \apply_filters( 'activitypub_allowed_import_directories', array( WP_CONTENT_DIR ), '' ), 'The restriction ends with the import.' );

@@ -235,8 +235,17 @@ class Mastodon {
 		\add_filter( 'activitypub_allowed_import_directories', $only_archive );
 
 		try {
+			// Only the web server's user may read the working directory.
+			$wp_filesystem->mkdir( $working_dir, 0700 );
+
 			// Unzip package to working directory.
-			\unzip_file( $file, $working_dir );
+			$unzipped = \unzip_file( $file, $working_dir );
+			if ( \is_wp_error( $unzipped ) ) {
+				echo '<p><strong>' . \esc_html( $error_message ) . '</strong><br />';
+				echo \esc_html( $unzipped->get_error_message() ) . '</p>';
+				return;
+			}
+
 			self::maybe_unwrap_archive();
 
 			if ( ! $wp_filesystem->exists( self::$archive . '/outbox.json' ) ) {
