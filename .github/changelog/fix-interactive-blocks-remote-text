@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Names of other accounts in the Followers, Following and Reactions blocks are now escaped the same way as other text from other servers.

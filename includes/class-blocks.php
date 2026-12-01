@@ -599,7 +599,8 @@ class Blocks {
 			array(
 				'id'                  => \wp_unique_id( 'activitypub-' . $endpoint . '-block-' ),
 				'data-wp-interactive' => $store_name,
-				'data-wp-context'     => \wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ),
+				// Core runs the content's shortcodes in attributes too; the browser decodes the attribute before reading the JSON.
+				'data-wp-context'     => encode_shortcode_brackets( \wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ) ),
 			)
 		);
 
@@ -618,6 +619,8 @@ class Blocks {
 					'total'        => $data['total'],
 					'per_page'     => $_per_page,
 					'nav_label'    => $nav_label,
+					'items'        => $prepared_items,
+					'namespace'    => $store_name,
 				)
 			);
 			?>
@@ -1163,6 +1166,8 @@ class Blocks {
 			'total'           => 0,
 			'per_page'        => 10,
 			'nav_label'       => \__( 'Actor navigation', 'activitypub' ),
+			'items'           => array(),
+			'namespace'       => '',
 		);
 
 		$args = \wp_parse_args( $args, $defaults );
@@ -1170,24 +1175,29 @@ class Blocks {
 		// Sanitize numeric values, ensuring per_page is at least 1 to avoid division by zero.
 		$args['total']    = \absint( $args['total'] );
 		$args['per_page'] = \max( 1, \absint( $args['per_page'] ) );
-		?>
 
-		<div class="activitypub-actor-list-container">
-			<ul class="activitypub-actor-list">
-				<template data-wp-each="context.items">
-					<li class="activitypub-actor-item">
-						<a href="#"
+		/*
+		 * One item, as the template for the browser or, with its data, as rendered on the server.
+		 * The server renders the items itself (`data-wp-each-child`), so the names from other
+		 * servers are encoded like other remote text before the content's shortcodes run.
+		 */
+		$render_item = static function ( $item = null ) use ( $args ) {
+			$icon = (string) object_to_uri( $item['icon'] ?? null );
+			?>
+					<li class="activitypub-actor-item"<?php echo $item ? ' data-wp-each-child="' . \esc_attr( $args['namespace'] . '::context.items' ) . '"' : ''; ?>>
+						<a href="<?php echo $item ? \esc_url( $item['url'] ) : '#'; ?>"
 							data-wp-bind--href="context.item.url"
 							class="activitypub-actor-link"
 							target="_blank"
 							rel="external noreferrer noopener"
+							<?php echo $item ? 'title="' . \esc_attr( $item['handle'] ) . '"' : ''; ?>
 							data-wp-bind--title="context.item.handle">
 
 							<?php if ( $args['show_avatars'] ) : ?>
 							<img
 								data-wp-bind--src="context.item.icon.url"
 								data-wp-on--error="callbacks.setDefaultAvatar"
-								src=""
+								src="<?php echo $item ? \esc_url( $icon ) : ''; ?>"
 								alt=""
 								class="activitypub-actor-avatar"
 								width="48"
@@ -1196,8 +1206,8 @@ class Blocks {
 							<?php endif; ?>
 
 							<div class="activitypub-actor-info">
-								<span class="activitypub-actor-name" data-wp-text="context.item.name"></span>
-								<span class="activitypub-actor-handle" data-wp-text="context.item.handle"></span>
+								<span class="activitypub-actor-name" data-wp-text="context.item.name"><?php echo $item ? \esc_html( $item['name'] ) : ''; ?></span>
+								<span class="activitypub-actor-handle" data-wp-text="context.item.handle"><?php echo $item ? \esc_html( $item['handle'] ) : ''; ?></span>
 							</div>
 
 							<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" class="external-link-icon" aria-hidden="true" focusable="false" fill="currentColor">
@@ -1205,7 +1215,23 @@ class Blocks {
 							</svg>
 						</a>
 					</li>
+			<?php
+		};
+		?>
+
+		<div class="activitypub-actor-list-container">
+			<ul class="activitypub-actor-list">
+				<template data-wp-each="context.items">
+					<?php $render_item(); ?>
 				</template>
+				<?php
+				\ob_start();
+				// The items need the store to be recognized by the browser.
+				foreach ( $args['namespace'] ? $args['items'] : array() as $item ) {
+					$render_item( $item );
+				}
+				echo encode_shortcode_brackets( \ob_get_clean() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in $render_item().
+				?>
 			</ul>
 
 			<?php if ( $args['show_pagination'] && $args['total'] > $args['per_page'] ) : ?>

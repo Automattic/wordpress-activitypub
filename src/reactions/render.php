@@ -9,6 +9,7 @@ use Activitypub\Blocks;
 use Activitypub\Collection\Interactions;
 use Activitypub\Comment;
 
+use function Activitypub\encode_shortcode_brackets;
 use function Activitypub\get_post_id;
 use function Activitypub\get_reaction_author_name;
 use function Activitypub\is_activitypub_request;
@@ -280,11 +281,20 @@ ob_start();
 		<span class="reaction-action-placeholder" aria-hidden="true"><?php echo esc_html( $singular ); ?></span>
 		<?php endif; ?>
 		<div class="reaction-summary">
-		<?php if ( $show_avatars ) : ?>
-		<ul class="reaction-avatars">
-			<template data-wp-each="context.reactions.<?php echo esc_attr( $_type ); ?>.items">
-				<li>
+		<?php
+		if ( $show_avatars ) :
+			$each_path = 'context.reactions.' . $_type . '.items';
+
+			/*
+			 * One avatar, as the template for the browser or, with its data, as rendered on the
+			 * server. The server renders the avatars itself (`data-wp-each-child`), so the names
+			 * from other servers are encoded like other remote text.
+			 */
+			$render_avatar = static function ( $item = null ) use ( $each_path ) {
+				?>
+				<li<?php echo $item ? ' data-wp-each-child="' . esc_attr( 'activitypub/reactions::' . $each_path ) . '"' : ''; ?>>
 					<a
+						<?php echo $item ? 'href="' . esc_url( $item['url'] ) . '" title="' . esc_attr( $item['name'] ) . '"' : ''; ?>
 						data-wp-bind--href="context.item.url"
 						data-wp-bind--title="context.item.name"
 						target="_blank"
@@ -297,12 +307,25 @@ ob_start();
 							class="reaction-avatar"
 							height="32"
 							width="32"
-							src=""
-							alt=""
+							src="<?php echo $item ? esc_url( $item['avatar'] ) : ''; ?>"
+							alt="<?php echo $item ? esc_attr( $item['name'] ) : ''; ?>"
 						/>
 					</a>
 				</li>
+				<?php
+			};
+			?>
+		<ul class="reaction-avatars">
+			<template data-wp-each="<?php echo esc_attr( $each_path ); ?>">
+				<?php $render_avatar(); ?>
 			</template>
+			<?php
+			ob_start();
+			foreach ( $reaction['items'] as $item ) {
+				$render_avatar( $item );
+			}
+			echo encode_shortcode_brackets( ob_get_clean() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in $render_avatar().
+			?>
 		</ul>
 		<?php endif; ?>
 		<button
@@ -475,7 +498,8 @@ $wrapper_attrs = array(
 	'id'                  => $block_id,
 	'class'               => $attributes['className'] ?? '',
 	'data-wp-interactive' => 'activitypub/reactions',
-	'data-wp-context'     => wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ),
+	// Core runs the content's shortcodes in attributes too; the browser decodes the attribute before reading the JSON.
+	'data-wp-context'     => encode_shortcode_brackets( wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ) ),
 	'data-wp-init'        => 'callbacks.initReactions',
 );
 
