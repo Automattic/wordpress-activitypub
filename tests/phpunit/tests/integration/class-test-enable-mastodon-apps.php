@@ -857,7 +857,8 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 	 * @covers ::api_account_followers
 	 */
 	public function test_hidden_followers_are_only_listed_for_the_owner() {
-		$owner = self::factory()->user->create();
+		$owner = self::factory()->user->create( array( 'role' => 'author' ) );
+		\get_user_by( 'id', $owner )->add_cap( 'activitypub' );
 		$other = self::factory()->user->create();
 
 		$actor_data = array(
