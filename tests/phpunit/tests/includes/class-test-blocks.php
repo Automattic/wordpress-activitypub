@@ -9,7 +9,10 @@ namespace Activitypub\Tests;
 
 use Activitypub\Blocks;
 use Activitypub\Collection\Extra_Fields;
+use Activitypub\Collection\Followers;
+use Activitypub\Collection\Following;
 use Activitypub\Collection\Interactions;
+use Activitypub\Collection\Remote_Actors;
 use Activitypub\Collection\Remote_Posts;
 use Activitypub\Tests\Remote_Request_Stub;
 use Activitypub\Transformer\Post;
@@ -2057,5 +2060,109 @@ class Test_Blocks extends \WP_UnitTestCase {
 
 		$this->assertStringContainsString( '&#91;activitypub_test_tag]', $output, 'The shortcode stays as text.' );
 		$this->assertSame( \html_entity_decode( $html ), \html_entity_decode( $output ), 'The text a browser shows is the same.' );
+	}
+
+	/**
+	 * Data provider for the blocks that list accounts of other servers.
+	 *
+	 * @return array[]
+	 */
+	public function actor_list_block_provider() {
+		return array(
+			'followers' => array( 'followers' ),
+			'following' => array( 'following' ),
+		);
+	}
+
+	/**
+	 * Names of other servers' accounts in the Followers and Following blocks do not run local shortcodes.
+	 *
+	 * The blocks render their list on the server; core renders the content's shortcodes after it.
+	 *
+	 * @dataProvider actor_list_block_provider
+	 * @covers ::render_actor_list
+	 *
+	 * @param string $endpoint The block, followers or following.
+	 */
+	public function test_actor_list_names_run_no_shortcode( $endpoint ) {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+
+		$actor = array(
+			'id'                => 'https://remote.example/users/fan',
+			'type'              => 'Person',
+			'url'               => 'https://remote.example/@fan',
+			'inbox'             => 'https://remote.example/users/fan/inbox',
+			'name'              => 'Fan [activitypub_test_tag]',
+			'preferredUsername' => 'fan',
+		);
+
+		if ( 'followers' === $endpoint ) {
+			$metadata = static function () use ( $actor ) {
+				return $actor;
+			};
+			\add_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+			Followers::add( $user_id, $actor['id'] );
+			\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+		} else {
+			\add_post_meta( Remote_Actors::upsert( $actor ), Following::FOLLOWING_META_KEY, $user_id );
+			\register_block_type_from_metadata( ACTIVITYPUB_PLUGIN_DIR . '/build/following' );
+		}
+
+		\add_shortcode( 'activitypub_test_tag', array( $this, 'shortcode_ran' ) );
+		$output = \apply_filters( 'the_content', '<!-- wp:activitypub/' . $endpoint . ' {"selectedUser":"' . $user_id . '"} /-->' );
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		if ( 'following' === $endpoint ) {
+			\unregister_block_type( 'activitypub/following' );
+		}
+
+		$this->assertStringContainsString( 'Fan [activitypub_test_tag]', \html_entity_decode( $output ), 'The name is shown as text.' );
+		$this->assertStringNotContainsString( 'shortcode ran', $output );
+	}
+
+	/**
+	 * Names of other servers' accounts in the Reactions block do not run local shortcodes.
+	 */
+	public function test_reaction_names_run_no_shortcode() {
+		$post_id = self::factory()->post->create();
+
+		$metadata = static function () {
+			return array(
+				'name'              => 'Fan [activitypub_test_tag]',
+				'preferredUsername' => 'fan',
+				'id'                => 'https://remote.example/users/fan',
+				'url'               => 'https://remote.example/@fan',
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+		\add_filter( 'pre_comment_approved', '__return_true' );
+		Interactions::add_reaction(
+			array(
+				'type'   => 'Like',
+				'actor'  => 'https://remote.example/users/fan',
+				'object' => \get_permalink( $post_id ),
+				'id'     => 'https://remote.example/activities/like/1',
+			)
+		);
+		\remove_filter( 'pre_comment_approved', '__return_true' );
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+
+		\add_shortcode( 'activitypub_test_tag', array( $this, 'shortcode_ran' ) );
+		$output = \apply_filters( 'the_content', '<!-- wp:activitypub/reactions {"postId":' . $post_id . '} /-->' );
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		$this->assertStringContainsString( 'Fan [activitypub_test_tag]', \html_entity_decode( $output ), 'The name is shown as text.' );
+		$this->assertStringNotContainsString( 'shortcode ran', $output );
+	}
+
+	/**
+	 * Test shortcode callback that marks the output when it runs.
+	 *
+	 * @return string The marker.
+	 */
+	public function shortcode_ran() {
+		return 'shortcode ran';
 	}
 }
