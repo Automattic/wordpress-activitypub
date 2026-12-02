@@ -83,26 +83,26 @@ class Post_Types {
 			\add_post_type_support( $post_type, 'activitypub' );
 		}
 
-		// After do_blocks() at 9, before do_shortcode() at 11.
-		\add_filter( 'the_content', array( self::class, 'encode_remote_post_shortcodes' ), 10 );
+		\add_filter( 'pre_do_shortcode_tag', array( self::class, 'skip_remote_post_shortcodes' ), 10, 4 );
 	}
 
 	/**
-	 * Encode the shortcodes in the content of a post from another server.
+	 * Keep the shortcodes in a post from another server as text.
 	 *
 	 * New posts are stored encoded by {@see Sanitize::content()}, posts stored before that are not.
-	 *
-	 * Runs after do_blocks(), because `&#91;` would break the JSON attributes of the block
-	 * delimiters.
+	 * Every shortcode runs through this filter, `[embed]` too.
 	 *
 	 * @since unreleased
 	 *
-	 * @param string $content The post content.
+	 * @param false|string $output The output to short-circuit with, false to run the shortcode.
+	 * @param string       $tag    The shortcode name.
+	 * @param array|string $attr   The shortcode attributes.
+	 * @param array        $m      The regular expression match of the shortcode.
 	 *
-	 * @return string The content, with `[` encoded for a post from another server.
+	 * @return false|string The shortcode as text in a post from another server, else `$output`.
 	 */
-	public static function encode_remote_post_shortcodes( $content ) {
-		return is_ap_post( \get_post() ) ? encode_shortcode_brackets( $content ) : $content;
+	public static function skip_remote_post_shortcodes( $output, $tag, $attr, $m ) {
+		return is_ap_post( \get_post() ) ? $m[0] : $output;
 	}
 
 	/**
