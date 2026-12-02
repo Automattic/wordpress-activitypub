@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Signed requests for profiles and posts outside the REST API are checked only against the headers the request actually sent.
