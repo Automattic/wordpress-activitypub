@@ -8,6 +8,7 @@
 namespace Activitypub\WP_Admin\Import;
 
 use Activitypub\Attachments;
+use Activitypub\Collection\Remote_Posts;
 use Activitypub\Sanitize;
 
 use function Activitypub\date_to_timestamp;
@@ -313,9 +314,9 @@ class Mastodon {
 		$posts_to_import = array();
 		$self_replies    = array();
 
-		foreach ( self::$outbox['orderedItems'] as $post ) {
-			// Skip boosts.
-			if ( 'Announce' === $post['type'] ) {
+		foreach ( (array) ( self::$outbox['orderedItems'] ?? array() ) as $post ) {
+			// Skip boosts, and posts without an id to map their replies by.
+			if ( ! \is_array( $post ) || 'Announce' === ( $post['type'] ?? '' ) || ! \is_string( $post['object']['id'] ?? null ) ) {
 				continue;
 			}
 
@@ -407,7 +408,10 @@ class Mastodon {
 	 * @return bool True if replying to own post.
 	 */
 	private static function is_self_reply( $post ) {
-		if ( empty( $post['object']['inReplyTo'] ) ) {
+		$in_reply_to = string_or_empty( $post['object']['inReplyTo'] ?? null );
+		$actor       = string_or_empty( $post['actor'] ?? null );
+
+		if ( ! $in_reply_to || ! $actor ) {
 			return false;
 		}
 
@@ -421,7 +425,7 @@ class Mastodon {
 		 * Adding a trailing slash ensures we don't match partial usernames
 		 * (e.g., "example" shouldn't match "example2").
 		 */
-		return \str_starts_with( $post['object']['inReplyTo'], \rtrim( $post['actor'], '/' ) . '/' );
+		return \str_starts_with( $in_reply_to, \rtrim( $actor, '/' ) . '/' );
 	}
 
 	/**
@@ -444,23 +448,14 @@ class Mastodon {
 		 */
 		$post_data = array(
 			'post_author'  => self::$author,
-			'post_date'    => $post['published'],
+			'post_date'    => string_or_empty( $post['published'] ?? null ) ?: \current_time( 'mysql' ),
 			// Slashed like the federated path: wp_insert_post() unslashes what it is given.
 			'post_excerpt' => \wp_slash( \wp_strip_all_tags( string_or_empty( $post['object']['summary'] ?? null ) ) ),
 			'post_content' => \wp_slash( Sanitize::content( $post['object']['content'] ?? '' ) ),
 			'post_status'  => 'publish',
 			'post_type'    => 'post',
 			'meta_input'   => array( '_source_id' => $post['object']['id'] ),
-			'tags_input'   => \array_map(
-				static function ( $tag ) {
-					if ( 'Hashtag' === $tag['type'] ) {
-						return \ltrim( $tag['name'], '#' );
-					}
-
-					return '';
-				},
-				$post['object']['tag'] ?? array()
-			),
+			'tags_input'   => Remote_Posts::extract_hashtags( $post['object']['tag'] ?? array() ),
 		);
 
 		/**
@@ -518,7 +513,7 @@ class Mastodon {
 		\set_post_format( $post_id, 'status' );
 
 		// Process attachments if enabled.
-		if ( self::$fetch_attachments && ! empty( $post['object']['attachment'] ) ) {
+		if ( self::$fetch_attachments && ! empty( $post['object']['attachment'] ) && \is_array( $post['object']['attachment'] ) ) {
 			// Prepend archive path to attachment URLs for local files.
 			$attachments = \array_map( array( self::class, 'prepend_archive_path' ), $post['object']['attachment'] );
 
@@ -638,7 +633,7 @@ class Mastodon {
 			 */
 			// Slashed like the federated path: wp_insert_comment() unslashes what it is given.
 			'comment_content'  => \wp_slash( Sanitize::comment_content( $post['object']['content'] ?? '' ) ),
-			'comment_date'     => $post['published'],
+			'comment_date'     => string_or_empty( $post['published'] ?? null ) ?: \current_time( 'mysql' ),
 			'user_id'          => self::$author,
 			'comment_approved' => 1,
 		);
@@ -718,8 +713,10 @@ class Mastodon {
 	 * @return array The attachment array with updated URL.
 	 */
 	private static function prepend_archive_path( $attachment ) {
-		if ( ! empty( $attachment['url'] ) && ! \preg_match( '#^https?://#i', $attachment['url'] ) ) {
-			$attachment['url'] = self::$archive . $attachment['url'];
+		$url = string_or_empty( $attachment['url'] ?? null );
+
+		if ( $url && ! \preg_match( '#^https?://#i', $url ) ) {
+			$attachment['url'] = self::$archive . $url;
 		}
 
 		return $attachment;

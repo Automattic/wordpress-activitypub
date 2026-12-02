@@ -712,6 +712,27 @@ class Test_Blocks extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test filter_import_mastodon_post_data with an inReplyTo that is not text.
+	 *
+	 * @covers ::filter_import_mastodon_post_data
+	 */
+	public function test_filter_import_mastodon_post_data_with_in_reply_to_of_wrong_type() {
+		$data = array(
+			'post_content' => '<p>Regular post</p>',
+		);
+
+		$post = array(
+			'object' => array(
+				'inReplyTo' => array( 'https://mastodon.social/@user/123456' ),
+			),
+		);
+
+		$result = Blocks::filter_import_mastodon_post_data( $data, $post );
+
+		$this->assertStringNotContainsString( 'wp:activitypub/reply', $result['post_content'] );
+	}
+
+	/**
 	 * Test filter_import_mastodon_post_data with multiple paragraphs and a reply.
 	 *
 	 * @covers ::filter_import_mastodon_post_data

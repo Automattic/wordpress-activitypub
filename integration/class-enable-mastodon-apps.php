@@ -22,6 +22,7 @@ use Enable_Mastodon_Apps\Entity\Media_Attachment;
 use Enable_Mastodon_Apps\Entity\Notification;
 use Enable_Mastodon_Apps\Entity\Status;
 
+use function Activitypub\date_to_timestamp;
 use function Activitypub\get_remote_metadata_by_actor;
 use function Activitypub\is_user_type_disabled;
 use function Activitypub\user_can_act_as_blog;
@@ -548,9 +549,9 @@ class Enable_Mastodon_Apps {
 			$account->header_static = $header;
 		}
 
-		$published = $actor->get_published();
+		$published = date_to_timestamp( $actor->get_published() );
 		if ( $published ) {
-			$account->created_at = new \DateTime( $published );
+			$account->created_at = new \DateTime( '@' . $published );
 		}
 
 		return $account;
@@ -686,7 +687,7 @@ class Enable_Mastodon_Apps {
 
 		$status             = new Status();
 		$status->id         = $post_id ?? $object['id'];
-		$status->created_at = new \DateTime( $object['published'] );
+		$status->created_at = new \DateTime( '@' . ( date_to_timestamp( $object['published'] ?? null ) ?: \time() ) );
 		$status->content    = \is_string( $object['content'] ?? null ) ? $object['content'] : '';
 		$status->account    = $account;
 
@@ -710,7 +711,7 @@ class Enable_Mastodon_Apps {
 			$status->uri = \sanitize_url( (string) $object['id'], array( 'http', 'https' ) );
 		}
 
-		if ( ! empty( $object['attachment'] ) ) {
+		if ( ! empty( $object['attachment'] ) && \is_array( $object['attachment'] ) ) {
 			$status->media_attachments = \array_map(
 				static function ( $attachment ) {
 					$default_attachment = array(
@@ -734,7 +735,7 @@ class Enable_Mastodon_Apps {
 					if ( $attachment['blurhash'] ) {
 						$media_attachment->blurhash = $attachment['blurhash'];
 					}
-					if ( $attachment['width'] > 0 && $attachment['height'] > 0 ) {
+					if ( \is_numeric( $attachment['width'] ) && \is_numeric( $attachment['height'] ) && $attachment['width'] > 0 && $attachment['height'] > 0 ) {
 						$media_attachment->meta = array(
 							'original' => array(
 								'width'  => $attachment['width'],
@@ -749,7 +750,7 @@ class Enable_Mastodon_Apps {
 					\array_filter(
 						$object['attachment'],
 						static function ( $attachment ) {
-							return ! empty( $attachment['url'] ) && \is_string( $attachment['url'] ) && ! empty( $attachment['mediaType'] )
+							return ! empty( $attachment['url'] ) && \is_string( $attachment['url'] ) && ! empty( $attachment['mediaType'] ) && \is_string( $attachment['mediaType'] )
 								&& \in_array( \strtok( $attachment['mediaType'], '/' ), array( 'image', 'video', 'audio' ), true );
 						}
 					)
@@ -804,7 +805,7 @@ class Enable_Mastodon_Apps {
 			}
 
 			$posts = Proxy::get( $url );
-			if ( \is_wp_error( $posts ) ) {
+			if ( \is_wp_error( $posts ) || ! \is_array( $posts['orderedItems'] ?? null ) ) {
 				return $statuses;
 			}
 

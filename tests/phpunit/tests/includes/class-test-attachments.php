@@ -273,6 +273,30 @@ class Test_Attachments extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test normalize_attachment with a url and media type that are not text.
+	 *
+	 * @covers ::normalize_attachment
+	 */
+	public function test_normalize_attachment_values_of_wrong_type() {
+		$reflection = new \ReflectionClass( Attachments::class );
+		$method     = $reflection->getMethod( 'normalize_attachment' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		$result = $method->invoke(
+			null,
+			array(
+				'url'       => array( 'https://example.com/image.jpg' ),
+				'mediaType' => array( 'image/jpeg' ),
+			)
+		);
+
+		$this->assertSame( '', $result['url'] );
+		$this->assertSame( '', $result['mediaType'] );
+	}
+
+	/**
 	 * A download the image editor cannot read is not imported, so nothing is sideloaded.
 	 *
 	 * @covers ::import

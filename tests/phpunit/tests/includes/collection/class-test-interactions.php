@@ -2833,5 +2833,14 @@ class Test_Interactions extends \WP_UnitTestCase {
 		\remove_filter( 'pre_http_request', $filter );
 
 		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $comment_data['comment_date_gmt'] ) );
+
+		// The date of the activity is used when the one of its object cannot be read.
+		$activity['published'] = '2024-01-01T00:00:00Z';
+
+		\add_filter( 'pre_http_request', $filter );
+		$comment_data = Interactions::activity_to_comment( $activity );
+		\remove_filter( 'pre_http_request', $filter );
+
+		$this->assertSame( '2024-01-01 00:00:00', $comment_data['comment_date_gmt'] );
 	}
 }

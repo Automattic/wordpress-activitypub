@@ -444,7 +444,7 @@ class Interactions {
 			return false;
 		}
 
-		$published = date_to_timestamp( $activity['object']['published'] ?? $activity['published'] ?? null );
+		$published = date_to_timestamp( $activity['object']['published'] ?? null ) ?: date_to_timestamp( $activity['published'] ?? null );
 		$gm_date   = \gmdate( 'Y-m-d H:i:s', $published ? $published : \time() );
 
 		return \array_merge(

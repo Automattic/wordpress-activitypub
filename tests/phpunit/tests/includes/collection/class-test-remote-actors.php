@@ -238,6 +238,48 @@ class Test_Remote_Actors extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A key that is not text is no key, whether the actor embeds it or links to it.
+	 *
+	 * @covers ::get_public_key
+	 */
+	public function test_get_public_key_rejects_a_key_that_is_not_text() {
+		$documents = array(
+			'https://embedded.example/users/alice'   => array(
+				'id'        => 'https://embedded.example/users/alice',
+				'type'      => 'Person',
+				'publicKey' => array(
+					'id'           => 'https://embedded.example/users/alice#main-key',
+					'owner'        => 'https://embedded.example/users/alice',
+					'publicKeyPem' => array( $this->x509_key ),
+				),
+			),
+			'https://linked.example/users/alice'     => array(
+				'id'        => 'https://linked.example/users/alice',
+				'type'      => 'Person',
+				'publicKey' => 'https://linked.example/users/alice/key',
+			),
+			'https://linked.example/users/alice/key' => array(
+				'id'           => 'https://linked.example/users/alice/key',
+				'owner'        => 'https://linked.example/users/alice',
+				'publicKeyPem' => array( $this->x509_key ),
+			),
+		);
+		$mock      = static function ( $pre, $url ) use ( $documents ) {
+			return $documents[ \strtok( $url, '#' ) ] ?? $pre;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $mock, 10, 2 );
+
+		foreach ( array( 'https://embedded.example/users/alice#main-key', 'https://linked.example/users/alice/key' ) as $key_id ) {
+			$result = Remote_Actors::get_public_key( $key_id );
+
+			$this->assertWPError( $result, $key_id );
+			$this->assertSame( 'activitypub_no_remote_key_found', $result->get_error_code(), $key_id );
+		}
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $mock );
+	}
+
+	/**
 	 * A stored actor whose key failed is refreshed from its host, at most once every few minutes.
 	 *
 	 * @covers ::refresh_public_key

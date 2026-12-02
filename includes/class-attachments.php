@@ -177,8 +177,8 @@ class Attachments {
 		}
 
 		return array(
-			'url'       => $attachment['url'],
-			'mediaType' => $attachment['mediaType'] ?? '',
+			'url'       => string_or_empty( $attachment['url'] ),
+			'mediaType' => string_or_empty( $attachment['mediaType'] ?? null ),
 			'name'      => $attachment['name'] ?? '',
 			'type'      => $attachment['type'] ?? 'Document',
 		);

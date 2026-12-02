@@ -885,6 +885,178 @@ class Test_Mastodon extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that posts and self-replies with a `published` that is not a string are imported with the current date.
+	 */
+	public function test_import_posts_with_published_of_wrong_type() {
+		$outbox = array(
+			'orderedItems' => array(
+				array(
+					'id'        => 'https://mastodon.social/users/example/statuses/1/activity',
+					'type'      => 'Create',
+					'actor'     => 'https://mastodon.social/users/example',
+					'published' => array( '2024-01-15T10:30:00Z' ),
+					'to'        => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+					'object'    => array(
+						'id'      => 'https://mastodon.social/users/example/statuses/1',
+						'type'    => 'Note',
+						'content' => '<p>Root post</p>',
+						'to'      => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+						'tag'     => array(),
+					),
+				),
+				array(
+					'id'        => 'https://mastodon.social/users/example/statuses/2/activity',
+					'type'      => 'Create',
+					'actor'     => 'https://mastodon.social/users/example',
+					'published' => array( '2024-01-15T10:35:00Z' ),
+					'to'        => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+					'object'    => array(
+						'id'        => 'https://mastodon.social/users/example/statuses/2',
+						'type'      => 'Note',
+						'content'   => '<p>Thread continuation</p>',
+						'inReplyTo' => 'https://mastodon.social/users/example/statuses/1',
+						'to'        => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+						'tag'       => array(),
+					),
+				),
+			),
+		);
+
+		$reflection = new ReflectionClass( Mastodon::class );
+		foreach ( array(
+			'outbox'            => $outbox,
+			'author'            => $this->user_id,
+			'fetch_attachments' => false,
+		) as $name => $value ) {
+			$property = $reflection->getProperty( $name );
+			if ( \PHP_VERSION_ID < 80100 ) {
+				$property->setAccessible( true );
+			}
+			$property->setValue( null, $value );
+		}
+
+		ob_start();
+		$result = Mastodon::import_posts();
+		ob_end_clean();
+
+		$this->assertTrue( $result );
+
+		$posts = get_posts(
+			array(
+				'author'      => $this->user_id,
+				'post_status' => 'publish',
+				'numberposts' => 10,
+			)
+		);
+		$this->assertCount( 1, $posts );
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $posts[0]->post_date_gmt ) );
+
+		$comments = get_comments( array( 'post_id' => $posts[0]->ID ) );
+		$this->assertCount( 1, $comments );
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $comments[0]->comment_date_gmt ) );
+	}
+
+	/**
+	 * Test that items, replies, tags and attachments of unexpected types are skipped, not fatal.
+	 */
+	public function test_import_posts_with_values_of_wrong_type() {
+		$public = array( 'https://www.w3.org/ns/activitystreams#Public' );
+		$outbox = array(
+			'orderedItems' => array(
+				'https://mastodon.social/users/example/statuses/0/activity',
+				array(
+					'id'        => 'https://mastodon.social/users/example/statuses/1/activity',
+					'type'      => 'Create',
+					'actor'     => 'https://mastodon.social/users/example',
+					'published' => '2024-01-15T10:30:00Z',
+					'to'        => $public,
+					'object'    => array(
+						'id'         => 'https://mastodon.social/users/example/statuses/1',
+						'type'       => 'Note',
+						'content'    => '<p>Reply of wrong type</p>',
+						'inReplyTo'  => array( 'https://mastodon.social/users/example/statuses/0' ),
+						'to'         => $public,
+						'tag'        => array(
+							'#text',
+							array(
+								'type' => 'Hashtag',
+								'name' => array( '#list' ),
+							),
+							array(
+								'type' => 'Hashtag',
+								'name' => '#kept',
+							),
+						),
+						'attachment' => array(
+							'https://mastodon.social/media/1.jpg',
+							array(
+								'url'       => array( '/media/2.jpg' ),
+								'mediaType' => array( 'image/jpeg' ),
+							),
+						),
+					),
+				),
+				array(
+					'id'        => 'https://mastodon.social/users/example/statuses/2/activity',
+					'type'      => 'Create',
+					'actor'     => array( 'https://mastodon.social/users/example' ),
+					'published' => '2024-01-15T10:35:00Z',
+					'to'        => $public,
+					'object'    => array(
+						'id'         => 'https://mastodon.social/users/example/statuses/2',
+						'type'       => 'Note',
+						'content'    => '<p>Actor of wrong type</p>',
+						'inReplyTo'  => 'https://mastodon.social/users/example/statuses/1',
+						'to'         => $public,
+						'attachment' => 'https://mastodon.social/media/3.jpg',
+					),
+				),
+			),
+		);
+
+		$reflection = new ReflectionClass( Mastodon::class );
+		$set        = static function ( $name, $value ) use ( $reflection ) {
+			$property = $reflection->getProperty( $name );
+			if ( \PHP_VERSION_ID < 80100 ) {
+				$property->setAccessible( true );
+			}
+			$property->setValue( null, $value );
+		};
+		$set( 'outbox', $outbox );
+		$set( 'author', $this->user_id );
+		$set( 'fetch_attachments', true );
+
+		ob_start();
+		$result = Mastodon::import_posts();
+		ob_end_clean();
+
+		$this->assertTrue( $result );
+
+		$posts = get_posts(
+			array(
+				'author'      => $this->user_id,
+				'post_status' => 'publish',
+				'numberposts' => 10,
+				'orderby'     => 'ID',
+				'order'       => 'ASC',
+			)
+		);
+		$this->assertCount( 2, $posts );
+		$this->assertSame( array( 'kept' ), wp_get_post_tags( $posts[0]->ID, array( 'fields' => 'names' ) ) );
+		$this->assertEmpty( get_attached_media( '', $posts[0]->ID ) );
+
+		// An outbox whose items are not a list imports nothing.
+		$set( 'outbox', array( 'orderedItems' => 'https://mastodon.social/users/example/outbox' ) );
+		$set( 'fetch_attachments', false );
+
+		ob_start();
+		$result = Mastodon::import_posts();
+		ob_end_clean();
+
+		$this->assertTrue( $result );
+	}
+
+	/**
 	 * Test that script markup in an archived self-reply is stripped before storage.
 	 *
 	 * Covers scripts and inline styles. Self-replies are committed with

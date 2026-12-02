@@ -368,7 +368,7 @@ class Mailer {
 				/* translators: Actor name */
 				$message .= \sprintf( \esc_html__( 'From: %s', 'activitypub' ), \esc_html( $actor['name'] ) ) . "\r\n";
 				/* translators: Message URL */
-				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( (string) object_to_uri( $activity['object'] ) ) ) . "\r\n\r\n";
+				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( (string) object_to_id( $activity['object'] ) ) ) . "\r\n\r\n";
 
 				$mailer->{'AltBody'} = $message;
 			};
@@ -461,7 +461,7 @@ class Mailer {
 				/* translators: Actor name */
 				$message .= \sprintf( \esc_html__( 'From: %s', 'activitypub' ), \esc_html( $actor['name'] ) ) . "\r\n";
 				/* translators: Message URL */
-				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( (string) object_to_uri( $activity['object'] ) ) ) . "\r\n\r\n";
+				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( (string) object_to_id( $activity['object'] ) ) ) . "\r\n\r\n";
 
 				$mailer->{'AltBody'} = $message;
 			};

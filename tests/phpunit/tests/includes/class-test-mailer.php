@@ -1917,4 +1917,65 @@ class Test_Mailer extends WP_UnitTestCase {
 
 		$this->assertSame( 2, $mock->get_call_count() );
 	}
+
+	/**
+	 * Test that the plain text of direct message and mention mails links the post, not its media file.
+	 *
+	 * @covers ::direct_message
+	 * @covers ::mention
+	 */
+	public function test_direct_message_and_mention_link_the_post_in_plain_text() {
+		$local    = Actors::get_by_id( self::$user_id )->get_id();
+		$activity = array(
+			'type'   => 'Create',
+			'actor'  => 'https://example.com/author',
+			'object' => array(
+				'type'    => 'Video',
+				'id'      => 'https://example.com/videos/watch/1',
+				'url'     => 'https://example.com/videos/1.mp4',
+				'content' => 'Test message',
+				'tag'     => array(
+					array(
+						'type' => 'Mention',
+						'href' => $local,
+					),
+				),
+			),
+			'to'     => array( $local ),
+		);
+
+		$remote_metadata_callback = static function () {
+			return array(
+				'type' => 'Person',
+				'name' => 'Test Sender',
+				'url'  => 'https://example.com/author',
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+
+		// The default From address has no TLD, which PHPMailer rejects before the plain text is set.
+		$from = static function () {
+			return 'wordpress@example.com';
+		};
+		\add_filter( 'wp_mail_from', $from );
+
+		$alt_bodies = array();
+		$capture    = static function ( $mailer ) use ( &$alt_bodies ) {
+			$alt_bodies[] = $mailer->{'AltBody'};
+		};
+		\add_action( 'phpmailer_init', $capture, 11 );
+
+		Mailer::direct_message( $activity, self::$user_id );
+		Mailer::mention( $activity, self::$user_id );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		\remove_filter( 'wp_mail_from', $from );
+		\remove_action( 'phpmailer_init', $capture, 11 );
+
+		$this->assertCount( 2, $alt_bodies );
+		foreach ( $alt_bodies as $alt_body ) {
+			$this->assertStringContainsString( 'https://example.com/videos/watch/1', $alt_body );
+			$this->assertStringNotContainsString( '1.mp4', $alt_body );
+		}
+	}
 }

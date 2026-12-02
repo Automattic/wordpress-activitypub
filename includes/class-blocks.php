@@ -1291,8 +1291,9 @@ class Blocks {
 		$data['post_content'] = \rtrim( \implode( PHP_EOL, $blocks ), PHP_EOL );
 
 		// Add reply block if it's a reply.
-		if ( ! empty( $post['object']['inReplyTo'] ) ) {
-			$reply_block          = \sprintf( '<!-- wp:activitypub/reply {"url":"%1$s","embedPost":true} /-->' . PHP_EOL, \esc_url( $post['object']['inReplyTo'] ) );
+		$in_reply_to = string_or_empty( $post['object']['inReplyTo'] ?? null );
+		if ( $in_reply_to ) {
+			$reply_block          = \sprintf( '<!-- wp:activitypub/reply {"url":"%1$s","embedPost":true} /-->' . PHP_EOL, \esc_url( $in_reply_to ) );
 			$data['post_content'] = $reply_block . $data['post_content'];
 		}
 

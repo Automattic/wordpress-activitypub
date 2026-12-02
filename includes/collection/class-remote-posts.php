@@ -68,7 +68,7 @@ class Remote_Posts {
 	 */
 	public static function add( $activity, $recipients ) {
 		$recipients      = (array) $recipients;
-		$activity_object = $activity['object'];
+		$activity_object = $activity['object'] ?? null;
 
 		$valid = self::check_object_id( $activity_object );
 		if ( \is_wp_error( $valid ) ) {

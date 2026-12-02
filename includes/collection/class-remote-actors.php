@@ -1033,7 +1033,7 @@ class Remote_Actors {
 	private static function extract_public_key_pem( $data ) {
 		// Standard actor with nested publicKey.
 		if ( isset( $data['publicKey']['publicKeyPem'] ) ) {
-			return $data['publicKey']['publicKeyPem'];
+			return string_or_empty( $data['publicKey']['publicKeyPem'] );
 		}
 
 		// Actor with publicKey as a URL reference (e.g. tags.pub).
@@ -1062,7 +1062,7 @@ class Remote_Actors {
 			return false;
 		}
 
-		return $key_data['publicKeyPem'];
+		return string_or_empty( $key_data['publicKeyPem'] );
 	}
 
 	/**
