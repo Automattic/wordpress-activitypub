@@ -245,11 +245,12 @@ class Mailer {
 		);
 
 		foreach ( $template_args['stats'] as $field => $value ) {
-			if ( empty( $actor[ $field ] ) ) {
+			$collection = object_to_id( $actor[ $field ] ?? null );
+			if ( empty( $collection ) ) {
 				continue;
 			}
 
-			$result = Http::get( $actor[ $field ], array( 'limit_response_size' => Http::SMALL_RESPONSE_SIZE ), true );
+			$result = Http::get( $collection, array( 'limit_response_size' => Http::SMALL_RESPONSE_SIZE ), true );
 			if ( 200 === \wp_remote_retrieve_response_code( $result ) ) {
 				$body = \json_decode( \wp_remote_retrieve_body( $result ), true );
 				if ( isset( $body['totalItems'] ) ) {
@@ -367,7 +368,7 @@ class Mailer {
 				/* translators: Actor name */
 				$message .= \sprintf( \esc_html__( 'From: %s', 'activitypub' ), \esc_html( $actor['name'] ) ) . "\r\n";
 				/* translators: Message URL */
-				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( $activity['object']['id'] ) ) . "\r\n\r\n";
+				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( (string) object_to_uri( $activity['object'] ) ) ) . "\r\n\r\n";
 
 				$mailer->{'AltBody'} = $message;
 			};
@@ -460,7 +461,7 @@ class Mailer {
 				/* translators: Actor name */
 				$message .= \sprintf( \esc_html__( 'From: %s', 'activitypub' ), \esc_html( $actor['name'] ) ) . "\r\n";
 				/* translators: Message URL */
-				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( $activity['object']['id'] ) ) . "\r\n\r\n";
+				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( (string) object_to_uri( $activity['object'] ) ) ) . "\r\n\r\n";
 
 				$mailer->{'AltBody'} = $message;
 			};
@@ -644,8 +645,20 @@ class Mailer {
 	 * @return array The inflated actor object.
 	 */
 	private static function normalize_actor( $actor ) {
+		// Other servers decide the types in their documents, so the mails use only text as text and links as links.
+		foreach ( array( 'name', 'preferredUsername', 'summary', 'webfinger' ) as $key ) {
+			if ( isset( $actor[ $key ] ) && ! \is_string( $actor[ $key ] ) ) {
+				unset( $actor[ $key ] );
+			}
+		}
+		foreach ( array( 'icon', 'image' ) as $key ) {
+			if ( isset( $actor[ $key ] ) ) {
+				$actor[ $key ] = array( 'url' => object_to_uri( $actor[ $key ] ) );
+			}
+		}
+
 		if ( empty( $actor['name'] ) ) {
-			$actor['name'] = $actor['preferredUsername'];
+			$actor['name'] = $actor['preferredUsername'] ?? '';
 		}
 
 		if ( empty( $actor['url'] ) ) {

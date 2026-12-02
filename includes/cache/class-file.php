@@ -217,7 +217,7 @@ abstract class File {
 			 * Only a valid `updated` time that is newer than the cached file downloads it again.
 			 * A time in the future, or one that cannot be read, would make every render download.
 			 */
-			$remote_time = empty( $options['updated'] ) ? false : \strtotime( $options['updated'] );
+			$remote_time = \is_string( $options['updated'] ?? null ) ? \strtotime( $options['updated'] ) : false;
 			if ( ! $remote_time || $remote_time > \time() ) {
 				return $cached_url;
 			}

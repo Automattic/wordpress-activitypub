@@ -1800,4 +1800,115 @@ class Test_Mailer extends WP_UnitTestCase {
 
 		return $count;
 	}
+
+	/**
+	 * Values of the wrong type in the follower's profile are left out of the mail.
+	 *
+	 * @covers ::new_follower
+	 */
+	public function test_new_follower_ignores_values_of_wrong_type() {
+		$activity = array(
+			'type'   => 'Follow',
+			'actor'  => 'https://example.com/author',
+			'object' => 'https://example.com/follow/1',
+		);
+
+		$remote_metadata_callback = static function () {
+			return array(
+				'id'                => 'https://example.com/author',
+				'name'              => array( 'x' ),
+				'preferredUsername' => 'follower',
+				'summary'           => array( 'x' ),
+				'webfinger'         => array( 'x' ),
+				'icon'              => array(
+					'type' => 'Image',
+					'url'  => array( 'https://example.com/icon.png' ),
+				),
+				'image'             => array(
+					'type' => 'Image',
+					'url'  => array( 'https://example.com/header.png' ),
+				),
+				'outbox'            => array( 'https://example.com/outbox' ),
+			);
+		};
+		add_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+
+		$outbox_callback = static function ( $pre, $args, $url ) {
+			if ( 'https://example.com/outbox' !== $url ) {
+				return $pre;
+			}
+
+			return array(
+				'headers'  => array(),
+				'body'     => '{"totalItems":7}',
+				'response' => array( 'code' => 200 ),
+			);
+		};
+		add_filter( 'pre_http_request', $outbox_callback, 10, 3 );
+
+		$sent             = array();
+		$wp_mail_callback = static function ( $args ) use ( &$sent ) {
+			$sent = $args;
+
+			return $args;
+		};
+		add_filter( 'wp_mail', $wp_mail_callback );
+
+		Mailer::new_follower( $activity, self::$user_id, true );
+
+		remove_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		remove_filter( 'pre_http_request', $outbox_callback, 10 );
+		remove_filter( 'wp_mail', $wp_mail_callback );
+
+		$this->assertStringContainsString( 'follower', $sent['subject'] );
+		$this->assertStringContainsString( '<strong>7</strong>', $sent['message'] );
+		$this->assertStringContainsString( 'https://example.com/icon.png', $sent['message'] );
+		$this->assertStringContainsString( 'https://example.com/header.png', $sent['message'] );
+		$this->assertStringContainsString( '@follower@example.com', $sent['message'] );
+	}
+
+	/**
+	 * A direct message or mention whose object id is not a string is still mailed.
+	 *
+	 * @covers ::direct_message
+	 * @covers ::mention
+	 */
+	public function test_direct_message_and_mention_ignore_object_id_of_wrong_type() {
+		$local    = Actors::get_by_id( self::$user_id )->get_id();
+		$activity = array(
+			'type'   => 'Create',
+			'actor'  => 'https://example.com/author',
+			'object' => array(
+				'id'      => array( 'https://example.com/post/list' ),
+				'content' => 'Test message',
+				'tag'     => array(
+					array(
+						'type' => 'Mention',
+						'href' => $local,
+					),
+				),
+			),
+			'to'     => array( $local ),
+		);
+
+		$remote_metadata_callback = static function () {
+			return array(
+				'type' => 'Person',
+				'name' => 'Test Sender',
+				'url'  => 'https://example.com/author',
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+
+		$mock = new \MockAction();
+		\add_filter( 'wp_mail', array( $mock, 'filter' ), 1 );
+
+		Mailer::direct_message( $activity, self::$user_id );
+		Mailer::mention( $activity, self::$user_id );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		\remove_filter( 'wp_mail', array( $mock, 'filter' ), 1 );
+
+		$this->assertSame( 2, $mock->get_call_count() );
+	}
 }

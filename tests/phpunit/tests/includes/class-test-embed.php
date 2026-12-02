@@ -442,4 +442,48 @@ class Test_Embed extends \WP_UnitTestCase {
 
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $filter );
 	}
+
+	/**
+	 * Values of the wrong type in a remote object and its author are left out of the card.
+	 *
+	 * @covers ::get_html_for_object
+	 */
+	public function test_get_html_for_object_ignores_values_of_wrong_type() {
+		$author = static function () {
+			return array(
+				'id'                => 'https://example.com/author/types',
+				'name'              => array( 'x' ),
+				'preferredUsername' => array( 'x' ),
+				'webfinger'         => array( 'x' ),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $author );
+
+		$result = Embed::get_html_for_object(
+			array(
+				'id'           => 'https://example.com/post/types',
+				'type'         => 'Note',
+				'attributedTo' => 'https://example.com/author/types',
+				'name'         => array( 'x' ),
+				'content'      => 'Text of the post.',
+				'published'    => array( 'x' ),
+				'attachment'   => array(
+					'not an attachment',
+					array(
+						'mediaType' => array( 'x' ),
+						'url'       => 'https://example.com/a.png',
+					),
+					array(
+						'type' => 'Image',
+						'url'  => array( 'x' ),
+					),
+				),
+			)
+		);
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $author );
+
+		$this->assertStringContainsString( 'Text of the post.', $result );
+		$this->assertStringContainsString( 'https://example.com/author/types', $result );
+	}
 }

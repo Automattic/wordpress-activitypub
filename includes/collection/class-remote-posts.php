@@ -68,6 +68,15 @@ class Remote_Posts {
 		$recipients      = (array) $recipients;
 		$activity_object = $activity['object'];
 
+		// A post is stored under its id, and other servers decide the types in their documents.
+		if ( ! \is_string( $activity_object['id'] ?? null ) ) {
+			return new \WP_Error(
+				'activitypub_invalid_object_id',
+				\__( 'The object id must be a string.', 'activitypub' ),
+				array( 'status' => 400 )
+			);
+		}
+
 		$existing = self::get_by_guid( $activity_object['id'] );
 		// If post exists, call update instead.
 		if ( ! \is_wp_error( $existing ) ) {
@@ -259,7 +268,8 @@ class Remote_Posts {
 		}
 
 		foreach ( $tags as $tag ) {
-			if ( isset( $tag['type'] ) && 'Hashtag' === $tag['type'] && isset( $tag['name'] ) ) {
+			// Other servers decide the types in their documents, so only a string name is read.
+			if ( isset( $tag['type'] ) && 'Hashtag' === $tag['type'] && \is_string( $tag['name'] ?? null ) ) {
 				// Strip # prefix, trim whitespace, and sanitize.
 				$normalized = \trim( \ltrim( $tag['name'], '#' ) );
 				$normalized = \wp_strip_all_tags( $normalized );
@@ -331,7 +341,9 @@ class Remote_Posts {
 			return new \WP_Error( 'invalid_activity', \__( 'Invalid activity format', 'activitypub' ) );
 		}
 
-		$gm_date = \gmdate( 'Y-m-d H:i:s', \strtotime( $activity['published'] ?? 'now' ) );
+		// Other servers decide the type, so only a string is read as the date.
+		$published = $activity['published'] ?? 'now';
+		$gm_date   = \gmdate( 'Y-m-d H:i:s', \strtotime( \is_string( $published ) ? $published : 'now' ) );
 
 		// Sanitize content and remove hashtags.
 		$content = isset( $activity['content'] ) ? Sanitize::content( $activity['content'] ) : '';
@@ -370,8 +382,9 @@ class Remote_Posts {
 	 * @return void
 	 */
 	private static function add_taxonomies( $post_id, $activity_object ) {
-		// Save Object Type as Taxonomy item.
-		\wp_set_post_terms( $post_id, array( $activity_object['type'] ), 'ap_object_type' );
+		// Save Object Type as Taxonomy item. Other servers decide the type, so only a string is stored.
+		$type = $activity_object['type'] ?? null;
+		\wp_set_post_terms( $post_id, \is_string( $type ) ? array( $type ) : array(), 'ap_object_type' );
 
 		// Save the Hashtags as Taxonomy items.
 		$tags = self::extract_hashtags( $activity_object['tag'] ?? array() );

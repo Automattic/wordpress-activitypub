@@ -7,6 +7,7 @@
 
 namespace Activitypub\Tests;
 
+use function Activitypub\enrich_content_data;
 use function Activitypub\get_meta_ids_by_value;
 
 /**
@@ -395,5 +396,15 @@ class Test_Functions extends \WP_UnitTestCase {
 			$slashed_id = \add_metadata( $meta_type, $object_id, '_activitypub_slashed', 'https://example.com/a\\b' );
 			$this->assertSame( array( $slashed_id ), get_meta_ids_by_value( $meta_type, $object_id, '_activitypub_slashed', 'https://example.com/a\\b' ), $meta_type );
 		}
+	}
+
+	/**
+	 * Test that enrich_content_data() returns a value that is not a string unchanged.
+	 *
+	 * @covers \Activitypub\enrich_content_data
+	 */
+	public function test_enrich_content_data_returns_non_strings_unchanged() {
+		$this->assertSame( array( 'x' ), enrich_content_data( array( 'x' ), '/x/', '__return_empty_string' ) );
+		$this->assertSame( 42, enrich_content_data( 42, '/x/', '__return_empty_string' ) );
 	}
 }

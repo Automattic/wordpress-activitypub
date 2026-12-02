@@ -2869,4 +2869,23 @@ tjUBdXrPxz998Ns/cu9jjg06d+XV3TcSU+AOldmGLJuB/AWV/+F9c9DlczqmnXqd
 		$this->assertSame( (string) $target_id, \get_comment_meta( $comment_id, '_activitypub_remote_actor_id', true ) );
 		$this->assertSame( (string) $target_id, \get_post_meta( $reader_id, '_activitypub_remote_actor_id', true ) );
 	}
+
+	/**
+	 * An actor whose id is not a string is not stored.
+	 *
+	 * @covers ::create
+	 */
+	public function test_create_rejects_actor_id_of_wrong_type() {
+		$result = Remote_Actors::create(
+			array(
+				'id'                => array( 'https://remote.example.com/actor/list-id' ),
+				'type'              => 'Person',
+				'inbox'             => 'https://remote.example.com/actor/list-id/inbox',
+				'preferredUsername' => 'listid',
+			)
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_invalid_actor_data', $result->get_error_code() );
+	}
 }

@@ -770,8 +770,9 @@ class Remote_Actors {
 		 * Reject non-actor objects here, the single chokepoint every
 		 * create/update/upsert funnels through, so callers do not each have to
 		 * guard against accidentally caching a Note or other non-actor object.
+		 * An actor is stored under its id, and other servers decide the types in their documents.
 		 */
-		if ( ! $actor instanceof Actor || ! is_actor( $actor ) ) {
+		if ( ! $actor instanceof Actor || ! is_actor( $actor ) || ! \is_string( $actor->get_id() ) ) {
 			return new \WP_Error(
 				'activitypub_invalid_actor_data',
 				\__( 'Invalid actor data', 'activitypub' ),

@@ -444,7 +444,8 @@ class Interactions {
 		}
 
 		$published = $activity['object']['published'] ?? $activity['published'] ?? 'now';
-		$gm_date   = \gmdate( 'Y-m-d H:i:s', \strtotime( $published ) );
+		// Other servers decide the type, so only a string is read as the date.
+		$gm_date = \gmdate( 'Y-m-d H:i:s', \strtotime( \is_string( $published ) ? $published : 'now' ) );
 
 		return \array_merge(
 			$comment,

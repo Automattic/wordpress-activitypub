@@ -294,6 +294,11 @@ function esc_hashtag( $input ) {
  * @return string The content with links, mentions, hashtags, etc.
  */
 function enrich_content_data( $content, $regex, $regex_callback ) {
+	// Documents from other servers can hold any type here; only text is enriched.
+	if ( ! \is_string( $content ) ) {
+		return $content;
+	}
+
 	// Small protection against execution timeouts: limit to 1 MB.
 	if ( \mb_strlen( $content ) > MB_IN_BYTES ) {
 		return $content;

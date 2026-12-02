@@ -191,6 +191,11 @@ class Emoji {
 				continue;
 			}
 
+			// Like the inline emoji block, keep `updated` only when it is a date.
+			if ( isset( $tag['updated'] ) && ! ( \is_string( $tag['updated'] ) && \strtotime( $tag['updated'] ) ) ) {
+				unset( $tag['updated'] );
+			}
+
 			$emoji_tags[] = $tag;
 		}
 
