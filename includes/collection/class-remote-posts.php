@@ -69,13 +69,9 @@ class Remote_Posts {
 		$recipients      = (array) $recipients;
 		$activity_object = $activity['object'];
 
-		// A post is stored under its id, and other servers decide the types in their documents.
-		if ( ! \is_string( $activity_object['id'] ?? null ) ) {
-			return new \WP_Error(
-				'activitypub_invalid_object_id',
-				\__( 'The object id must be a string.', 'activitypub' ),
-				array( 'status' => 400 )
-			);
+		$valid = self::check_object_id( $activity_object );
+		if ( \is_wp_error( $valid ) ) {
+			return $valid;
 		}
 
 		$existing = self::get_by_guid( $activity_object['id'] );
@@ -187,6 +183,11 @@ class Remote_Posts {
 	 */
 	public static function update( $activity, $recipients ) {
 		$recipients = (array) $recipients;
+
+		$valid = self::check_object_id( $activity['object'] ?? null );
+		if ( \is_wp_error( $valid ) ) {
+			return $valid;
+		}
 
 		$post = self::get_by_guid( $activity['object']['id'] );
 		if ( \is_wp_error( $post ) ) {
@@ -328,6 +329,27 @@ class Remote_Posts {
 		$content = \preg_replace( '/\s+<\/strong>/', '</strong>', $content );
 
 		return \trim( $content );
+	}
+
+	/**
+	 * Check the id a post is stored under.
+	 *
+	 * A post is stored under its id, and other servers decide the types in their documents.
+	 *
+	 * @param array|null $activity_object The object of the activity.
+	 *
+	 * @return true|\WP_Error True when the id is a string, otherwise an error.
+	 */
+	private static function check_object_id( $activity_object ) {
+		if ( \is_string( $activity_object['id'] ?? null ) ) {
+			return true;
+		}
+
+		return new \WP_Error(
+			'activitypub_invalid_object_id',
+			\__( 'The object id must be a string.', 'activitypub' ),
+			array( 'status' => 400 )
+		);
 	}
 
 	/**

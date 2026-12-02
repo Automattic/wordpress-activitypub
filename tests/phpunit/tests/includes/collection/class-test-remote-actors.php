@@ -2888,4 +2888,27 @@ tjUBdXrPxz998Ns/cu9jjg06d+XV3TcSU+AOldmGLJuB/AWV/+F9c9DlczqmnXqd
 		$this->assertWPError( $result );
 		$this->assertSame( 'activitypub_invalid_actor_data', $result->get_error_code() );
 	}
+
+	/**
+	 * A name or summary that is not a string is not stored as the actor's title or excerpt.
+	 *
+	 * @covers ::create
+	 */
+	public function test_create_ignores_name_and_summary_of_wrong_type() {
+		$post_id = Remote_Actors::create(
+			array(
+				'id'                => 'https://remote.example.com/actor/list-text',
+				'type'              => 'Person',
+				'inbox'             => 'https://remote.example.com/actor/list-text/inbox',
+				'preferredUsername' => 'listtext',
+				'name'              => array( 'List Name' ),
+				'summary'           => array( '<p>List summary</p>' ),
+			)
+		);
+
+		$this->assertIsInt( $post_id );
+		$post = \get_post( $post_id );
+		$this->assertSame( 'listtext', $post->post_title );
+		$this->assertSame( '', $post->post_excerpt );
+	}
 }

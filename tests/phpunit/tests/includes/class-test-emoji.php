@@ -671,6 +671,13 @@ class Test_Emoji extends \WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'updated', $result );
 		// Emoji should still be wrapped.
 		$this->assertStringContainsString( '<!-- wp:activitypub/emoji', $result );
+
+		// A timestamp that is not a string is discarded too.
+		$activity['tag'][0]['updated'] = array( '2026-01-01T00:00:00Z' );
+		$result                        = Emoji::wrap_in_content( $text, $activity );
+
+		$this->assertStringNotContainsString( 'updated', $result );
+		$this->assertStringContainsString( '<!-- wp:activitypub/emoji', $result );
 	}
 
 	/**
@@ -822,10 +829,4 @@ class Test_Emoji extends \WP_UnitTestCase {
 		// After removing filter, CDN URL should be rejected again.
 		$this->assertFalse( Emoji::validate_emoji_src( $remote_url ) );
 	}
-
-	/**
-	 * Test prepare_actor_meta keeps `updated` only when it is a date.
-	 *
-	 * @covers ::prepare_actor_meta
-	 */
 }

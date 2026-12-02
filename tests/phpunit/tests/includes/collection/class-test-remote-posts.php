@@ -2745,6 +2745,28 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * An update whose object id is not a string is rejected before the lookup.
+	 *
+	 * @covers ::update
+	 */
+	public function test_update_rejects_object_id_of_wrong_type() {
+		$result = Remote_Posts::update(
+			array(
+				'actor'  => 'https://example.com/users/tester',
+				'object' => array(
+					'id'      => array( 'https://example.com/objects/list' ),
+					'type'    => 'Note',
+					'content' => '<p>Updated content</p>',
+				),
+			),
+			1
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_invalid_object_id', $result->get_error_code() );
+	}
+
+	/**
 	 * A type or hashtag name that is not a string is not stored as a term, for new and updated posts.
 	 *
 	 * @covers ::add

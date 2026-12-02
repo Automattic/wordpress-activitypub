@@ -813,14 +813,18 @@ class Remote_Actors {
 		$emoji_meta = Emoji::prepare_actor_meta( $actor_array );
 		$meta_input = \array_merge( $meta_input, $emoji_meta );
 
+		// Other servers decide the types in their documents, so only strings are stored as text.
+		$name    = $actor->get_name();
+		$summary = $actor->get_summary();
+
 		return array(
 			'guid'         => \esc_url_raw( $actor->get_id() ),
 			'post_name'    => get_id_hash( $actor->get_id() ),
-			'post_title'   => \wp_slash( \wp_strip_all_tags( $actor->get_name() ?: $actor->get_preferred_username() ) ),
+			'post_title'   => \wp_slash( \wp_strip_all_tags( \is_string( $name ) && '' !== $name ? $name : $actor->get_preferred_username() ) ),
 			'post_author'  => 0,
 			'post_type'    => self::POST_TYPE,
 			'post_content' => \wp_slash( $actor_json ),
-			'post_excerpt' => \wp_slash( \wp_kses( (string) $actor->get_summary(), 'user_description' ) ),
+			'post_excerpt' => \wp_slash( \wp_kses( \is_string( $summary ) ? $summary : '', 'user_description' ) ),
 			'post_status'  => 'publish',
 			'meta_input'   => $meta_input,
 		);
