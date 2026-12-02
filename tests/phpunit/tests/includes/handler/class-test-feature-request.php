@@ -16,6 +16,8 @@ use Activitypub\Handler\Feature_Request;
 use Activitypub\Tests\ActivityPub_Outbox_TestCase;
 use Activitypub\Tests\Uri_Test_Cases;
 
+use function Activitypub\is_activity_public;
+
 /**
  * Test class for Feature Request Handler.
  *
@@ -825,5 +827,72 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 		$this->assertNull( Feature_Request::get_stamp( self::$user_id, $other_site ) );
 		$this->assertNull( Feature_Request::get_stamp( self::$user_id, $no_site ) );
 		$this->assertSame( $stamp_id, Feature_Request::add_stamp( self::$user_id, $instrument ), 'Only the stamp of this site is reused.' );
+	}
+
+	/**
+	 * Test that every response to a FeatureRequest is addressed only to the requester.
+	 *
+	 * @dataProvider response_methods
+	 * @covers ::queue_accept
+	 * @covers ::queue_reject
+	 *
+	 * @param string $method The responder.
+	 * @param string $type   The response type.
+	 */
+	public function test_response_addresses_only_the_requester( $method, $type ) {
+		$activity           = $this->create_feature_request_activity();
+		$activity['object'] = array(
+			'id'        => Actors::get_by_id( self::$user_id )->get_id(),
+			'type'      => 'Person',
+			'to'        => array( 'https://one.example/users/a' ),
+			'cc'        => array( 'https://www.w3.org/ns/activitystreams#Public', 'https://two.example/users/b' ),
+			'bto'       => array( 'https://four.example/users/d' ),
+			'bcc'       => array( 'https://five.example/users/e' ),
+			'audience'  => array( 'https://six.example/groups/f' ),
+			'inReplyTo' => 'https://seven.example/notes/g',
+		);
+
+		if ( 'queue_accept' === $method ) {
+			Feature_Request::queue_accept( $activity, self::$user_id );
+		} else {
+			Feature_Request::queue_reject( $activity, self::$user_id );
+		}
+
+		$outbox = get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				'author'      => self::$user_id,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'   => '_activitypub_activity_type',
+						'value' => $type,
+					),
+				),
+			)
+		);
+		$this->assertCount( 1, $outbox );
+
+		$response = json_decode( $outbox[0]->post_content, true );
+		$this->assertSame( array( $activity['actor'] ), $response['to'] );
+		foreach ( array( 'cc', 'bto', 'bcc', 'audience', 'inReplyTo' ) as $property ) {
+			$this->assertArrayNotHasKey( $property, $response, \sprintf( 'The %s must not carry a %s.', $type, $property ) );
+			$this->assertArrayNotHasKey( $property, $response['object'], \sprintf( 'The answered activity must not carry a %s.', $property ) );
+		}
+		$this->assertFalse( is_activity_public( $response ), 'A response is never public.' );
+		$this->assertSame( $activity['id'], $response['object']['id'] );
+	}
+
+	/**
+	 * Every responder of the handler.
+	 *
+	 * @return array[]
+	 */
+	public function response_methods() {
+		return array(
+			'accept' => array( 'queue_accept', 'Accept' ),
+			'reject' => array( 'queue_reject', 'Reject' ),
+		);
 	}
 }
