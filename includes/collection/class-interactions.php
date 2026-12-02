@@ -610,8 +610,13 @@ class Interactions {
 			}
 		}
 
-		if ( isset( $activity['object']['url'] ) ) {
-			$comment_meta['source_url'] = \esc_url_raw( object_to_uri( $activity['object']['url'] ) );
+		/*
+		 * Comments are also looked up by their URL, so it has to be on the host of the actor, like
+		 * the ID. A URL on another host is not stored; the comment then links to its ID.
+		 */
+		$source_url = object_to_uri( $activity['object']['url'] ?? null );
+		if ( \is_string( $source_url ) && is_same_host( $activity['actor'] ?? '', $source_url ) ) {
+			$comment_meta['source_url'] = \esc_url_raw( $source_url );
 		}
 
 		return $comment_meta;

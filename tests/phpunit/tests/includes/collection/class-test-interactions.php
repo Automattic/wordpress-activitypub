@@ -10,12 +10,14 @@ namespace Activitypub\Tests\Collection;
 use Activitypub\Cache\Comment_Media;
 use Activitypub\Collection\Interactions;
 use Activitypub\Collection\Remote_Actors;
+use Activitypub\Comment;
 use Activitypub\Tests\Equal_Html;
 use Activitypub\Tests\Image_Download_Stub;
 use Activitypub\Tests\Uri_Test_Cases;
 
 use function Activitypub\get_id_hash;
 use function Activitypub\object_id_to_comment;
+use function Activitypub\url_to_commentid;
 
 /**
  * Test class for Activitypub Interactions.
@@ -690,6 +692,61 @@ class Test_Interactions extends \WP_UnitTestCase {
 		// Avatar URL is no longer stored in comment meta, but via remote actor reference.
 		// Since no remote actor exists in this test, _activitypub_remote_actor_id should be empty.
 		$this->assertEmpty( get_comment_meta( $basic_comment_id, '_activitypub_remote_actor_id', true ) );
+	}
+
+	/**
+	 * A comment keeps the URL of its object only when it is on the host of the actor.
+	 *
+	 * @covers ::add_comment
+	 * @dataProvider source_url_provider
+	 *
+	 * @param mixed       $url      The `url` of the object.
+	 * @param string|null $expected The stored URL, or null when none is stored.
+	 */
+	public function test_add_comment_stores_url_on_actor_host( $url, $expected ) {
+		$object                  = $this->create_test_object( 'https://example.com/users/test/statuses/' . \wp_rand() );
+		$object['object']['url'] = $url;
+
+		$comment_id = Interactions::add_comment( $object );
+		$this->assertIsInt( $comment_id );
+
+		if ( null === $expected ) {
+			$this->assertFalse( \metadata_exists( 'comment', $comment_id, 'source_url' ) );
+			$this->assertNull( url_to_commentid( 'https://other.example/users/bob/statuses/1' ) );
+			$this->assertSame( array(), Interactions::get_by_id( 'https://other.example/users/bob/statuses/1' ) );
+			$this->assertSame( $object['object']['id'], Comment::get_source_url( $comment_id ) );
+			return;
+		}
+
+		$this->assertSame( $expected, \get_comment_meta( $comment_id, 'source_url', true ) );
+		$this->assertSame( $comment_id, url_to_commentid( $expected ) );
+	}
+
+	/**
+	 * Data provider for test_add_comment_stores_url_on_actor_host.
+	 *
+	 * @return array[]
+	 */
+	public function source_url_provider() {
+		return array(
+			'web URL on the same host' => array( 'https://example.com/@test/123', 'https://example.com/@test/123' ),
+			'Link on the same host'    => array(
+				array(
+					'type' => 'Link',
+					'href' => 'https://example.com/@test/124',
+				),
+				'https://example.com/@test/124',
+			),
+			'URL on another host'      => array( 'https://other.example/users/bob/statuses/1', null ),
+			'Link on another host'     => array(
+				array(
+					'type' => 'Link',
+					'href' => 'https://other.example/users/bob/statuses/1',
+				),
+				null,
+			),
+			'no URL'                   => array( null, null ),
+		);
 	}
 
 	/**
