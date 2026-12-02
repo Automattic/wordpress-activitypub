@@ -253,8 +253,8 @@ class Mailer {
 			$result = Http::get( $collection, array( 'limit_response_size' => Http::SMALL_RESPONSE_SIZE ), true );
 			if ( 200 === \wp_remote_retrieve_response_code( $result ) ) {
 				$body = \json_decode( \wp_remote_retrieve_body( $result ), true );
-				if ( isset( $body['totalItems'] ) ) {
-					$template_args['stats'][ $field ] = $body['totalItems'];
+				if ( \is_numeric( $body['totalItems'] ?? null ) ) {
+					$template_args['stats'][ $field ] = (int) $body['totalItems'];
 				}
 			}
 		}
@@ -358,7 +358,7 @@ class Mailer {
 			$alt_function = static function ( $mailer ) use ( $actor, $activity ) {
 				$content = \html_entity_decode(
 					\wp_strip_all_tags(
-						\str_replace( '</p>', PHP_EOL . PHP_EOL, $activity['object']['content'] )
+						\str_replace( '</p>', PHP_EOL . PHP_EOL, \is_string( $activity['object']['content'] ?? null ) ? $activity['object']['content'] : '' )
 					),
 					ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401
 				);
@@ -451,7 +451,7 @@ class Mailer {
 			$alt_function = static function ( $mailer ) use ( $actor, $activity ) {
 				$content = \html_entity_decode(
 					\wp_strip_all_tags(
-						\str_replace( '</p>', PHP_EOL . PHP_EOL, $activity['object']['content'] )
+						\str_replace( '</p>', PHP_EOL . PHP_EOL, \is_string( $activity['object']['content'] ?? null ) ? $activity['object']['content'] : '' )
 					),
 					ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401
 				);

@@ -1829,18 +1829,23 @@ class Test_Mailer extends WP_UnitTestCase {
 					'url'  => array( 'https://example.com/header.png' ),
 				),
 				'outbox'            => array( 'https://example.com/outbox' ),
+				'followers'         => 'https://example.com/followers',
 			);
 		};
 		add_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
 
 		$outbox_callback = static function ( $pre, $args, $url ) {
-			if ( 'https://example.com/outbox' !== $url ) {
+			$bodies = array(
+				'https://example.com/outbox'    => '{"totalItems":7}',
+				'https://example.com/followers' => '{"totalItems":"many"}',
+			);
+			if ( ! isset( $bodies[ $url ] ) ) {
 				return $pre;
 			}
 
 			return array(
 				'headers'  => array(),
-				'body'     => '{"totalItems":7}',
+				'body'     => $bodies[ $url ],
 				'response' => array( 'code' => 200 ),
 			);
 		};
@@ -1862,13 +1867,14 @@ class Test_Mailer extends WP_UnitTestCase {
 
 		$this->assertStringContainsString( 'follower', $sent['subject'] );
 		$this->assertStringContainsString( '<strong>7</strong>', $sent['message'] );
+		$this->assertStringNotContainsString( 'many', $sent['message'] );
 		$this->assertStringContainsString( 'https://example.com/icon.png', $sent['message'] );
 		$this->assertStringContainsString( 'https://example.com/header.png', $sent['message'] );
 		$this->assertStringContainsString( '@follower@example.com', $sent['message'] );
 	}
 
 	/**
-	 * A direct message or mention whose object id is not a string is still mailed.
+	 * A direct message or mention whose object id or content is not a string is still mailed.
 	 *
 	 * @covers ::direct_message
 	 * @covers ::mention
@@ -1880,7 +1886,7 @@ class Test_Mailer extends WP_UnitTestCase {
 			'actor'  => 'https://example.com/author',
 			'object' => array(
 				'id'      => array( 'https://example.com/post/list' ),
-				'content' => 'Test message',
+				'content' => array( 'Test message' ),
 				'tag'     => array(
 					array(
 						'type' => 'Mention',
