@@ -184,4 +184,45 @@ class Test_Post_Types extends \WP_UnitTestCase {
 
 		$this->assertSame( 4, $checked, 'Outbox, Inbox, OAuth Client and Tombstone are locked.' );
 	}
+
+	/**
+	 * A post from another server stored before its content was encoded runs no shortcodes.
+	 *
+	 * @covers ::skip_remote_post_shortcodes
+	 */
+	public function test_remote_post_content_runs_no_shortcode() {
+		\add_shortcode( 'activitypub_test_tag', '__return_empty_string' );
+		\wp_embed_register_handler(
+			'activitypub_test',
+			'#https://embed\.example/.*#i',
+			static function () {
+				return 'activitypub-test-embed';
+			}
+		);
+
+		$content = '<p>[activitypub_test_tag]</p><p>[embed]https://embed.example/video[/embed]</p>';
+		$remote  = self::factory()->post->create_and_get(
+			array(
+				'post_type'    => 'ap_post',
+				'post_content' => $content,
+			)
+		);
+		$local   = self::factory()->post->create_and_get( array( 'post_content' => $content ) );
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$GLOBALS['post'] = $remote;
+		$remote_content  = \apply_filters( 'the_content', $remote->post_content );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$GLOBALS['post'] = $local;
+		$local_content   = \apply_filters( 'the_content', $local->post_content );
+
+		unset( $GLOBALS['post'] );
+		\wp_embed_unregister_handler( 'activitypub_test' );
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		$this->assertStringContainsString( '[activitypub_test_tag]', $remote_content, 'The shortcode stays as text.' );
+		$this->assertStringContainsString( '[embed]https://embed.example/video[/embed]', $remote_content, 'The embed stays as text.' );
+		$this->assertStringNotContainsString( 'activitypub_test_tag', $local_content, 'Local posts still run shortcodes.' );
+		$this->assertStringContainsString( 'activitypub-test-embed', $local_content, 'Local posts still run embeds.' );
+	}
 }
