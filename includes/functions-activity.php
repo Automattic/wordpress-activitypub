@@ -421,10 +421,11 @@ function is_same_host( $a, $b ) {
  *
  * An object is only trustworthy to cache when its own `id` is the URL it was
  * actually served from: otherwise one host could serve a document — and its
- * public key — under another host's id. Reads the id with object_to_id(), as the
- * cache write does, so "is this canonical?" asks the same field the write uses.
- * The comparison ignores the URL fragment and a trailing slash; everything else
- * (scheme, host, port, path, query) must match exactly.
+ * public key — under another host's id. Reads the raw `id` attribute only
+ * (never the `url`/`href` fallback that object_to_uri() applies), because the
+ * cache is keyed on `id`, so "is this canonical?" must ask the same field the
+ * write uses. The comparison ignores the URL fragment and a trailing slash;
+ * everything else (scheme, host, port, path, query) must match exactly.
  * Host-level equality is deliberately NOT enough — any different id on the same
  * host is still a distinct cache entry that a document served elsewhere must not write.
  *
@@ -434,7 +435,15 @@ function is_same_host( $a, $b ) {
  * @return bool True when the object's id is the canonical URL it was served from.
  */
 function id_matches_url( $item, $url ) {
-	$id  = \strip_fragment_from_url( (string) object_to_id( $item ) );
+	if ( \is_array( $item ) ) {
+		$id = isset( $item['id'] ) && \is_string( $item['id'] ) ? $item['id'] : '';
+	} elseif ( \is_string( $item ) ) {
+		$id = $item;
+	} else {
+		$id = '';
+	}
+
+	$id  = \strip_fragment_from_url( $id );
 	$url = \strip_fragment_from_url( (string) $url );
 
 	if ( '' === $id || '' === $url ) {

@@ -134,7 +134,7 @@ class Announce {
 		 * already authoritative for those. Binding them here would drop relayed activities that
 		 * legitimately omit an id.
 		 */
-		$declared_id = (string) object_to_id( $object );
+		$declared_id = $object['id'] ?? '';
 
 		if ( '' !== $declared_id && ! is_same_host( $declared_id, $object['actor'] ) ) {
 			return;
