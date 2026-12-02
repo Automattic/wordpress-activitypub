@@ -166,7 +166,7 @@ class Proxy {
 		 * id like `…#main-key` would otherwise be written under a name nothing asks for and left
 		 * behind when the actor is retired.
 		 */
-		$canonical = ! empty( $object['id'] ) && \is_string( $object['id'] ) ? \strip_fragment_from_url( $object['id'] ) : '';
+		$canonical = \strip_fragment_from_url( (string) object_to_id( $object ) );
 
 		if ( $origin_known && '' !== $canonical ) {
 			self::cache_set( $canonical, $object, $ttl );
@@ -341,7 +341,7 @@ class Proxy {
 			return $object;
 		}
 
-		$declared_id = isset( $object['id'] ) && \is_string( $object['id'] ) ? $object['id'] : '';
+		$declared_id = (string) object_to_id( $object );
 
 		if ( '' === $declared_id ) {
 			return $object;
