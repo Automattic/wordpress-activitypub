@@ -98,7 +98,7 @@ class Embed {
 		$title = $is_actor ? '' : $text( $activity_object['name'] ?? '' );
 		// An actor's bio is its `summary`, a post's text its `content`.
 		$content   = $text( $is_actor ? $activity_object['summary'] ?? '' : $activity_object['content'] ?? '' );
-		$timestamp = \strtotime( $text( $activity_object['published'] ?? '' ) );
+		$timestamp = date_to_timestamp( $activity_object['published'] ?? null );
 		$published = $timestamp ? \gmdate( \get_option( 'date_format' ) . ', ' . \get_option( 'time_format' ), $timestamp ) : '';
 		$boosts    = isset( $activity_object['shares']['totalItems'] ) ? (int) $activity_object['shares']['totalItems'] : null;
 		$favorites = isset( $activity_object['likes']['totalItems'] ) ? (int) $activity_object['likes']['totalItems'] : null;
@@ -106,7 +106,7 @@ class Embed {
 		$audio  = null;
 		$images = array();
 		$video  = null;
-		$image  = object_to_uri( $activity_object['image']['url'] ?? '' );
+		$image  = object_to_uri( $activity_object['image'] ?? null );
 		if ( $image ) {
 			$images = array(
 				array(

@@ -7,6 +7,7 @@
 
 namespace Activitypub\Cache;
 
+use function Activitypub\date_to_timestamp;
 use function Activitypub\image_exceeds_pixel_limit;
 
 /**
@@ -217,7 +218,7 @@ abstract class File {
 			 * Only a valid `updated` time that is newer than the cached file downloads it again.
 			 * A time in the future, or one that cannot be read, would make every render download.
 			 */
-			$remote_time = \is_string( $options['updated'] ?? null ) ? \strtotime( $options['updated'] ) : false;
+			$remote_time = date_to_timestamp( $options['updated'] ?? null );
 			if ( ! $remote_time || $remote_time > \time() ) {
 				return $cached_url;
 			}

@@ -10,6 +10,7 @@ namespace Activitypub\WP_Admin\Import;
 use Activitypub\Attachments;
 use Activitypub\Sanitize;
 
+use function Activitypub\date_to_timestamp;
 use function Activitypub\get_id_hash;
 use function Activitypub\is_activity_public;
 
@@ -353,7 +354,7 @@ class Mastodon {
 		\usort(
 			$self_replies,
 			static function ( $a, $b ) {
-				return \strtotime( $a['published'] ) <=> \strtotime( $b['published'] );
+				return date_to_timestamp( $a['published'] ?? null ) <=> date_to_timestamp( $b['published'] ?? null );
 			}
 		);
 

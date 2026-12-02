@@ -10,6 +10,7 @@ namespace Activitypub\Collection;
 use Activitypub\Emoji;
 use Activitypub\Sanitize;
 
+use function Activitypub\date_to_timestamp;
 use function Activitypub\get_id_hash;
 use function Activitypub\get_stored_id_forms;
 use function Activitypub\is_same_actor;
@@ -341,9 +342,8 @@ class Remote_Posts {
 			return new \WP_Error( 'invalid_activity', \__( 'Invalid activity format', 'activitypub' ) );
 		}
 
-		// Other servers decide the type, so only a string is read as the date.
-		$published = $activity['published'] ?? 'now';
-		$gm_date   = \gmdate( 'Y-m-d H:i:s', \strtotime( \is_string( $published ) ? $published : 'now' ) );
+		$published = date_to_timestamp( $activity['published'] ?? null );
+		$gm_date   = \gmdate( 'Y-m-d H:i:s', $published ? $published : \time() );
 
 		// Sanitize content and remove hashtags.
 		$content = isset( $activity['content'] ) ? Sanitize::content( $activity['content'] ) : '';

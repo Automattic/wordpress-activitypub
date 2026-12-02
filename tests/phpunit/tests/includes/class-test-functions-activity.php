@@ -1449,4 +1449,17 @@ class Test_Functions_Activity extends \WP_UnitTestCase {
 		$this->assertSame( 'https://example.com/a&lt;b', unescape_guid( 'https://example.com/a&lt;b' ), 'Only the escapes core adds are reversed.' );
 		$this->assertSame( 'https://example.com/a&#039;b', unescape_guid( 'https://example.com/a&amp;#039;b' ), 'Each escape is reversed once.' );
 	}
+
+	/**
+	 * Test that only a readable date string gives a timestamp.
+	 *
+	 * @covers \Activitypub\date_to_timestamp
+	 */
+	public function test_date_to_timestamp() {
+		$this->assertSame( 1767225600, \Activitypub\date_to_timestamp( '2026-01-01T00:00:00Z' ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( 'not a date' ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( array( '2026-01-01T00:00:00Z' ) ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( 1767225600 ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( null ) );
+	}
 }

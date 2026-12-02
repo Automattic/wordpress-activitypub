@@ -295,6 +295,21 @@ function object_to_id( $data ) {
 }
 
 /**
+ * Get the Unix timestamp of a date.
+ *
+ * Other servers decide the types in their documents, so only a string is read as a date.
+ *
+ * @since unreleased
+ *
+ * @param mixed $date The date, as other servers send it.
+ *
+ * @return int|false The timestamp, or false when the date is not a string or cannot be read.
+ */
+function date_to_timestamp( $date ) {
+	return \is_string( $date ) ? \strtotime( $date ) : false;
+}
+
+/**
  * Get the hash of an ID, to look the ID up by.
  *
  * A lookup by the ID itself is not exact: the database collation also matches IDs that
@@ -406,10 +421,10 @@ function is_same_host( $a, $b ) {
  *
  * An object is only trustworthy to cache when its own `id` is the URL it was
  * actually served from: otherwise one host could serve a document — and its
- * public key — under another host's id. Reads the id with object_to_id() (never
- * the `url` fallback that object_to_uri() applies), because the cache is keyed
- * on that id, so "is this canonical?" must ask the same field the write uses. The comparison ignores the URL fragment and a trailing slash;
- * everything else (scheme, host, port, path, query) must match exactly.
+ * public key — under another host's id. Reads the id with object_to_id(), as the
+ * cache write does, so "is this canonical?" asks the same field the write uses.
+ * The comparison ignores the URL fragment and a trailing slash; everything else
+ * (scheme, host, port, path, query) must match exactly.
  * Host-level equality is deliberately NOT enough — any different id on the same
  * host is still a distinct cache entry that a document served elsewhere must not write.
  *

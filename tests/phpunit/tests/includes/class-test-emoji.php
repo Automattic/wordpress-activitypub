@@ -828,16 +828,4 @@ class Test_Emoji extends \WP_UnitTestCase {
 	 *
 	 * @covers ::prepare_actor_meta
 	 */
-	public function test_prepare_actor_meta_drops_updated_of_wrong_type() {
-		$tags               = $this->get_emoji_tags( 3 );
-		$tags[0]['updated'] = array( 'x' );
-		$tags[1]['updated'] = 'not a date';
-		$tags[2]['updated'] = '2026-01-01T00:00:00Z';
-
-		$decoded = \json_decode( Emoji::prepare_actor_meta( array( 'tag' => $tags ) )['_activitypub_emoji'], true );
-
-		$this->assertArrayNotHasKey( 'updated', $decoded[0] );
-		$this->assertArrayNotHasKey( 'updated', $decoded[1] );
-		$this->assertSame( '2026-01-01T00:00:00Z', $decoded[2]['updated'] );
-	}
 }

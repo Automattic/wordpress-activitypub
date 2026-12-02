@@ -64,7 +64,7 @@ class Emoji {
 
 			$block_attrs = array( 'url' => \esc_url( $url ) );
 
-			if ( ! empty( $tag['updated'] ) && \is_string( $tag['updated'] ) && \strtotime( $tag['updated'] ) ) {
+			if ( date_to_timestamp( $tag['updated'] ?? null ) ) {
 				$block_attrs['updated'] = \sanitize_text_field( $tag['updated'] );
 			}
 
@@ -189,11 +189,6 @@ class Emoji {
 			// Only valid shortcodes are stored.
 			if ( ! \is_array( $tag ) || ! isset( $tag['type'] ) || 'Emoji' !== $tag['type'] || false === self::get_shortcode( $tag['name'] ?? null ) ) {
 				continue;
-			}
-
-			// Like the inline emoji block, keep `updated` only when it is a date.
-			if ( isset( $tag['updated'] ) && ! ( \is_string( $tag['updated'] ) && \strtotime( $tag['updated'] ) ) ) {
-				unset( $tag['updated'] );
 			}
 
 			$emoji_tags[] = $tag;
