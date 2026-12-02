@@ -916,7 +916,7 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 		// Check that hooks are registered.
 		$this->assertTrue( has_action( 'activitypub_inbox_quote_request' ) );
 		$this->assertTrue( has_action( 'activitypub_rest_inbox_disallowed' ) );
-		$this->assertTrue( has_filter( 'activitypub_validate_object' ) );
+		$this->assertFalse( \has_filter( 'activitypub_validate_object', array( Quote_Request::class, 'validate_object' ) ) );
 	}
 
 	/**

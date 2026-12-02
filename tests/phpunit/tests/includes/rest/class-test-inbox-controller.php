@@ -11,6 +11,7 @@ use Activitypub\Collection\Actors;
 use Activitypub\Collection\Inbox as Inbox_Collection;
 use Activitypub\Collection\Remote_Posts;
 use Activitypub\Moderation;
+use Activitypub\Tests\Reading_Offer_Schema;
 
 /**
  * Test class for Activitypub Rest Inbox.
@@ -2512,13 +2513,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	}
 
 	/**
-	 * Every route that takes an actor reads it by its id, as the signature checks do.
-	 *
-	 * The sanitized value is what the permission callback and the handlers read, so an actor
-	 * sent as an object has to become its id, not the url it names. Loops over every route in
-	 * the namespace, so a new route with an actor argument is covered as soon as it is added.
-	 *
-	 * @coversNothing
+	 * Check actor arguments on any additional routes registered by integrations.
 	 */
 	public function test_actor_arguments_are_read_by_their_id() {
 		$actor = array(
@@ -2527,7 +2522,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			'url'  => 'https://cdn.example/users/bob',
 		);
 
-		$checked = 0;
+		$incorrect = array();
 		foreach ( \rest_get_server()->get_routes( ACTIVITYPUB_REST_NAMESPACE ) as $route => $handlers ) {
 			foreach ( $handlers as $handler ) {
 				if ( empty( $handler['args']['actor']['sanitize_callback'] ) ) {
@@ -2536,12 +2531,115 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 
 				$request = new \WP_REST_Request( 'POST', $route );
 				$value   = \call_user_func( $handler['args']['actor']['sanitize_callback'], $actor, $request, 'actor' );
-
-				$this->assertSame( 'https://remote.example/users/alice', $value, $route );
-				++$checked;
+				if ( $actor['id'] !== $value ) {
+					$incorrect[] = $route;
+				}
 			}
 		}
+		$this->assertSame( array(), $incorrect );
+	}
 
-		$this->assertGreaterThan( 0, $checked );
+	/**
+	 * An existing third-party object validator still receives the original object and can veto delivery.
+	 *
+	 * @expectedDeprecated activitypub_validate_object
+	 */
+	public function test_legacy_object_filter_can_veto() {
+		$seen = array();
+		$veto = static function ( $valid, $value, $request, $key ) use ( &$seen ) {
+			$seen[] = array( $value, $request, $key );
+			return new \WP_Error( 'integration_veto', 'Refused.' );
+		};
+		\add_filter( 'activitypub_validate_object', $veto, 10, 4 );
+		foreach ( array( '/inbox', '/actors/' . self::$user_id . '/inbox' ) as $path ) {
+			$value   = array( 'id' => 'https://remote.example/post' );
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . $path );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body(
+				\wp_json_encode(
+					array(
+						'id'     => 'https://remote.example/like',
+						'type'   => 'Like',
+						'actor'  => 'https://remote.example/alice',
+						'object' => $value,
+					)
+				)
+			);
+			$response = \rest_do_request( $request );
+			$this->assertSame( array( array( $value, $request, 'object' ) ), $seen );
+			$this->assertSame( 400, $response->get_status() );
+			$this->assertSame( 'integration_veto', $response->get_data()['data']['details']['object']['code'] );
+			$seen = array();
+		}
+		\remove_filter( 'activitypub_validate_object', $veto );
+	}
+
+	/**
+	 * Both inbox routes process the signed JSON through the selected schema once.
+	 */
+	public function test_inbox_schema_receives_only_json_and_normalizes_before_dispatch() {
+		require_once AP_TESTS_DIR . '/includes/class-reading-offer-schema.php';
+
+		$actor = 'https://remote.example/users/alice';
+		$body  = array(
+			'id'        => 'https://remote.example/offer',
+			'type'      => 'ReadingOffer',
+			'actor'     => array(
+				'id'   => $actor,
+				'type' => 'Image',
+				'url'  => 'https://cdn.example/users/bob',
+			),
+			'object'    => 'https://remote.example/item',
+			'to'        => 'as:Public',
+			'temporary' => true,
+		);
+
+		$select = static function ( $schema, $document ) {
+			return 'ReadingOffer' === $document['type'] ? new Reading_Offer_Schema() : $schema;
+		};
+		\add_filter( 'activitypub_schema', $select, 10, 2 );
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\add_filter( 'activitypub_skip_inbox_storage', '__return_true' );
+		foreach ( array( '/inbox', '/actors/' . self::$user_id . '/inbox' ) as $path ) {
+			foreach ( array( null, 'refuse', 'ACCEPT' ) as $label ) {
+				Reading_Offer_Schema::$calls = array();
+				$document                    = $body;
+				if ( null !== $label ) {
+					$document['label'] = $label;
+				}
+
+				$raw     = \wp_json_encode( $document );
+				$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . $path );
+				$request->set_header( 'Content-Type', 'application/activity+json' );
+				$request->set_body( $raw );
+				$request->set_body_params(
+					array(
+						'label'   => 'from-form',
+						'display' => 'from-form',
+					)
+				);
+				$request->set_query_params( array( 'label' => 'from-query' ) );
+				$response = \rest_do_request( $request );
+				$this->assertSame( $raw, $request->get_body() );
+				if ( null === $label ) {
+					$this->assertSame( 400, $response->get_status() );
+					$this->assertSame( array( 'select' ), Reading_Offer_Schema::$calls );
+				} elseif ( 'refuse' === $label ) {
+					$this->assertSame( 400, $response->get_status() );
+					$this->assertSame( array( 'select', 'validate' ), Reading_Offer_Schema::$calls );
+				} else {
+					$this->assertSame( 202, $response->get_status() );
+					$this->assertSame( array( 'select', 'validate', 'sanitize' ), Reading_Offer_Schema::$calls );
+					$this->assertSame( 'accept', $request->get_json_params()['label'] );
+					$this->assertSame( 'accept', $request->get_json_params()['display'] );
+					$this->assertArrayNotHasKey( 'temporary', $request->get_json_params() );
+					$this->assertSame( $actor, $request->get_json_params()['actor'] );
+					$this->assertSame( array( 'as:Public' ), $request->get_json_params()['to'] );
+				}
+			}
+		}
+		\remove_filter( 'activitypub_skip_inbox_storage', '__return_true' );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\remove_filter( 'activitypub_schema', $select );
 	}
 }

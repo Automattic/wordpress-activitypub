@@ -27,7 +27,6 @@ class Reject {
 	 */
 	public static function init() {
 		\add_action( 'activitypub_inbox_reject', array( self::class, 'handle_reject' ), 10, 2 );
-		\add_filter( 'activitypub_validate_object', array( self::class, 'validate_object' ), 10, 3 );
 	}
 
 	/**
@@ -171,6 +170,8 @@ class Reject {
 
 	/**
 	 * Validate the object.
+	 *
+	 * @deprecated unreleased The activity schema validates incoming documents.
 	 *
 	 * @param bool             $valid   The validation state.
 	 * @param string           $param   The object parameter.

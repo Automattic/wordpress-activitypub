@@ -14,6 +14,7 @@ use Activitypub\Collection\Inbox;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Moderation;
 use Activitypub\Proxy;
+use Activitypub\Schema\Activity as Activity_Schema;
 
 use function Activitypub\camel_to_snake_case;
 use function Activitypub\extract_recipients_from_activity;
@@ -32,6 +33,7 @@ use function Activitypub\user_can_activitypub;
  */
 class Inbox_Controller extends \WP_REST_Controller {
 	use Verification;
+	use Activity_Validation;
 	use Language_Map;
 
 	/**
@@ -62,79 +64,9 @@ class Inbox_Controller extends \WP_REST_Controller {
 					'methods'             => \WP_REST_Server::CREATABLE,
 					'callback'            => array( $this, 'create_item' ),
 					'permission_callback' => array( $this, 'verify_signature' ),
+					'validate_callback'   => array( $this, 'prepare_activity' ),
 					'args'                => array(
-						'id'     => array(
-							'description' => 'The unique identifier for the activity.',
-							'type'        => 'string',
-							'format'      => 'uri',
-							'required'    => true,
-						),
-						'actor'  => array(
-							'description'       => 'The actor performing the activity.',
-							'type'              => 'string',
-							'required'          => true,
-							'sanitize_callback' => '\Activitypub\object_to_id',
-						),
-						'type'   => array(
-							'description'       => 'The type of the activity.',
-							'type'              => 'string',
-							'required'          => true,
-							'sanitize_callback' => 'sanitize_html_class',
-							'validate_callback' => static function ( $param ) {
-								// Reject values that sanitize to empty so dynamic hook names always have a suffix.
-								return '' !== \sanitize_html_class( (string) $param );
-							},
-						),
-						'object' => array(
-							'description'       => 'The object of the activity.',
-							'required'          => true,
-							'sanitize_callback' => array( $this, 'localize_language_maps' ),
-							'validate_callback' => static function ( $param, $request, $key ) {
-								/**
-								 * Filter the ActivityPub object validation.
-								 *
-								 * @param bool             $validate The validation result.
-								 * @param array            $param    The object data.
-								 * @param \WP_REST_Request $request  The request object.
-								 * @param string           $key      The key.
-								 */
-								return \apply_filters( 'activitypub_validate_object', true, $param, $request, $key );
-							},
-						),
-						'to'     => array(
-							'description'       => 'The primary recipients of the activity.',
-							'type'              => array( 'string', 'array' ),
-							'required'          => false,
-							'sanitize_callback' => static function ( $param ) {
-								if ( \is_string( $param ) ) {
-									$param = array( $param );
-								}
-
-								return $param;
-							},
-						),
-						'cc'     => array(
-							'description'       => 'The secondary recipients of the activity.',
-							'type'              => array( 'string', 'array' ),
-							'sanitize_callback' => static function ( $param ) {
-								if ( \is_string( $param ) ) {
-									$param = array( $param );
-								}
-
-								return $param;
-							},
-						),
-						'bcc'    => array(
-							'description'       => 'The private recipients of the activity.',
-							'type'              => array( 'string', 'array' ),
-							'sanitize_callback' => static function ( $param ) {
-								if ( \is_string( $param ) ) {
-									$param = array( $param );
-								}
-
-								return $param;
-							},
-						),
+						'object' => array( 'validate_callback' => array( $this, 'apply_legacy_object_validation_filter' ) ),
 					),
 				),
 				'schema' => array( $this, 'get_item_schema' ),
@@ -151,7 +83,7 @@ class Inbox_Controller extends \WP_REST_Controller {
 	 */
 	public function create_item( $request ) {
 		$data = $request->get_json_params();
-		$type = camel_to_snake_case( $request->get_param( 'type' ) );
+		$type = camel_to_snake_case( $data['type'] );
 
 		/* @var Activity $activity Activity object.*/
 		$activity = Activity::init_from_array( $data );
@@ -298,66 +230,7 @@ class Inbox_Controller extends \WP_REST_Controller {
 			return $this->add_additional_fields_schema( $this->schema );
 		}
 
-		$schema = array(
-			'$schema'    => 'https://json-schema.org/draft-04/schema#',
-			'title'      => 'activity',
-			'type'       => 'object',
-			'properties' => array(
-				'@context' => array(
-					'description' => 'The JSON-LD context for the activity.',
-					'type'        => array( 'string', 'array', 'object' ),
-					'required'    => true,
-				),
-				'id'       => array(
-					'description' => 'The unique identifier for the activity.',
-					'type'        => 'string',
-					'format'      => 'uri',
-					'required'    => true,
-				),
-				'type'     => array(
-					'description' => 'The type of the activity.',
-					'type'        => 'string',
-					'required'    => true,
-				),
-				'actor'    => array(
-					'description' => 'The actor performing the activity.',
-					'type'        => array( 'string', 'object' ),
-					'format'      => 'uri',
-					'required'    => true,
-				),
-				'object'   => array(
-					'description' => 'The object of the activity.',
-					'type'        => array( 'string', 'object' ),
-					'required'    => true,
-				),
-				'to'       => array(
-					'description' => 'The primary recipients of the activity.',
-					'type'        => 'array',
-					'items'       => array(
-						'type'   => 'string',
-						'format' => 'uri',
-					),
-				),
-				'cc'       => array(
-					'description' => 'The secondary recipients of the activity.',
-					'type'        => 'array',
-					'items'       => array(
-						'type'   => 'string',
-						'format' => 'uri',
-					),
-				),
-				'bcc'      => array(
-					'description' => 'The private recipients of the activity.',
-					'type'        => 'array',
-					'items'       => array(
-						'type'   => 'string',
-						'format' => 'uri',
-					),
-				),
-			),
-		);
-
-		$this->schema = $schema;
+		$this->schema = ( new Activity_Schema() )->get_schema();
 
 		return $this->add_additional_fields_schema( $this->schema );
 	}

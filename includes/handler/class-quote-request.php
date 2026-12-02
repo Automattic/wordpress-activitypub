@@ -38,8 +38,6 @@ class Quote_Request {
 		\add_action( 'activitypub_inbox_quote_request', array( self::class, 'handle_quote_request' ), 10, 4 );
 		\add_action( 'activitypub_rest_inbox_disallowed', array( self::class, 'handle_blocked_request' ), 10, 3 );
 		\add_action( 'delete_comment', array( self::class, 'handle_quote_delete' ), 10, 2 );
-
-		\add_filter( 'activitypub_validate_object', array( self::class, 'validate_object' ), 10, 3 );
 	}
 
 	/**
@@ -357,6 +355,8 @@ class Quote_Request {
 
 	/**
 	 * Validate the object.
+	 *
+	 * @deprecated unreleased The activity schema validates incoming documents.
 	 *
 	 * @param bool             $valid   The validation state.
 	 * @param string           $param   The object parameter.
