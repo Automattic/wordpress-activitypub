@@ -7,6 +7,8 @@
 
 namespace Activitypub\Cache;
 
+use WpOrg\Requests\Exception as Requests_Exception;
+
 use function Activitypub\date_to_timestamp;
 use function Activitypub\image_exceeds_pixel_limit;
 
@@ -28,6 +30,24 @@ abstract class File {
 	 * @var int
 	 */
 	const MAX_FILE_SIZE = 10485760; // 10 * 1024 * 1024
+
+	/**
+	 * Seconds all downloads of a request may take together.
+	 *
+	 * @since unreleased
+	 *
+	 * @var int
+	 */
+	const DOWNLOAD_TIME_LIMIT = 15;
+
+	/**
+	 * Seconds a download needs at least, so a file is not given up for less.
+	 *
+	 * @since unreleased
+	 *
+	 * @var int
+	 */
+	const MIN_DOWNLOAD_TIME = 5;
 
 	/**
 	 * Default allowed MIME types for cached files.
@@ -65,6 +85,13 @@ abstract class File {
 	 * @var \finfo|null
 	 */
 	private static $finfo = null;
+
+	/**
+	 * Seconds the downloads of this request have taken so far.
+	 *
+	 * @var float
+	 */
+	private static $download_time = 0.0;
 
 
 	/**
@@ -238,6 +265,15 @@ abstract class File {
 		$failed_key = 'activitypub_failed_download_' . static::get_type() . '_' . static::generate_hash( $url );
 		if ( \get_transient( $failed_key ) ) {
 			return false;
+		}
+
+		/*
+		 * All downloads of a request share one time limit, so a page with many files does not wait
+		 * for each of them. A file past the limit has not failed: it keeps its stale copy or its
+		 * remote URL for now, and a later request downloads it.
+		 */
+		if ( self::DOWNLOAD_TIME_LIMIT - self::$download_time < self::MIN_DOWNLOAD_TIME ) {
+			return $cached_url;
 		}
 
 		// Download and cache the file.
@@ -702,6 +738,12 @@ abstract class File {
 			return new \WP_Error( 'invalid_url', \__( 'URL is not allowed.', 'activitypub' ) );
 		}
 
+		// A download gets the time left of the request's limit, never less than its minimum.
+		$timeout = self::DOWNLOAD_TIME_LIMIT - self::$download_time;
+		if ( $timeout < self::MIN_DOWNLOAD_TIME ) {
+			return new \WP_Error( 'download_time_limit', \__( 'The time for downloads in this request is used up.', 'activitypub' ) );
+		}
+
 		if ( ! \function_exists( 'wp_tempnam' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/file.php';
 		}
@@ -712,15 +754,31 @@ abstract class File {
 			return new \WP_Error( 'http_no_file', \__( 'Could not create a temporary file.', 'activitypub' ) );
 		}
 
+		/*
+		 * The transport follows a redirect with a new request and the same timeout, so each one
+		 * only gets the time that is left of the download.
+		 */
+		$start    = \microtime( true );
+		$redirect = static function ( $location, $headers, $data, &$options ) use ( $start, $timeout ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- Options is the fourth Requests argument.
+			$options['timeout'] = $timeout - ( \microtime( true ) - $start );
+			if ( $options['timeout'] <= 0 ) {
+				throw new Requests_Exception( 'The download took too long.', 'timeout' );
+			}
+		};
+		\add_action( 'requests-requests.before_redirect', $redirect, 10, 4 );
+
 		$response = \wp_safe_remote_get(
 			$url,
 			array(
-				'timeout'             => 15,
+				'timeout'             => $timeout,
 				'stream'              => true,
 				'filename'            => $tmp_file,
 				'limit_response_size' => static::MAX_FILE_SIZE + 1,
 			)
 		);
+
+		\remove_action( 'requests-requests.before_redirect', $redirect );
+		self::$download_time += \microtime( true ) - $start;
 
 		if ( \is_wp_error( $response ) ) {
 			\wp_delete_file( $tmp_file );
