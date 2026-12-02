@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+The Follow Me block now only applies colors from its color settings to its buttons.

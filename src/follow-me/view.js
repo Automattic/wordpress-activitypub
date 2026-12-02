@@ -1,6 +1,6 @@
 import { store, getContext, getElement, getConfig } from '@wordpress/interactivity';
 import { withSyncEvent } from '../shared/with-sync-event';
-import { getBlockStyles, getPopupStyles } from './button-style';
+import { getBlockStyles } from './button-style';
 import { createModalStore } from '../shared/modal';
 import { isSafeUrl } from '../shared/safe-url';
 
@@ -150,11 +150,6 @@ const { actions, callbacks } = store( 'activitypub/follow-me', {
 				styleElement.textContent = getBlockStyles( selector, buttonStyle, backgroundColor );
 
 				document.head.appendChild( styleElement );
-
-				// Add popup styles.
-				const popupStyleElement = document.createElement( 'style' );
-				popupStyleElement.textContent = getPopupStyles( buttonStyle );
-				document.head.appendChild( popupStyleElement );
 			}
 		},
 
