@@ -82,6 +82,27 @@ class Post_Types {
 		foreach ( \get_option( 'activitypub_support_post_types', array( 'post' ) ) as $post_type ) {
 			\add_post_type_support( $post_type, 'activitypub' );
 		}
+
+		// After do_blocks() at 9, before do_shortcode() at 11.
+		\add_filter( 'the_content', array( self::class, 'encode_remote_post_shortcodes' ), 10 );
+	}
+
+	/**
+	 * Encode the shortcodes in the content of a post from another server.
+	 *
+	 * New posts are stored encoded by {@see Sanitize::content()}, posts stored before that are not.
+	 *
+	 * Runs after do_blocks(), because `&#91;` would break the JSON attributes of the block
+	 * delimiters.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string $content The post content.
+	 *
+	 * @return string The content, with `[` encoded for a post from another server.
+	 */
+	public static function encode_remote_post_shortcodes( $content ) {
+		return is_ap_post( \get_post() ) ? encode_shortcode_brackets( $content ) : $content;
 	}
 
 	/**
