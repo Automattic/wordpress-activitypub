@@ -25,6 +25,7 @@ use Enable_Mastodon_Apps\Entity\Status;
 use function Activitypub\date_to_timestamp;
 use function Activitypub\get_remote_metadata_by_actor;
 use function Activitypub\is_user_type_disabled;
+use function Activitypub\object_to_id;
 use function Activitypub\user_can_act_as_blog;
 
 /**
@@ -686,7 +687,7 @@ class Enable_Mastodon_Apps {
 		}
 
 		$status             = new Status();
-		$status->id         = $post_id ?? $object['id'];
+		$status->id         = $post_id ?? object_to_id( $object );
 		$status->created_at = new \DateTime( '@' . ( date_to_timestamp( $object['published'] ?? null ) ?: \time() ) );
 		$status->content    = \is_string( $object['content'] ?? null ) ? $object['content'] : '';
 		$status->account    = $account;
@@ -708,7 +709,7 @@ class Enable_Mastodon_Apps {
 			$status->url = $url;
 			$status->uri = $url;
 		} else {
-			$status->uri = \sanitize_url( (string) $object['id'], array( 'http', 'https' ) );
+			$status->uri = \sanitize_url( (string) object_to_id( $object ), array( 'http', 'https' ) );
 		}
 
 		if ( ! empty( $object['attachment'] ) && \is_array( $object['attachment'] ) ) {

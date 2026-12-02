@@ -446,9 +446,10 @@ class Mastodon {
 		 * for this request and `wp_insert_post()` would otherwise store whatever the archive
 		 * contained; these posts are published publicly, so they are the wider exposure.
 		 */
+		$published = date_to_timestamp( $post['published'] ?? null );
 		$post_data = array(
 			'post_author'  => self::$author,
-			'post_date'    => string_or_empty( $post['published'] ?? null ) ?: \current_time( 'mysql' ),
+			'post_date'    => $published ? \gmdate( 'Y-m-d H:i:s', $published ) : \current_time( 'mysql' ),
 			// Slashed like the federated path: wp_insert_post() unslashes what it is given.
 			'post_excerpt' => \wp_slash( \wp_strip_all_tags( string_or_empty( $post['object']['summary'] ?? null ) ) ),
 			'post_content' => \wp_slash( Sanitize::content( $post['object']['content'] ?? '' ) ),
@@ -616,6 +617,7 @@ class Mastodon {
 			return false;
 		}
 
+		$published    = date_to_timestamp( $post['published'] ?? null );
 		$comment_data = array(
 			'comment_post_ID'  => $parent_post_id,
 			'comment_parent'   => $parent_comment_id,
@@ -633,7 +635,7 @@ class Mastodon {
 			 */
 			// Slashed like the federated path: wp_insert_comment() unslashes what it is given.
 			'comment_content'  => \wp_slash( Sanitize::comment_content( $post['object']['content'] ?? '' ) ),
-			'comment_date'     => string_or_empty( $post['published'] ?? null ) ?: \current_time( 'mysql' ),
+			'comment_date'     => $published ? \gmdate( 'Y-m-d H:i:s', $published ) : \current_time( 'mysql' ),
 			'user_id'          => self::$author,
 			'comment_approved' => 1,
 		);

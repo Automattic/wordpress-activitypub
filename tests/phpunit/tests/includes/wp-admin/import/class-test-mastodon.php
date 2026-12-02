@@ -957,7 +957,7 @@ class Test_Mastodon extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Test that items, replies, tags and attachments of unexpected types are skipped, not fatal.
+	 * Test that items, dates, replies, tags and attachments of unexpected types are skipped, not fatal.
 	 */
 	public function test_import_posts_with_values_of_wrong_type() {
 		$public = array( 'https://www.w3.org/ns/activitystreams#Public' );
@@ -968,7 +968,7 @@ class Test_Mastodon extends \WP_UnitTestCase {
 					'id'        => 'https://mastodon.social/users/example/statuses/1/activity',
 					'type'      => 'Create',
 					'actor'     => 'https://mastodon.social/users/example',
-					'published' => '2024-01-15T10:30:00Z',
+					'published' => 'not a date',
 					'to'        => $public,
 					'object'    => array(
 						'id'         => 'https://mastodon.social/users/example/statuses/1',
@@ -1042,6 +1042,8 @@ class Test_Mastodon extends \WP_UnitTestCase {
 			)
 		);
 		$this->assertCount( 2, $posts );
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $posts[0]->post_date ) );
+		$this->assertSame( '2024-01-15 10:35:00', $posts[1]->post_date );
 		$this->assertSame( array( 'kept' ), wp_get_post_tags( $posts[0]->ID, array( 'fields' => 'names' ) ) );
 		$this->assertEmpty( get_attached_media( '', $posts[0]->ID ) );
 

@@ -135,7 +135,7 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * A remote status with a date, media type or size of an unexpected type still loads.
+	 * A remote status with an id, date, media type or size of an unexpected type still loads.
 	 *
 	 * @covers ::activity_to_status
 	 */
@@ -188,6 +188,20 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 		$this->assertInstanceOf( Status::class, $status );
 		$this->assertSame( \strtotime( '2026-01-01T12:00:00Z' ), $status->created_at->getTimestamp() );
 		$this->assertEmpty( $status->media_attachments );
+
+		$status = $method->invoke(
+			null,
+			array(
+				'id'      => array( 'https://example.org/posts/3' ),
+				'type'    => 'Note',
+				'content' => 'Hello.',
+			),
+			new Account()
+		);
+
+		$this->assertInstanceOf( Status::class, $status );
+		$this->assertNull( $status->id );
+		$this->assertSame( '', $status->uri );
 	}
 
 	/**
