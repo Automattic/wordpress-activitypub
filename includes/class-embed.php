@@ -76,28 +76,23 @@ class Embed {
 			}
 		}
 
-		// Other servers decide the types in their documents, so only strings are used as text.
-		$text = static function ( $value ) {
-			return \is_string( $value ) ? $value : '';
-		};
-
 		// The display name, the handle, and the address as the last resort.
-		$username    = $text( $author['preferredUsername'] ?? '' );
-		$author_name = $text( $author['name'] ?? '' );
+		$username    = string_or_empty( $author['preferredUsername'] ?? '' );
+		$author_name = string_or_empty( $author['name'] ?? '' );
 		if ( '' === $author_name ) {
 			$author_name = $username ?: $author_url;
 		}
 
-		$webfinger = $text( $author['webfinger'] ?? '' );
+		$webfinger = string_or_empty( $author['webfinger'] ?? '' );
 		if ( '' === $webfinger ) {
 			$domain = \wp_parse_url( object_to_uri( $author['url'] ?? '' ) ?? '', PHP_URL_HOST );
 			// Construct webfinger-style identifier from username and domain, or fall back to the URL.
 			$webfinger = $username && $domain ? '@' . $username . '@' . $domain : $author_url;
 		}
 
-		$title = $is_actor ? '' : $text( $activity_object['name'] ?? '' );
+		$title = $is_actor ? '' : string_or_empty( $activity_object['name'] ?? '' );
 		// An actor's bio is its `summary`, a post's text its `content`.
-		$content   = $text( $is_actor ? $activity_object['summary'] ?? '' : $activity_object['content'] ?? '' );
+		$content   = string_or_empty( $is_actor ? $activity_object['summary'] ?? '' : $activity_object['content'] ?? '' );
 		$timestamp = date_to_timestamp( $activity_object['published'] ?? null );
 		$published = $timestamp ? \gmdate( \get_option( 'date_format' ) . ', ' . \get_option( 'time_format' ), $timestamp ) : '';
 		$boosts    = isset( $activity_object['shares']['totalItems'] ) ? (int) $activity_object['shares']['totalItems'] : null;
@@ -111,21 +106,21 @@ class Embed {
 			$images = array(
 				array(
 					'url'  => $image,
-					'name' => $text( $activity_object['image']['name'] ?? '' ),
+					'name' => string_or_empty( $activity_object['image']['name'] ?? '' ),
 				),
 			);
 		} elseif ( \is_array( $activity_object['attachment'] ?? null ) ) {
 			foreach ( $activity_object['attachment'] as $attachment ) {
 				$item = array(
 					'url'  => object_to_uri( $attachment['url'] ?? '' ),
-					'name' => $text( $attachment['name'] ?? '' ),
+					'name' => string_or_empty( $attachment['name'] ?? '' ),
 				);
 				if ( ! $item['url'] ) {
 					continue;
 				}
 
-				$media_type = $text( $attachment['mediaType'] ?? '' );
-				$type       = $media_type ? \strtok( $media_type, '/' ) : \strtolower( $text( $attachment['type'] ?? '' ) );
+				$media_type = string_or_empty( $attachment['mediaType'] ?? '' );
+				$type       = $media_type ? \strtok( $media_type, '/' ) : \strtolower( string_or_empty( $attachment['type'] ?? '' ) );
 
 				switch ( $type ) {
 					case 'image':

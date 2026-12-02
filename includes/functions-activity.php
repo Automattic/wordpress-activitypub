@@ -295,6 +295,21 @@ function object_to_id( $data ) {
 }
 
 /**
+ * Get a text value.
+ *
+ * Other servers decide the types in their documents, so only a string is read as text.
+ *
+ * @since unreleased
+ *
+ * @param mixed $value The value, as other servers send it.
+ *
+ * @return string The value, or an empty string when it is not a string.
+ */
+function string_or_empty( $value ) {
+	return \is_string( $value ) ? $value : '';
+}
+
+/**
  * Get the Unix timestamp of a date.
  *
  * Other servers decide the types in their documents, so only a string is read as a date.

@@ -270,9 +270,7 @@ class Attachments {
 			'tmp_name' => $tmp_file,
 		);
 
-		// Remote JSON can hand us an array where a string was expected.
-		$name       = $attachment_data['name'] ?? '';
-		$plain_name = \is_string( $name ) ? \wp_strip_all_tags( $name ) : '';
+		$plain_name = \wp_strip_all_tags( string_or_empty( $attachment_data['name'] ?? null ) );
 
 		// Prepare attachment post data.
 		// Let WordPress auto-detect the mime type from the file.

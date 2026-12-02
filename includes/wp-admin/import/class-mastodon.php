@@ -13,6 +13,7 @@ use Activitypub\Sanitize;
 use function Activitypub\date_to_timestamp;
 use function Activitypub\get_id_hash;
 use function Activitypub\is_activity_public;
+use function Activitypub\string_or_empty;
 
 /**
  * Mastodon importer class.
@@ -445,7 +446,7 @@ class Mastodon {
 			'post_author'  => self::$author,
 			'post_date'    => $post['published'],
 			// Slashed like the federated path: wp_insert_post() unslashes what it is given.
-			'post_excerpt' => \wp_slash( \is_string( $post['object']['summary'] ?? null ) ? \wp_strip_all_tags( $post['object']['summary'] ) : '' ),
+			'post_excerpt' => \wp_slash( \wp_strip_all_tags( string_or_empty( $post['object']['summary'] ?? null ) ) ),
 			'post_content' => \wp_slash( Sanitize::content( $post['object']['content'] ?? '' ) ),
 			'post_status'  => 'publish',
 			'post_type'    => 'post',

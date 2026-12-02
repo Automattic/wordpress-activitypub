@@ -1396,14 +1396,15 @@ class Blocks {
 			return '';
 		}
 
-		// Get webfinger identifier. Other servers decide the types in their documents, so only strings are used.
-		$webfinger = '';
-		if ( ! empty( $author['webfinger'] ) && \is_string( $author['webfinger'] ) ) {
-			$webfinger = \str_replace( 'acct:', '', $author['webfinger'] );
-		} elseif ( ! empty( $author['preferredUsername'] ) && \is_string( $author['preferredUsername'] ) && ! empty( $author['url'] ) ) {
+		// Get webfinger identifier.
+		$webfinger = string_or_empty( $author['webfinger'] ?? null );
+		$username  = string_or_empty( $author['preferredUsername'] ?? null );
+		if ( $webfinger ) {
+			$webfinger = \str_replace( 'acct:', '', $webfinger );
+		} elseif ( $username && ! empty( $author['url'] ) ) {
 			// Construct webfinger-style identifier from username and domain.
 			$domain    = \wp_parse_url( (string) object_to_uri( $author['url'] ), PHP_URL_HOST );
-			$webfinger = '@' . $author['preferredUsername'] . '@' . $domain;
+			$webfinger = '@' . $username . '@' . $domain;
 		}
 
 		if ( ! $webfinger ) {

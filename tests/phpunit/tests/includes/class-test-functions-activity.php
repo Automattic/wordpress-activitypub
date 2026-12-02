@@ -1462,4 +1462,16 @@ class Test_Functions_Activity extends \WP_UnitTestCase {
 		$this->assertFalse( \Activitypub\date_to_timestamp( 1767225600 ) );
 		$this->assertFalse( \Activitypub\date_to_timestamp( null ) );
 	}
+
+	/**
+	 * Test that only a string is read as text.
+	 *
+	 * @covers \Activitypub\string_or_empty
+	 */
+	public function test_string_or_empty() {
+		$this->assertSame( 'Text', \Activitypub\string_or_empty( 'Text' ) );
+		$this->assertSame( '', \Activitypub\string_or_empty( array( 'Text' ) ) );
+		$this->assertSame( '', \Activitypub\string_or_empty( 1 ) );
+		$this->assertSame( '', \Activitypub\string_or_empty( null ) );
+	}
 }

@@ -358,7 +358,7 @@ class Mailer {
 			$alt_function = static function ( $mailer ) use ( $actor, $activity ) {
 				$content = \html_entity_decode(
 					\wp_strip_all_tags(
-						\str_replace( '</p>', PHP_EOL . PHP_EOL, \is_string( $activity['object']['content'] ?? null ) ? $activity['object']['content'] : '' )
+						\str_replace( '</p>', PHP_EOL . PHP_EOL, string_or_empty( $activity['object']['content'] ?? null ) )
 					),
 					ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401
 				);
@@ -451,7 +451,7 @@ class Mailer {
 			$alt_function = static function ( $mailer ) use ( $actor, $activity ) {
 				$content = \html_entity_decode(
 					\wp_strip_all_tags(
-						\str_replace( '</p>', PHP_EOL . PHP_EOL, \is_string( $activity['object']['content'] ?? null ) ? $activity['object']['content'] : '' )
+						\str_replace( '</p>', PHP_EOL . PHP_EOL, string_or_empty( $activity['object']['content'] ?? null ) )
 					),
 					ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401
 				);

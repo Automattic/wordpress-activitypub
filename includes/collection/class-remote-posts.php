@@ -18,6 +18,7 @@ use function Activitypub\is_same_host;
 use function Activitypub\object_to_id;
 use function Activitypub\object_to_uri;
 use function Activitypub\process_remote_media;
+use function Activitypub\string_or_empty;
 
 /**
  * Remote Posts collection.
@@ -270,10 +271,9 @@ class Remote_Posts {
 		}
 
 		foreach ( $tags as $tag ) {
-			// Other servers decide the types in their documents, so only a string name is read.
-			if ( isset( $tag['type'] ) && 'Hashtag' === $tag['type'] && \is_string( $tag['name'] ?? null ) ) {
+			if ( isset( $tag['type'] ) && 'Hashtag' === $tag['type'] ) {
 				// Strip # prefix, trim whitespace, and sanitize.
-				$normalized = \trim( \ltrim( $tag['name'], '#' ) );
+				$normalized = \trim( \ltrim( string_or_empty( $tag['name'] ?? null ), '#' ) );
 				$normalized = \wp_strip_all_tags( $normalized );
 
 				if ( ! empty( $normalized ) ) {
@@ -383,7 +383,7 @@ class Remote_Posts {
 		 * reason.
 		 */
 		return array(
-			'post_title'    => \is_string( $activity['name'] ?? null ) ? \wp_slash( \wp_strip_all_tags( $activity['name'] ) ) : '',
+			'post_title'    => \wp_slash( \wp_strip_all_tags( string_or_empty( $activity['name'] ?? null ) ) ),
 			'post_content'  => \wp_slash( $content ),
 			'post_excerpt'  => \wp_slash( \is_string( $activity['summary'] ?? null ) ? \wp_strip_all_tags( $activity['summary'] ) : \wp_trim_words( $content, 55 ) ),
 			'post_status'   => 'publish',
@@ -404,9 +404,8 @@ class Remote_Posts {
 	 * @return void
 	 */
 	private static function add_taxonomies( $post_id, $activity_object ) {
-		// Save Object Type as Taxonomy item. Other servers decide the type, so only a string is stored.
-		$type = $activity_object['type'] ?? null;
-		\wp_set_post_terms( $post_id, \is_string( $type ) ? array( $type ) : array(), 'ap_object_type' );
+		// Save Object Type as Taxonomy item.
+		\wp_set_post_terms( $post_id, array( string_or_empty( $activity_object['type'] ?? null ) ), 'ap_object_type' );
 
 		// Save the Hashtags as Taxonomy items.
 		$tags = self::extract_hashtags( $activity_object['tag'] ?? array() );
@@ -473,11 +472,11 @@ class Remote_Posts {
 			if ( empty( $url ) || ! \is_string( $url ) ) {
 				continue;
 			}
-			$mime_type = \is_string( $attachment['mediaType'] ?? null ) ? \strtolower( $attachment['mediaType'] ) : '';
+			$mime_type = \strtolower( string_or_empty( $attachment['mediaType'] ?? null ) );
 
 			if ( '' === $mime_type ) {
 				// Without a media type, only the object type can mark audio or video.
-				$type = \is_string( $attachment['type'] ?? null ) ? \strtolower( $attachment['type'] ) : 'image';
+				$type = \strtolower( string_or_empty( $attachment['type'] ?? null ) );
 				$type = \in_array( $type, array( 'audio', 'video' ), true ) ? $type : 'image';
 			} elseif ( \str_starts_with( $mime_type, 'video/' ) ) {
 				$type = 'video';
@@ -505,7 +504,7 @@ class Remote_Posts {
 			$attachments[] = array(
 				'url'  => $url,
 				// Descriptions are plain text; HTML attribute escaping happens when building the image.
-				'alt'  => \is_string( $attachment['name'] ?? null ) ? \wp_check_invalid_utf8( $attachment['name'] ) : '',
+				'alt'  => \wp_check_invalid_utf8( string_or_empty( $attachment['name'] ?? null ) ),
 				'type' => $type,
 			);
 			if ( \count( $attachments ) >= $limit ) {
