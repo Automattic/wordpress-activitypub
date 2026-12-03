@@ -585,10 +585,9 @@ class Moderation {
 		 * whether resolving is worth a request, but the id it resolves to can be on another host
 		 * and still be blocked.
 		 */
-		return ! \is_wp_error( $object )
-			&& isset( $object['id'] )
-			&& \is_string( $object['id'] )
-			&& self::uri_matches_actors( $object['id'], $blocked_actors );
+		$id = \is_wp_error( $object ) ? null : object_to_id( $object );
+
+		return $id && self::uri_matches_actors( $id, $blocked_actors );
 	}
 
 	/**

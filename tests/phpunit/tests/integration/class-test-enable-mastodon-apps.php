@@ -135,6 +135,76 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A remote status with an id, date, media type or size of an unexpected type still loads.
+	 *
+	 * @covers ::activity_to_status
+	 */
+	public function test_activity_to_status_ignores_values_of_wrong_type() {
+		$method = new \ReflectionMethod( Enable_Mastodon_Apps::class, 'activity_to_status' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		$status = $method->invoke(
+			null,
+			array(
+				'id'         => 'https://example.org/posts/1',
+				'type'       => 'Note',
+				'published'  => array( '2026-01-01T12:00:00Z' ),
+				'content'    => 'Hello.',
+				'attachment' => array(
+					array(
+						'url'       => 'https://example.org/a.jpg',
+						'mediaType' => array( 'image/jpeg' ),
+					),
+					array(
+						'url'       => 'https://example.org/b.jpg',
+						'mediaType' => 'image/jpeg',
+						'width'     => array( 640 ),
+						'height'    => array( 480 ),
+					),
+				),
+			),
+			new Account()
+		);
+
+		$this->assertInstanceOf( Status::class, $status );
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, $status->created_at->getTimestamp() );
+		$this->assertCount( 1, $status->media_attachments );
+		$this->assertSame( 'https://example.org/b.jpg', $status->media_attachments[0]->url );
+
+		$status = $method->invoke(
+			null,
+			array(
+				'id'         => 'https://example.org/posts/2',
+				'type'       => 'Note',
+				'published'  => '2026-01-01T12:00:00Z',
+				'content'    => 'Hello.',
+				'attachment' => 'https://example.org/c.jpg',
+			),
+			new Account()
+		);
+
+		$this->assertInstanceOf( Status::class, $status );
+		$this->assertSame( \strtotime( '2026-01-01T12:00:00Z' ), $status->created_at->getTimestamp() );
+		$this->assertEmpty( $status->media_attachments );
+
+		$status = $method->invoke(
+			null,
+			array(
+				'id'      => array( 'https://example.org/posts/3' ),
+				'type'    => 'Note',
+				'content' => 'Hello.',
+			),
+			new Account()
+		);
+
+		$this->assertInstanceOf( Status::class, $status );
+		$this->assertNull( $status->id );
+		$this->assertSame( '', $status->uri );
+	}
+
+	/**
 	 * Set up.
 	 */
 	public function set_up() {

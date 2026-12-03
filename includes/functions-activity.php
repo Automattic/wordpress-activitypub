@@ -295,6 +295,39 @@ function object_to_id( $data ) {
 }
 
 /**
+ * Get a text value.
+ *
+ * Other servers decide the types in their documents, so only a string is read as text.
+ *
+ * @since unreleased
+ *
+ * @param mixed $value The value, as other servers send it.
+ *
+ * @return string The value, or an empty string when it is not a string.
+ */
+function string_or_empty( $value ) {
+	return \is_string( $value ) ? $value : '';
+}
+
+/**
+ * Get the Unix timestamp of a date.
+ *
+ * Other servers decide the types in their documents, so only a string is read as a date.
+ *
+ * @since unreleased
+ *
+ * @param mixed $date The date, as other servers send it.
+ *
+ * @return int|false The timestamp, or false when the date is not a string, cannot be read or is not after 1970.
+ */
+function date_to_timestamp( $date ) {
+	$timestamp = \is_string( $date ) ? \strtotime( $date ) : false;
+
+	// A date before 1970 is no post date, and one before year 0 is not a date WordPress accepts.
+	return 0 < $timestamp ? $timestamp : false;
+}
+
+/**
  * Get the hash of an ID, to look the ID up by.
  *
  * A lookup by the ID itself is not exact: the database collation also matches IDs that

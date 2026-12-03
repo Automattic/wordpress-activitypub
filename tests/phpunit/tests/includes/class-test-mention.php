@@ -597,4 +597,19 @@ ENDPRE;
 		$this->assertStringContainsString( 'href="https://example.org/users/username"', $object['summaryMap']['de'] );
 		$this->assertStringContainsString( 'href="https://example.org/users/username"', $object['contentMap']['de'] );
 	}
+
+	/**
+	 * Test that summary and content of the wrong type are left as they are.
+	 *
+	 * @covers ::filter_activity_object
+	 */
+	public function test_filter_activity_object_ignores_values_of_wrong_type() {
+		$object = array(
+			'type'    => 'Person',
+			'summary' => array( 'x' ),
+			'content' => 42,
+		);
+
+		$this->assertSame( $object, Mention::filter_activity_object( $object ) );
+	}
 }

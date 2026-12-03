@@ -137,6 +137,35 @@ class Test_Activity extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A type or object id that is not text gives no id built from them.
+	 *
+	 * @covers ::init_from_array
+	 * @covers ::pre_fill_activity_from_object
+	 */
+	public function test_activity_with_type_or_object_id_of_wrong_type() {
+		$activity = Activity::init_from_array(
+			array(
+				'type'   => array( 'Follow' ),
+				'object' => 'https://example.com/post/123',
+			)
+		);
+
+		$this->assertStringStartsWith( 'https://example.com/post/123#activity--', $activity->get_id() );
+
+		$activity = Activity::init_from_array(
+			array(
+				'type'   => 'Create',
+				'object' => array(
+					'id'   => array( 'https://example.com/post/123' ),
+					'type' => 'Note',
+				),
+			)
+		);
+
+		$this->assertNull( $activity->get_id() );
+	}
+
+	/**
 	 * Test activity object list.
 	 *
 	 * @see https://docs.joinmastodon.org/spec/activitypub/#Flag

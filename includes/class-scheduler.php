@@ -316,7 +316,7 @@ class Scheduler {
 				 * Updating by the known post ID otherwise refreshes it without the
 				 * redundant get_by_uri() lookup upsert() would do.
 				 */
-				$fetched_id = isset( $meta['id'] ) && \is_string( $meta['id'] ) ? \esc_url_raw( $meta['id'] ) : '';
+				$fetched_id = \esc_url_raw( (string) object_to_id( $meta ) );
 				if ( \esc_url_raw( $actor_uri ) !== $fetched_id ) {
 					/*
 					 * Bump only the modified date, directly, so the skipped actor

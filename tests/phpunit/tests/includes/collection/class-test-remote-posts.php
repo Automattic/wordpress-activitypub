@@ -2696,4 +2696,116 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 		$this->assertNotWPError( $result );
 		$this->assertSame( 'Updated Title', \get_post( $post_id )->post_title );
 	}
+
+	/**
+	 * A `published` that is not a string is read like a missing one.
+	 *
+	 * @covers ::activity_to_post
+	 */
+	public function test_activity_to_post_ignores_published_of_wrong_type() {
+		$method = new \ReflectionMethod( Remote_Posts::class, 'activity_to_post' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		$result = $method->invoke(
+			null,
+			array(
+				'id'        => 'https://example.com/objects/published',
+				'type'      => 'Note',
+				'content'   => '<p>Test content</p>',
+				'published' => array( 'x' ),
+			)
+		);
+
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $result['post_date_gmt'] ) );
+	}
+
+	/**
+	 * An object whose id is not a string is not stored.
+	 *
+	 * @covers ::add
+	 */
+	public function test_add_rejects_object_id_of_wrong_type() {
+		$result = Remote_Posts::add(
+			array(
+				'actor'  => 'https://example.com/users/tester',
+				'object' => array(
+					'id'           => array( 'https://example.com/objects/list' ),
+					'type'         => 'Note',
+					'attributedTo' => 'https://example.com/users/tester',
+					'content'      => '<p>Test content</p>',
+				),
+			),
+			1
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_invalid_object_id', $result->get_error_code() );
+	}
+
+	/**
+	 * An update whose object id is not a string is rejected before the lookup.
+	 *
+	 * @covers ::update
+	 */
+	public function test_update_rejects_object_id_of_wrong_type() {
+		$result = Remote_Posts::update(
+			array(
+				'actor'  => 'https://example.com/users/tester',
+				'object' => array(
+					'id'      => array( 'https://example.com/objects/list' ),
+					'type'    => 'Note',
+					'content' => '<p>Updated content</p>',
+				),
+			),
+			1
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_invalid_object_id', $result->get_error_code() );
+	}
+
+	/**
+	 * A type or hashtag name that is not a string is not stored as a term, for new and updated posts.
+	 *
+	 * @covers ::add
+	 * @covers ::update
+	 */
+	public function test_add_and_update_skip_terms_of_wrong_type() {
+		$activity = array(
+			'actor'  => 'https://example.com/users/testuser',
+			'object' => array(
+				'id'           => 'https://example.com/objects/term-types',
+				'type'         => 'Note',
+				'content'      => '<p>Test content</p>',
+				'attributedTo' => 'https://example.com/users/testuser',
+				'tag'          => array(
+					array(
+						'type' => 'Hashtag',
+						'name' => array( '#list' ),
+					),
+					array(
+						'type' => 'Hashtag',
+						'name' => '#kept',
+					),
+				),
+			),
+		);
+
+		$post = Remote_Posts::add( $activity, 1 );
+
+		$this->assertInstanceOf( '\WP_Post', $post );
+		$this->assertSame( array( 'Note' ), \wp_get_post_terms( $post->ID, 'ap_object_type', array( 'fields' => 'names' ) ) );
+		$this->assertSame( array( 'kept' ), \wp_get_post_terms( $post->ID, 'ap_tag', array( 'fields' => 'names' ) ) );
+
+		// The stored type follows the object, as it does when an update has no type.
+		$activity['object']['type'] = array( 'Note' );
+		$this->assertInstanceOf( '\WP_Post', Remote_Posts::update( $activity, 1 ) );
+		$this->assertSame( array(), \wp_get_post_terms( $post->ID, 'ap_object_type', array( 'fields' => 'names' ) ) );
+		$this->assertSame( array( 'kept' ), \wp_get_post_terms( $post->ID, 'ap_tag', array( 'fields' => 'names' ) ) );
+
+		\wp_delete_post( $post->ID, true );
+		$this->assertInstanceOf( '\WP_Post', Remote_Posts::add( $activity, 1 ) );
+	}
 }

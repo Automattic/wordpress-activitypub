@@ -17,6 +17,7 @@ use Activitypub\Proxy;
 use Activitypub\Webfinger;
 
 use function Activitypub\is_actor;
+use function Activitypub\object_to_id;
 
 /**
  * Proxy Controller.
@@ -198,7 +199,8 @@ class Proxy_Controller extends \WP_REST_Controller {
 		}
 
 		// Existing actor features still need an anchor, but the profile returned comes from the Proxy.
-		if ( is_actor( $object ) && ! empty( $object['id'] ) && \is_string( $object['id'] ) && \is_wp_error( Remote_Actors::get_by_uri( $object['id'] ) ) ) {
+		$id = object_to_id( $object );
+		if ( $id && is_actor( $object ) && \is_wp_error( Remote_Actors::get_by_uri( $id ) ) ) {
 			Remote_Actors::upsert( $object );
 		}
 
