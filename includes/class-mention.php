@@ -71,7 +71,7 @@ class Mention {
 		 * An excerpt is stripped of its tags, which would leave only the `@user` of the link. Without
 		 * the link it keeps `@user@host`, which `the_excerpt()` links once the excerpt is built.
 		 */
-		if ( \doing_filter( 'get_the_excerpt' ) ) {
+		if ( \doing_filter( 'get_the_excerpt' ) || ! \is_string( $the_content ) ) {
 			return $the_content;
 		}
 

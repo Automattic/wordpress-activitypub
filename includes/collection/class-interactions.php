@@ -12,6 +12,7 @@ use Activitypub\Emoji;
 use Activitypub\Sanitize;
 use Activitypub\Webfinger;
 
+use function Activitypub\date_to_timestamp;
 use function Activitypub\get_id_hash;
 use function Activitypub\get_quote_url;
 use function Activitypub\get_remote_metadata_by_actor;
@@ -436,8 +437,8 @@ class Interactions {
 			return false;
 		}
 
-		$published = $activity['object']['published'] ?? $activity['published'] ?? 'now';
-		$gm_date   = \gmdate( 'Y-m-d H:i:s', \strtotime( $published ) );
+		$published = date_to_timestamp( $activity['object']['published'] ?? null ) ?: date_to_timestamp( $activity['published'] ?? null );
+		$gm_date   = \gmdate( 'Y-m-d H:i:s', $published ? $published : \time() );
 
 		return \array_merge(
 			$comment,

@@ -530,6 +530,38 @@ class Test_Blocks extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Values of the wrong type in the author of the replied-to post are not used for the link.
+	 *
+	 * @covers ::generate_reply_link
+	 */
+	public function test_generate_reply_link_ignores_values_of_wrong_type() {
+		$author = static function ( $pre, $url ) {
+			if ( 'https://example.com/post/types' === $url ) {
+				return array(
+					'id'           => 'https://example.com/post/types',
+					'type'         => 'Note',
+					'attributedTo' => 'https://example.com/author/types',
+				);
+			}
+
+			return array(
+				'id'                => 'https://example.com/author/types',
+				'type'              => 'Person',
+				'preferredUsername' => 'tester',
+				'url'               => array( 'https://example.com/@tester' ),
+				'webfinger'         => array( 'x' ),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $author, 10, 2 );
+
+		$reply_link = Blocks::generate_reply_link( '', array( 'attrs' => array( 'url' => 'https://example.com/post/types' ) ) );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $author );
+
+		$this->assertStringContainsString( 'title="@tester@example.com"', $reply_link );
+	}
+
+	/**
 	 * Feed renders of the reply block should produce the simple mention link
 	 * instead of the embed card, which depends on plugin CSS that feeds don't load.
 	 *
@@ -677,6 +709,27 @@ class Test_Blocks extends \WP_UnitTestCase {
 
 		$this->assertStringNotContainsString( 'wp:activitypub/reply', $result['post_content'], 'Should not add reply block when no inReplyTo' );
 		$this->assertStringContainsString( "<!-- wp:paragraph -->\n<p>Regular post without reply</p>\n<!-- /wp:paragraph -->", $result['post_content'] );
+	}
+
+	/**
+	 * Test filter_import_mastodon_post_data with an inReplyTo that is not text.
+	 *
+	 * @covers ::filter_import_mastodon_post_data
+	 */
+	public function test_filter_import_mastodon_post_data_with_in_reply_to_of_wrong_type() {
+		$data = array(
+			'post_content' => '<p>Regular post</p>',
+		);
+
+		$post = array(
+			'object' => array(
+				'inReplyTo' => array( 'https://mastodon.social/@user/123456' ),
+			),
+		);
+
+		$result = Blocks::filter_import_mastodon_post_data( $data, $post );
+
+		$this->assertStringNotContainsString( 'wp:activitypub/reply', $result['post_content'] );
 	}
 
 	/**

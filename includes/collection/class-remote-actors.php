@@ -21,6 +21,7 @@ use function Activitypub\is_same_host;
 use function Activitypub\is_valid_preferred_username;
 use function Activitypub\object_to_id;
 use function Activitypub\object_to_uri;
+use function Activitypub\string_or_empty;
 use function Activitypub\unescape_guid;
 
 /**
@@ -770,8 +771,9 @@ class Remote_Actors {
 		 * Reject non-actor objects here, the single chokepoint every
 		 * create/update/upsert funnels through, so callers do not each have to
 		 * guard against accidentally caching a Note or other non-actor object.
+		 * An actor is stored under its id, and other servers decide the types in their documents.
 		 */
-		if ( ! $actor instanceof Actor || ! is_actor( $actor ) ) {
+		if ( ! $actor instanceof Actor || ! is_actor( $actor ) || ! \is_string( $actor->get_id() ) ) {
 			return new \WP_Error(
 				'activitypub_invalid_actor_data',
 				\__( 'Invalid actor data', 'activitypub' ),
@@ -812,14 +814,17 @@ class Remote_Actors {
 		$emoji_meta = Emoji::prepare_actor_meta( $actor_array );
 		$meta_input = \array_merge( $meta_input, $emoji_meta );
 
+		// Other servers decide the types in their documents, so only strings are stored as text.
+		$name = string_or_empty( $actor->get_name() );
+
 		return array(
 			'guid'         => \esc_url_raw( $actor->get_id() ),
 			'post_name'    => get_id_hash( $actor->get_id() ),
-			'post_title'   => \wp_slash( \wp_strip_all_tags( $actor->get_name() ?: $actor->get_preferred_username() ) ),
+			'post_title'   => \wp_slash( \wp_strip_all_tags( '' !== $name ? $name : $actor->get_preferred_username() ) ),
 			'post_author'  => 0,
 			'post_type'    => self::POST_TYPE,
 			'post_content' => \wp_slash( $actor_json ),
-			'post_excerpt' => \wp_slash( \wp_kses( (string) $actor->get_summary(), 'user_description' ) ),
+			'post_excerpt' => \wp_slash( \wp_kses( string_or_empty( $actor->get_summary() ), 'user_description' ) ),
 			'post_status'  => 'publish',
 			'meta_input'   => $meta_input,
 		);
@@ -1028,7 +1033,7 @@ class Remote_Actors {
 	private static function extract_public_key_pem( $data ) {
 		// Standard actor with nested publicKey.
 		if ( isset( $data['publicKey']['publicKeyPem'] ) ) {
-			return $data['publicKey']['publicKeyPem'];
+			return string_or_empty( $data['publicKey']['publicKeyPem'] );
 		}
 
 		// Actor with publicKey as a URL reference (e.g. tags.pub).
@@ -1057,7 +1062,7 @@ class Remote_Actors {
 			return false;
 		}
 
-		return $key_data['publicKeyPem'];
+		return string_or_empty( $key_data['publicKeyPem'] );
 	}
 
 	/**

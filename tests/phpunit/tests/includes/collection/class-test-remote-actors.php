@@ -238,6 +238,48 @@ class Test_Remote_Actors extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A key that is not text is no key, whether the actor embeds it or links to it.
+	 *
+	 * @covers ::get_public_key
+	 */
+	public function test_get_public_key_rejects_a_key_that_is_not_text() {
+		$documents = array(
+			'https://embedded.example/users/alice'   => array(
+				'id'        => 'https://embedded.example/users/alice',
+				'type'      => 'Person',
+				'publicKey' => array(
+					'id'           => 'https://embedded.example/users/alice#main-key',
+					'owner'        => 'https://embedded.example/users/alice',
+					'publicKeyPem' => array( $this->x509_key ),
+				),
+			),
+			'https://linked.example/users/alice'     => array(
+				'id'        => 'https://linked.example/users/alice',
+				'type'      => 'Person',
+				'publicKey' => 'https://linked.example/users/alice/key',
+			),
+			'https://linked.example/users/alice/key' => array(
+				'id'           => 'https://linked.example/users/alice/key',
+				'owner'        => 'https://linked.example/users/alice',
+				'publicKeyPem' => array( $this->x509_key ),
+			),
+		);
+		$mock      = static function ( $pre, $url ) use ( $documents ) {
+			return $documents[ \strtok( $url, '#' ) ] ?? $pre;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $mock, 10, 2 );
+
+		foreach ( array( 'https://embedded.example/users/alice#main-key', 'https://linked.example/users/alice/key' ) as $key_id ) {
+			$result = Remote_Actors::get_public_key( $key_id );
+
+			$this->assertWPError( $result, $key_id );
+			$this->assertSame( 'activitypub_no_remote_key_found', $result->get_error_code(), $key_id );
+		}
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $mock );
+	}
+
+	/**
 	 * A stored actor whose key failed is refreshed from its host, at most once every few minutes.
 	 *
 	 * @covers ::refresh_public_key
@@ -2868,5 +2910,47 @@ tjUBdXrPxz998Ns/cu9jjg06d+XV3TcSU+AOldmGLJuB/AWV/+F9c9DlczqmnXqd
 		$this->assertSame( array( '1' ), \get_post_meta( $target_id, Followers::FOLLOWER_META_KEY, false ) );
 		$this->assertSame( (string) $target_id, \get_comment_meta( $comment_id, '_activitypub_remote_actor_id', true ) );
 		$this->assertSame( (string) $target_id, \get_post_meta( $reader_id, '_activitypub_remote_actor_id', true ) );
+	}
+
+	/**
+	 * An actor whose id is not a string is not stored.
+	 *
+	 * @covers ::create
+	 */
+	public function test_create_rejects_actor_id_of_wrong_type() {
+		$result = Remote_Actors::create(
+			array(
+				'id'                => array( 'https://remote.example.com/actor/list-id' ),
+				'type'              => 'Person',
+				'inbox'             => 'https://remote.example.com/actor/list-id/inbox',
+				'preferredUsername' => 'listid',
+			)
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_invalid_actor_data', $result->get_error_code() );
+	}
+
+	/**
+	 * A name or summary that is not a string is not stored as the actor's title or excerpt.
+	 *
+	 * @covers ::create
+	 */
+	public function test_create_ignores_name_and_summary_of_wrong_type() {
+		$post_id = Remote_Actors::create(
+			array(
+				'id'                => 'https://remote.example.com/actor/list-text',
+				'type'              => 'Person',
+				'inbox'             => 'https://remote.example.com/actor/list-text/inbox',
+				'preferredUsername' => 'listtext',
+				'name'              => array( 'List Name' ),
+				'summary'           => array( '<p>List summary</p>' ),
+			)
+		);
+
+		$this->assertIsInt( $post_id );
+		$post = \get_post( $post_id );
+		$this->assertSame( 'listtext', $post->post_title );
+		$this->assertSame( '', $post->post_excerpt );
 	}
 }

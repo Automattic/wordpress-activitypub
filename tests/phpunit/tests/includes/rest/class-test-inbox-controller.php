@@ -935,6 +935,41 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	}
 
 	/**
+	 * Test that activity types that are not text are rejected.
+	 *
+	 * @covers ::create_item
+	 */
+	public function test_create_item_rejects_activity_type_that_is_not_text() {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+
+		foreach ( array( array( 'Create' ), array( 'name' => 'Create' ), 1 ) as $type ) {
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body(
+				\wp_json_encode(
+					array(
+						'id'     => 'https://remote.example/@id',
+						'type'   => $type,
+						'actor'  => 'https://remote.example/@test',
+						'object' => array(
+							'id'      => 'https://remote.example/post/test',
+							'type'    => 'Note',
+							'content' => 'Hi.',
+						),
+					)
+				)
+			);
+
+			$response = \rest_do_request( $request );
+
+			$this->assertSame( 400, $response->get_status() );
+			$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		}
+
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+	}
+
+	/**
 	 * Test creating an inbox item with invalid request.
 	 *
 	 * @covers ::create_item

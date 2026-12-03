@@ -920,4 +920,33 @@ class Test_File extends WP_UnitTestCase {
 			Avatar::delete_directory( $dir );
 		}
 	}
+
+	/**
+	 * A cached file is still found when `updated` is not a string.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_get_or_cache_ignores_updated_of_wrong_type() {
+		$post_id  = self::factory()->post->create();
+		$url      = 'https://example.com/emoji-updated';
+		$download = static function () {
+			$file = \get_temp_dir() . \wp_unique_filename( \get_temp_dir(), 'source.png' );
+			\imagepng( \imagecreatetruecolor( 10, 10 ), $file );
+
+			return array(
+				'file'      => $file,
+				'mime_type' => 'image/png',
+			);
+		};
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$first  = Avatar::get_or_cache( $url, $post_id );
+		$second = Avatar::get_or_cache( $url, $post_id, array( 'updated' => array( 'x' ) ) );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		$this->assertNotEmpty( $first );
+		$this->assertSame( $first, $second );
+
+		Avatar::invalidate_entity( $post_id );
+	}
 }
