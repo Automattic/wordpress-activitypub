@@ -1115,7 +1115,7 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 				'comment_approved'   => 1,
 			)
 		);
-		\add_comment_meta( $comment_id, 'source_url', $instrument_url );
+		\add_comment_meta( $comment_id, 'source_id', $instrument_url );
 
 		// Track outbox activities.
 		$outbox_activities               = array();
