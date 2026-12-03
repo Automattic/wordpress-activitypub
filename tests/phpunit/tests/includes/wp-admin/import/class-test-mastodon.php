@@ -787,7 +787,7 @@ class Test_Mastodon extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Test that self-replies are imported as comments.
+	 * Test that self-replies are imported as comments, with the dates in the site time zone.
 	 */
 	public function test_import_self_replies_as_comments() {
 		$outbox_json = wp_json_encode(
@@ -852,6 +852,9 @@ class Test_Mastodon extends \WP_UnitTestCase {
 		}
 		$fetch_attachments_property->setValue( null, false );
 
+		// The archive dates are in UTC, the site shows its local time.
+		update_option( 'timezone_string', 'Europe/Berlin' );
+
 		ob_start();
 		$result = Mastodon::import_posts();
 		$output = ob_get_clean();
@@ -869,11 +872,15 @@ class Test_Mastodon extends \WP_UnitTestCase {
 
 		$this->assertCount( 1, $posts, 'Should import 1 root post' );
 		$this->assertStringContainsString( 'Root post', $posts[0]->post_content );
+		$this->assertSame( '2024-01-15 10:30:00', $posts[0]->post_date_gmt );
+		$this->assertSame( '2024-01-15 11:30:00', $posts[0]->post_date );
 
 		// Should have 1 comment on that post.
 		$comments = get_comments( array( 'post_id' => $posts[0]->ID ) );
 		$this->assertCount( 1, $comments, 'Should import 1 self-reply as comment' );
 		$this->assertStringContainsString( 'Thread continuation', $comments[0]->comment_content );
+		$this->assertSame( '2024-01-15 10:35:00', $comments[0]->comment_date_gmt );
+		$this->assertSame( '2024-01-15 11:35:00', $comments[0]->comment_date );
 
 		// Check comment metadata.
 		$source_id = get_comment_meta( $comments[0]->comment_ID, 'source_id', true );

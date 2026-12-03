@@ -447,16 +447,18 @@ class Mastodon {
 		 * contained; these posts are published publicly, so they are the wider exposure.
 		 */
 		$published = date_to_timestamp( $post['published'] ?? null );
+		$gm_date   = \gmdate( 'Y-m-d H:i:s', $published ? $published : \time() );
 		$post_data = array(
-			'post_author'  => self::$author,
-			'post_date'    => $published ? \gmdate( 'Y-m-d H:i:s', $published ) : \current_time( 'mysql' ),
+			'post_author'   => self::$author,
+			'post_date'     => \get_date_from_gmt( $gm_date ),
+			'post_date_gmt' => $gm_date,
 			// Slashed like the federated path: wp_insert_post() unslashes what it is given.
-			'post_excerpt' => \wp_slash( \wp_strip_all_tags( string_or_empty( $post['object']['summary'] ?? null ) ) ),
-			'post_content' => \wp_slash( Sanitize::content( $post['object']['content'] ?? '' ) ),
-			'post_status'  => 'publish',
-			'post_type'    => 'post',
-			'meta_input'   => array( '_source_id' => $post['object']['id'] ),
-			'tags_input'   => Remote_Posts::extract_hashtags( $post['object']['tag'] ?? array() ),
+			'post_excerpt'  => \wp_slash( \wp_strip_all_tags( string_or_empty( $post['object']['summary'] ?? null ) ) ),
+			'post_content'  => \wp_slash( Sanitize::content( $post['object']['content'] ?? '' ) ),
+			'post_status'   => 'publish',
+			'post_type'     => 'post',
+			'meta_input'    => array( '_source_id' => $post['object']['id'] ),
+			'tags_input'    => Remote_Posts::extract_hashtags( $post['object']['tag'] ?? array() ),
 		);
 
 		/**
@@ -618,6 +620,7 @@ class Mastodon {
 		}
 
 		$published    = date_to_timestamp( $post['published'] ?? null );
+		$gm_date      = \gmdate( 'Y-m-d H:i:s', $published ? $published : \time() );
 		$comment_data = array(
 			'comment_post_ID'  => $parent_post_id,
 			'comment_parent'   => $parent_comment_id,
@@ -635,7 +638,8 @@ class Mastodon {
 			 */
 			// Slashed like the federated path: wp_insert_comment() unslashes what it is given.
 			'comment_content'  => \wp_slash( Sanitize::comment_content( $post['object']['content'] ?? '' ) ),
-			'comment_date'     => $published ? \gmdate( 'Y-m-d H:i:s', $published ) : \current_time( 'mysql' ),
+			'comment_date'     => \get_date_from_gmt( $gm_date ),
+			'comment_date_gmt' => $gm_date,
 			'user_id'          => self::$author,
 			'comment_approved' => 1,
 		);

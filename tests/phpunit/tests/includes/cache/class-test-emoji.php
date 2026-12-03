@@ -126,7 +126,7 @@ class Test_Emoji extends WP_UnitTestCase {
 	/**
 	 * Test the pre_import filter only gets a date string or null as the updated time.
 	 *
-	 * @covers ::import
+	 * @covers \Activitypub\Cache\Emoji::import
 	 */
 	public function test_import_passes_only_a_date_to_the_filter() {
 		$received = array();
