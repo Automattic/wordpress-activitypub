@@ -1011,6 +1011,19 @@ class Test_Mastodon extends \WP_UnitTestCase {
 						'attachment' => 'https://mastodon.social/media/3.jpg',
 					),
 				),
+				array(
+					'id'        => 'https://mastodon.social/users/example/statuses/3/activity',
+					'type'      => 'Create',
+					'actor'     => 'https://mastodon.social/users/example',
+					'published' => '0000-00-00T00:00:00Z',
+					'to'        => $public,
+					'object'    => array(
+						'id'      => 'https://mastodon.social/users/example/statuses/3',
+						'type'    => 'Note',
+						'content' => '<p>Date before year 0</p>',
+						'to'      => $public,
+					),
+				),
 			),
 		);
 
@@ -1041,9 +1054,10 @@ class Test_Mastodon extends \WP_UnitTestCase {
 				'order'       => 'ASC',
 			)
 		);
-		$this->assertCount( 2, $posts );
+		$this->assertCount( 3, $posts );
 		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $posts[0]->post_date ) );
 		$this->assertSame( '2024-01-15 10:35:00', $posts[1]->post_date );
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $posts[2]->post_date ) );
 		$this->assertSame( array( 'kept' ), wp_get_post_tags( $posts[0]->ID, array( 'fields' => 'names' ) ) );
 		$this->assertEmpty( get_attached_media( '', $posts[0]->ID ) );
 

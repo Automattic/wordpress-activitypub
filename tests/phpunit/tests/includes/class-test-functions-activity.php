@@ -1451,13 +1451,15 @@ class Test_Functions_Activity extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Test that only a readable date string gives a timestamp.
+	 * Test that only a readable date string after 1970 gives a timestamp.
 	 *
 	 * @covers \Activitypub\date_to_timestamp
 	 */
 	public function test_date_to_timestamp() {
 		$this->assertSame( 1767225600, \Activitypub\date_to_timestamp( '2026-01-01T00:00:00Z' ) );
 		$this->assertFalse( \Activitypub\date_to_timestamp( 'not a date' ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( '0000-00-00T00:00:00Z' ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( '1969-12-31T23:59:59Z' ) );
 		$this->assertFalse( \Activitypub\date_to_timestamp( array( '2026-01-01T00:00:00Z' ) ) );
 		$this->assertFalse( \Activitypub\date_to_timestamp( 1767225600 ) );
 		$this->assertFalse( \Activitypub\date_to_timestamp( null ) );

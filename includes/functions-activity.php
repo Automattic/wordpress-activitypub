@@ -318,10 +318,13 @@ function string_or_empty( $value ) {
  *
  * @param mixed $date The date, as other servers send it.
  *
- * @return int|false The timestamp, or false when the date is not a string or cannot be read.
+ * @return int|false The timestamp, or false when the date is not a string, cannot be read or is not after 1970.
  */
 function date_to_timestamp( $date ) {
-	return \is_string( $date ) ? \strtotime( $date ) : false;
+	$timestamp = \is_string( $date ) ? \strtotime( $date ) : false;
+
+	// A date before 1970 is no post date, and one before year 0 is not a date WordPress accepts.
+	return 0 < $timestamp ? $timestamp : false;
 }
 
 /**
