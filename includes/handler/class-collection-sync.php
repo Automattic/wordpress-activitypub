@@ -12,6 +12,7 @@ use Activitypub\Collection\Remote_Actors;
 use Activitypub\Signature;
 
 use function Activitypub\get_url_authority;
+use function Activitypub\is_same_host;
 
 /**
  * Collection Sync Handler.
@@ -83,6 +84,18 @@ class Collection_Sync {
 		$actor_url = $data['actor'] ?? false;
 
 		if ( ! $actor_url ) {
+			return;
+		}
+
+		/*
+		 * The header is a statement of the server that signed the request, so the signing key has
+		 * to be on the host of the actor.
+		 */
+		$request = new \WP_REST_Request();
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$request->set_headers( \rest_get_server()->get_headers( \wp_unslash( $_SERVER ) ) );
+
+		if ( ! is_same_host( Signature::get_key_id( $request ), $actor_url ) ) {
 			return;
 		}
 
