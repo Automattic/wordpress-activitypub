@@ -444,12 +444,7 @@ class Comment {
 		$args = array(
 			// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 			'meta_query' => array(
-				'relation' => 'OR',
-				array(
-					'key'   => 'source_url',
-					'value' => $url,
-					'type'  => 'BINARY',
-				),
+				// Only the ID identifies a comment; the link (`source_url`) is whatever the remote server sent along.
 				array(
 					'key'   => 'source_id',
 					'value' => $url,

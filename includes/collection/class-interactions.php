@@ -268,7 +268,7 @@ class Interactions {
 	 * @return array The interactions as WP_Comment objects.
 	 */
 	public static function get_by_id( $url ) {
-		// An empty ID would match every interaction stored with an empty source_id or source_url.
+		// An empty ID would match every interaction stored with an empty source_id.
 		if ( ! $url ) {
 			return array();
 		}
@@ -282,18 +282,11 @@ class Interactions {
 					'key'   => 'protocol',
 					'value' => 'activitypub',
 				),
+				// Only the ID identifies a comment; the link (`source_url`) is whatever the remote server sent along.
 				array(
-					'relation' => 'OR',
-					array(
-						'key'   => 'source_url',
-						'value' => $url,
-						'type'  => 'BINARY',
-					),
-					array(
-						'key'   => 'source_id',
-						'value' => $url,
-						'type'  => 'BINARY',
-					),
+					'key'   => 'source_id',
+					'value' => $url,
+					'type'  => 'BINARY',
 				),
 			),
 		);

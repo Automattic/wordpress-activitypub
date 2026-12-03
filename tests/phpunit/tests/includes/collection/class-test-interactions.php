@@ -16,6 +16,7 @@ use Activitypub\Tests\Uri_Test_Cases;
 
 use function Activitypub\get_id_hash;
 use function Activitypub\object_id_to_comment;
+use function Activitypub\url_to_commentid;
 
 /**
  * Test class for Activitypub Interactions.
@@ -693,6 +694,58 @@ class Test_Interactions extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A comment is found by its ID only, never by its link.
+	 *
+	 * @covers ::get_by_id
+	 * @covers \Activitypub\Comment::url_to_commentid
+	 */
+	public function test_lookup_only_by_id() {
+		$other_id = 'https://other.example/users/bob/statuses/1';
+		$other    = \wp_insert_comment(
+			array(
+				'comment_post_ID' => self::$post_id,
+				'comment_content' => 'Other',
+				'comment_meta'    => array(
+					'protocol'  => 'activitypub',
+					'source_id' => $other_id,
+				),
+			)
+		);
+
+		$without_id = 'https://legacy.example/@carol/1';
+		\wp_insert_comment(
+			array(
+				'comment_post_ID' => self::$post_id,
+				'comment_content' => 'Legacy',
+				'comment_meta'    => array(
+					'protocol'   => 'activitypub',
+					'source_url' => $without_id,
+				),
+			)
+		);
+
+		$object                  = $this->create_test_object( 'https://example.com/users/test/statuses/' . \wp_rand() );
+		$object['object']['url'] = $other_id;
+		$comment_id              = Interactions::add_comment( $object );
+
+		$this->assertIsInt( $comment_id );
+		$this->assertSame( $other_id, \get_comment_meta( $comment_id, 'source_url', true ), 'The link is kept as it is.' );
+
+		// The URL of this comment is the ID of a comment from another server, and does not find this comment.
+		$this->assertSame( $other, url_to_commentid( $other_id ) );
+		$this->assertSame( array( (string) $other ), \wp_list_pluck( Interactions::get_by_id( $other_id ), 'comment_ID' ) );
+
+		// A comment is not found by its link, even on its own host or when it is stored without an ID.
+		$object                      = $this->create_test_object( 'https://example.com/users/test/statuses/' . \wp_rand() );
+		$object['object']['url']     = 'https://example.com/@test/' . \wp_rand();
+		$object['object']['content'] = 'Same host';
+		$this->assertIsInt( Interactions::add_comment( $object ) );
+		$this->assertNull( url_to_commentid( $object['object']['url'] ) );
+		$this->assertNull( url_to_commentid( $without_id ) );
+		$this->assertSame( array(), Interactions::get_by_id( $without_id ) );
+	}
+
+	/**
 	 * Test that remote comment content is sanitized independently of the current user.
 	 *
 	 * `wp_new_comment()` only applies kses when the request installed the
@@ -878,14 +931,12 @@ class Test_Interactions extends \WP_UnitTestCase {
 		$this->assertIsArray( $interactions );
 		$this->assertEquals( $comment->comment_ID, $interactions[0]->comment_ID );
 
-		$comment      = object_id_to_comment( $id );
-		$interactions = Interactions::get_by_id( $url );
-		$this->assertIsArray( $interactions );
-		$this->assertEquals( $comment->comment_ID, $interactions[0]->comment_ID );
+		// The link does not identify the interaction.
+		$this->assertSame( array(), Interactions::get_by_id( $url ) );
 	}
 
 	/**
-	 * Test that get_by_id only finds the exact ID or URL.
+	 * Test that get_by_id only finds the exact ID.
 	 *
 	 * @covers ::get_by_id
 	 * @dataProvider lookalike_uri_provider

@@ -364,6 +364,12 @@ class Search {
 
 		$activity = $reply['activity'];
 
+		// A pasted web URL is only a link, so the reply may already be stored under its ID.
+		$existing = Comment::url_to_commentid( object_to_id( $activity['object'] ) );
+		if ( $existing ) {
+			return $existing;
+		}
+
 		$no_address = static function ( $comment_data ) {
 			$comment_data['comment_author_IP'] = '';
 			$comment_data['comment_agent']     = '';
