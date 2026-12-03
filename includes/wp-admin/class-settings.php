@@ -21,8 +21,6 @@ class Settings {
 	 * @return void
 	 */
 	public static function init() {
-		\add_action( 'admin_menu', array( self::class, 'add_settings_page' ) );
-
 		\add_action( 'load-settings_page_activitypub', array( self::class, 'handle_welcome_query_arg' ) );
 		\add_action( 'load-settings_page_activitypub', array( self::class, 'handle_switch_object_type' ) );
 		\add_action( 'load-settings_page_activitypub', array( self::class, 'set_page_title' ) );

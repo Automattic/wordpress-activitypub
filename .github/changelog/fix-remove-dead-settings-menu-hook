@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Fixed a rare error on admin screens that build the menu late, caused by a leftover settings hook.
