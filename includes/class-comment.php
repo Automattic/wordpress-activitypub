@@ -461,8 +461,12 @@ class Comment {
 		$query    = new \WP_Comment_Query();
 		$comments = $query->query( $args );
 
-		if ( $comments && \is_array( $comments ) ) {
-			return (int) $comments[0]->comment_ID;
+		foreach ( (array) $comments as $comment ) {
+			// The URL is only a link: it finds a comment when it is on the host of the comment's ID, or the comment has none (before 1.3.0).
+			$source_id = \get_comment_meta( $comment->comment_ID, 'source_id', true );
+			if ( ! $source_id || is_same_host( $source_id, $url ) ) {
+				return (int) $comment->comment_ID;
+			}
 		}
 
 		return null;

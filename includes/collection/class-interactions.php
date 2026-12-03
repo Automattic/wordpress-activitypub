@@ -298,7 +298,18 @@ class Interactions {
 		);
 
 		$query = new \WP_Comment_Query( $args );
-		return $query->comments;
+
+		// The URL is only a link: it finds a comment when it is on the host of the comment's ID, or the comment has none (before 1.3.0).
+		return \array_values(
+			\array_filter(
+				$query->comments,
+				static function ( $comment ) use ( $url ) {
+					$source_id = \get_comment_meta( $comment->comment_ID, 'source_id', true );
+
+					return ! $source_id || is_same_host( $source_id, $url );
+				}
+			)
+		);
 	}
 
 	/**
@@ -610,13 +621,8 @@ class Interactions {
 			}
 		}
 
-		/*
-		 * Comments are also looked up by their URL, so it has to be on the host of the actor, like
-		 * the ID. A URL on another host is not stored; the comment then links to its ID.
-		 */
-		$source_url = object_to_uri( $activity['object']['url'] ?? null );
-		if ( \is_string( $source_url ) && is_same_host( $activity['actor'] ?? '', $source_url ) ) {
-			$comment_meta['source_url'] = \esc_url_raw( $source_url );
+		if ( isset( $activity['object']['url'] ) ) {
+			$comment_meta['source_url'] = \esc_url_raw( object_to_uri( $activity['object']['url'] ) );
 		}
 
 		return $comment_meta;

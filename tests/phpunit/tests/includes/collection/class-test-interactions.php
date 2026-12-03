@@ -10,7 +10,6 @@ namespace Activitypub\Tests\Collection;
 use Activitypub\Cache\Comment_Media;
 use Activitypub\Collection\Interactions;
 use Activitypub\Collection\Remote_Actors;
-use Activitypub\Comment;
 use Activitypub\Tests\Equal_Html;
 use Activitypub\Tests\Image_Download_Stub;
 use Activitypub\Tests\Uri_Test_Cases;
@@ -695,58 +694,55 @@ class Test_Interactions extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * A comment keeps the URL of its object only when it is on the host of the actor.
+	 * A comment is found by its URL only when the URL is on the host of its ID, or it has no ID.
 	 *
-	 * @covers ::add_comment
-	 * @dataProvider source_url_provider
-	 *
-	 * @param mixed       $url      The `url` of the object.
-	 * @param string|null $expected The stored URL, or null when none is stored.
+	 * @covers ::get_by_id
+	 * @covers \Activitypub\Comment::url_to_commentid
 	 */
-	public function test_add_comment_stores_url_on_actor_host( $url, $expected ) {
-		$object                  = $this->create_test_object( 'https://example.com/users/test/statuses/' . \wp_rand() );
-		$object['object']['url'] = $url;
-
-		$comment_id = Interactions::add_comment( $object );
-		$this->assertIsInt( $comment_id );
-
-		if ( null === $expected ) {
-			$this->assertFalse( \metadata_exists( 'comment', $comment_id, 'source_url' ) );
-			$this->assertNull( url_to_commentid( 'https://other.example/users/bob/statuses/1' ) );
-			$this->assertSame( array(), Interactions::get_by_id( 'https://other.example/users/bob/statuses/1' ) );
-			$this->assertSame( $object['object']['id'], Comment::get_source_url( $comment_id ) );
-			return;
-		}
-
-		$this->assertSame( $expected, \get_comment_meta( $comment_id, 'source_url', true ) );
-		$this->assertSame( $comment_id, url_to_commentid( $expected ) );
-	}
-
-	/**
-	 * Data provider for test_add_comment_stores_url_on_actor_host.
-	 *
-	 * @return array[]
-	 */
-	public function source_url_provider() {
-		return array(
-			'web URL on the same host' => array( 'https://example.com/@test/123', 'https://example.com/@test/123' ),
-			'Link on the same host'    => array(
-				array(
-					'type' => 'Link',
-					'href' => 'https://example.com/@test/124',
+	public function test_lookup_by_url_stays_on_the_host_of_the_id() {
+		$other_id = 'https://other.example/users/bob/statuses/1';
+		$other    = \wp_insert_comment(
+			array(
+				'comment_post_ID' => self::$post_id,
+				'comment_content' => 'Other',
+				'comment_meta'    => array(
+					'protocol'  => 'activitypub',
+					'source_id' => $other_id,
 				),
-				'https://example.com/@test/124',
-			),
-			'URL on another host'      => array( 'https://other.example/users/bob/statuses/1', null ),
-			'Link on another host'     => array(
-				array(
-					'type' => 'Link',
-					'href' => 'https://other.example/users/bob/statuses/1',
-				),
-				null,
-			),
-			'no URL'                   => array( null, null ),
+			)
 		);
+
+		$without_id = 'https://legacy.example/@carol/1';
+		$legacy     = \wp_insert_comment(
+			array(
+				'comment_post_ID' => self::$post_id,
+				'comment_content' => 'Legacy',
+				'comment_meta'    => array(
+					'protocol'   => 'activitypub',
+					'source_url' => $without_id,
+				),
+			)
+		);
+
+		$object                  = $this->create_test_object( 'https://example.com/users/test/statuses/' . \wp_rand() );
+		$object['object']['url'] = $other_id;
+		$comment_id              = Interactions::add_comment( $object );
+
+		$this->assertIsInt( $comment_id );
+		$this->assertSame( $other_id, \get_comment_meta( $comment_id, 'source_url', true ), 'The link is kept as it is.' );
+
+		// The URL of this comment is the ID of a comment from another server, and does not find this comment.
+		$this->assertSame( $other, url_to_commentid( $other_id ) );
+		$this->assertSame( array( (string) $other ), \wp_list_pluck( Interactions::get_by_id( $other_id ), 'comment_ID' ) );
+
+		// A URL on the host of the ID, and a comment stored without an ID, are found by their URL.
+		$object                      = $this->create_test_object( 'https://example.com/users/test/statuses/' . \wp_rand() );
+		$object['object']['url']     = 'https://example.com/@test/' . \wp_rand();
+		$object['object']['content'] = 'Same host';
+		$same_host                   = Interactions::add_comment( $object );
+		$this->assertSame( $same_host, url_to_commentid( $object['object']['url'] ) );
+		$this->assertSame( $legacy, url_to_commentid( $without_id ) );
+		$this->assertCount( 1, Interactions::get_by_id( $without_id ) );
 	}
 
 	/**
