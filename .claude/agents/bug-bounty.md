@@ -116,7 +116,7 @@ Apply the **dev** skill to run linting, pre-push checks, and commit the changes.
 
 Before creating the PR, run the **code-review** agent against your branch. Address any critical issues it flags before proceeding.
 
-**Run the security-audit agent as well when the diff touches** `includes/rest/`, `includes/oauth/`, `includes/handler/`, `includes/collection/`, `includes/signature/`, `class-signature.php`, `class-comment.php`, `class-moderation.php`, `class-http.php`, `class-proxy.php`, `includes/transformer/`, `templates/`, or anything that decides visibility, ownership or blocks. Fix every finding, or write in the report why it does not apply.
+**When a security-audit agent is available, run it as well when the diff touches** `includes/rest/`, `includes/oauth/`, `includes/handler/`, `includes/collection/`, `includes/signature/`, `class-signature.php`, `class-comment.php`, `class-moderation.php`, `class-http.php`, `class-proxy.php`, `includes/transformer/`, `templates/`, or anything that decides visibility, ownership or blocks. Fix every finding, or write in the report why it does not apply.
 
 Then read the whole diff once more and ask: **is anything here that the issue did not ask for?** A new filter or option, handling for cases nobody reported, extra tests for review suggestions. Remove it.
 

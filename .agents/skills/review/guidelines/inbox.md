@@ -4,16 +4,6 @@ Inbound activities: binding every reference to the signing actor, relayed activi
 
 Applies to: `includes/handler/**`, `includes/collection/**`, `includes/rest/class-inbox-controller.php`, `includes/rest/class-actors-inbox-controller.php`, `includes/functions-activity.php`, `includes/class-moderation.php`, `includes/class-comment.php`
 
-## Past issues
-
-- **Identity read from the file URL** (2026): incoming objects and actors were stored, looked up and compared through `object_to_uri()`, which returns the `url` of a media object. Create and Update looked for different keys and handed an activity back and forth, `is_same_host()` checked the host of the file instead of the object, and the signature checks bound the actor by its `url`. Everything that identifies now goes through `object_to_id()`.
-- **Actor↔object binding gaps** (2026): Update, Undo and Accept handlers and remote upserts (`Remote_Actors`, `Remote_Posts`, `Interactions::update_comment`, `Inbox::undo`) changed or deleted records found by the sender's `object.id`, without checking the `actor` owns it. The Delete handler did check: `object_to_uri($activity['object']) === $activity['actor']`.
-- **Relayed activity not re-authenticated** (2026): `Announce::handle_announce()` passed the inner activity to its handler as it came. The announcer is not necessarily its author, so an inner `Undo` or `Delete` could name another actor. The inner activity now has to be fetched from its own `id` with `host(id) === host(actor)`.
-- **Ownership check fallbacks** (2026): the Update and Undo owner checks let records through when no owner was recorded, when the recorded owner was deleted or merged, or when the lookup and the check read different identifiers.
-- **Alias matched on the actor's own claims** (2026): the Move handler accepted a target whose `alsoKnownAs` listed the origin's `url` or `webfinger`, values the origin declares about itself. Now only the origin's `id`, which the fetch confirmed, counts.
-- **Content owner's block skipped** (2026): blocks were checked for the inbox's recipients only. A reply, reaction or quote reached a post or comment whose owner had blocked the sender whenever the owner was not a recipient.
-- **Previously approved commenter matched on public values** (2026): core's "previously approved" rule matches name and email. The email of a Fediverse comment is its public handle, so a form comment, a reaction or another account behind the same handle got the approval of an earlier reply.
-
 ## Identity is the confirmed id
 
 A decision that links two actors or trusts a remote author (an alias, a Move, auto-approval, an allow list) compares the `id` the fetch or the signature confirmed. Never `url`, `webfinger`, `preferredUsername`, a display name or a handle: an actor declares them about itself, anyone can type them into a form, and a server can give a handle to another account.
@@ -34,7 +24,7 @@ The signature binds only the top-level `actor`. Everything else a handler reads,
 - Compare hosts with `is_same_host()`. It normalizes through `object_to_id()` and fails closed when a side has no host (handles and identifiers that are not `http(s)` parse to none). A hand-written `wp_parse_url` comparison that passes on an empty side fails open.
 - Fold both sides of a host gate with `fold_host()`/`fold_authority()`, and make sure the folded host is the one the plugin connects to (see "Canonicalization" in `signatures.md`).
 - A binding is worthless when one side is derived from the other, for example an `actor` filled in from the signing key. Pin whatever the handler still trusts on its own.
-- The signature's `keyId` belongs to the `actor`, not only to its host: the key's owner (the stored actor the keyId resolves to, or the key as its host serves it through `Proxy::get()`) has to be the actor. On a server where users hold their own keys, a same-host check lets one user sign for another (see "Same-host key accepted for another actor" in `signatures.md`).
+- The signature's `keyId` belongs to the `actor`, not only to its host: the key's owner (the stored actor the keyId resolves to, or the key as its host serves it through `Proxy::get()`) has to be the actor. On a server where users hold their own keys, a same-host check lets one user sign for another (see "Verification" in `signatures.md`).
 
 ## Relayed and wrapped activities
 

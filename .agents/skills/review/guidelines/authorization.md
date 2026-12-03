@@ -4,19 +4,11 @@ Who may call a route or change a setting: ownership, capabilities, user ID 0, OA
 
 Applies to: `includes/rest/**`, `includes/oauth/**`, `includes/wp-admin/**`
 
-## Past issues
-
-- **Ownership checks written by hand** (2026): endpoints decided ownership themselves instead of using `verify_owner()` / `maybe_verify_owner()` (`includes/rest/trait-verification.php`). The Outbox controller treated `current_user_can('activitypub')` as owning every user's outbox, and the SSE outbox stream checked the owner but queried by the actor type meta (`_activitypub_activity_actor` = `'user'`), so it sent every user's items.
-- **User ID 0** (2026): `Actors::BLOG_USER_ID` is `0`, and so is `get_current_user_id()` when logged out. `user_can_activitypub( get_current_user_id() )` or `get_current_user_id() === $user_id` without a login check let anonymous callers act as the blog actor.
-- **OAuth scope missing next to identity** (2026): a bearer token proves who the caller is, not what it may do. Read paths that only checked the user served data to tokens without the `read` scope.
-- **Uncounted discovery trigger** (2026): the consent form on `wp-login.php` fetched the Client ID Metadata Document of unknown clients, outside the REST routes that count callers. Now discovery runs only during a REST request.
-- **Internal rows editable by users** (2026): the outbox, inbox, OAuth client and tombstone post types only blocked `create_posts` or set no capabilities, so `edit_post` mapped to the default post rights. Authors could rewrite their own outbox rows over XML-RPC, and a local delivery, which skips the signature, trusted the row as stored.
-
 ## Ownership
 
-- Access to a route and the scope of its query are two checks. Verify both.
+- Access to a route and the scope of its query are two checks. Verify both. An owner check on the route does not help when the query selects by something wider than that owner (an actor type, a capability): it returns every user's rows.
 - Use `verify_owner()` instead of a hand-written owner check.
-- Any check keyed on a user ID that can be `0` confirms `is_user_logged_in()` first. This only matters where the result grants access or exposes data. A redirect choice on a `__return_true` endpoint whose branches all gate themselves (for example by sending to `wp-login`) is not a finding.
+- `Actors::BLOG_USER_ID` is `0`, which is also what `get_current_user_id()` returns when logged out. Any check keyed on a user ID that can be `0` confirms `is_user_logged_in()` first. This only matters where the result grants access or exposes data. A redirect choice on a `__return_true` endpoint whose branches all gate themselves (for example by sending to `wp-login`) is not a finding.
 - For every stored reference an authorization reads (owner IDs in comment or post meta, stored actors), find the paths that delete or merge the referenced record. Each one repoints or removes the references, or the check fails closed when they dangle (see "Ownership checks" in `inbox.md`).
 
 ## OAuth

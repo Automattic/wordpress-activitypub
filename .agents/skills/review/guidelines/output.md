@@ -4,12 +4,6 @@ Escaping, and remote values that become a link, a redirect or a navigation targe
 
 Applies to: `includes/wp-admin/**`, `includes/transformer/**`, `templates/**`, `src/**`, `includes/class-comment.php`, `includes/class-emoji.php`
 
-## Past issues
-
-- **Stored XSS** (WPScan `58a63507-…` / `c15a6032-…`, fixed 1.0.0/1.0.1): contributors and above could inject scripts.
-- **Remote URLs reaching a link sink** (2026): values from remote documents (a WebFinger link `template`, actor fields, any member that later becomes an `href`, a `window.open()` target or a redirect) were escaped but not validated.
-- **Remote emoji names matched as given** (2026): emoji `tag` names from remote actors and objects were stored and replaced in content as they came, without a check that they were shortcodes, one tag after another. Now only valid shortcodes are stored and matched, in one pass.
-
 ## Escaping
 
 Files: `includes/wp-admin/`, `includes/transformer/`.

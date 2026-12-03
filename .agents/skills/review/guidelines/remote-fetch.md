@@ -4,11 +4,6 @@ Outbound requests (SSRF) and what gets stored from them.
 
 Applies to: `includes/class-http.php`, `includes/class-proxy.php`, `includes/functions-request.php`, `includes/collection/class-remote-*.php`, `includes/collection/class-interactions.php`, `includes/rest/class-proxy-controller.php`, `includes/rest/class-interaction-controller.php`, `includes/rest/trait-event-stream.php`, `includes/class-webfinger.php`, `includes/oauth/class-client.php`
 
-## Past issues
-
-- **Remote object cached under a self-declared id** (2026): actors (profile and public key) and embedded objects were cached under their own `id`, with no check that it matched the host they came from, so one host could write a record under another host's identifier. `Http::get_remote_object()` did not compare the returned `id` with the URL, and the writes keyed on `$object['id']`. Now a fetched object must confirm its own `id`, and an embedded one needs `host(object.id) === host(actor)`.
-- **Link-local and CGNAT in core URL validation** (2026, known, do not report again): `wp_safe_remote_get/post()` uses core's `wp_http_validate_url()`, which blocks loopback and RFC1918 but allows link-local `169.254.0.0/16` (cloud metadata `169.254.169.254`) and CGNAT `100.64.0.0/10`. A core fix is pending; check whether it landed. The exposure is blind (a reachability or timing signal, no body). CGNAT stays unblocked on purpose, because overlay VPNs use it.
-
 ## Outbound requests
 
 Files: `includes/class-http.php`, `includes/functions-request.php`, `includes/rest/class-proxy-controller.php`, `includes/rest/class-interaction-controller.php`, `includes/class-webfinger.php`, `includes/oauth/class-client.php`, and every other `wp_safe_remote_*` caller.
@@ -19,6 +14,7 @@ The plugin's stricter guard is `resolve_public_host()` (`includes/functions-requ
 - Trace where the URL comes from: the `interactions` `uri` parameter, an actor's `inbox`/`outbox`/`sharedInbox`, `id`/`url` in fetched objects, hosts from WebFinger. A signature authenticates the sender, not the destination.
 - Every hop of a chain (WebFinger → actor → inbox, collection → items) goes through a validated fetch. Redirects are hops: inside the WP HTTP API they get the same validation, and a fetch outside it validates every hop itself.
 - Blind SSRF counts, but with no body returned it is low.
+- Requests through the WP HTTP API rely on core's `wp_http_validate_url()` for the address ranges. A range core allows is not a finding, and `Http::get()`/`Http::post()` get no second guard. CGNAT stays reachable on purpose, because overlay VPNs use it.
 - Federation fetches need the guard. Admin fetches may target internal hosts (Site Health probing the site's own URL, admin-configured blocklist subscriptions); flag them only when an attacker can influence the URL.
 - Check the proxy controller's `eventStream` follow-up fetch and the WebFinger host extraction.
 - When a gate decides on one host and a later step builds a URL from a related value, both name the same DNS host, and a folded host is checked to be a bare host first (see "Canonicalization" in `signatures.md`). A handle's host is cut at `/` as well as `?#`.
