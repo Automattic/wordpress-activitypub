@@ -267,7 +267,7 @@ class Interactions {
 	 * @return array The interactions as WP_Comment objects.
 	 */
 	public static function get_by_id( $url ) {
-		// An empty ID would match every interaction stored with an empty source_id or source_url.
+		// An empty ID would match every interaction stored with an empty source_id.
 		if ( ! $url ) {
 			return array();
 		}
@@ -281,35 +281,17 @@ class Interactions {
 					'key'   => 'protocol',
 					'value' => 'activitypub',
 				),
+				// Only the ID identifies a comment; the link (`source_url`) is whatever the remote server sent along.
 				array(
-					'relation' => 'OR',
-					array(
-						'key'   => 'source_url',
-						'value' => $url,
-						'type'  => 'BINARY',
-					),
-					array(
-						'key'   => 'source_id',
-						'value' => $url,
-						'type'  => 'BINARY',
-					),
+					'key'   => 'source_id',
+					'value' => $url,
+					'type'  => 'BINARY',
 				),
 			),
 		);
 
 		$query = new \WP_Comment_Query( $args );
-
-		// The URL is only a link: it finds a comment when it is on the host of the comment's ID, or the comment has none (before 1.3.0).
-		return \array_values(
-			\array_filter(
-				$query->comments,
-				static function ( $comment ) use ( $url ) {
-					$source_id = \get_comment_meta( $comment->comment_ID, 'source_id', true );
-
-					return ! $source_id || is_same_host( $source_id, $url );
-				}
-			)
-		);
+		return $query->comments;
 	}
 
 	/**

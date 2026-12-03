@@ -694,12 +694,12 @@ class Test_Interactions extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * A comment is found by its URL only when the URL is on the host of its ID, or it has no ID.
+	 * A comment is found by its ID only, never by its link.
 	 *
 	 * @covers ::get_by_id
 	 * @covers \Activitypub\Comment::url_to_commentid
 	 */
-	public function test_lookup_by_url_stays_on_the_host_of_the_id() {
+	public function test_lookup_only_by_id() {
 		$other_id = 'https://other.example/users/bob/statuses/1';
 		$other    = \wp_insert_comment(
 			array(
@@ -713,7 +713,7 @@ class Test_Interactions extends \WP_UnitTestCase {
 		);
 
 		$without_id = 'https://legacy.example/@carol/1';
-		$legacy     = \wp_insert_comment(
+		\wp_insert_comment(
 			array(
 				'comment_post_ID' => self::$post_id,
 				'comment_content' => 'Legacy',
@@ -735,14 +735,14 @@ class Test_Interactions extends \WP_UnitTestCase {
 		$this->assertSame( $other, url_to_commentid( $other_id ) );
 		$this->assertSame( array( (string) $other ), \wp_list_pluck( Interactions::get_by_id( $other_id ), 'comment_ID' ) );
 
-		// A URL on the host of the ID, and a comment stored without an ID, are found by their URL.
+		// A comment is not found by its link, even on its own host or when it is stored without an ID.
 		$object                      = $this->create_test_object( 'https://example.com/users/test/statuses/' . \wp_rand() );
 		$object['object']['url']     = 'https://example.com/@test/' . \wp_rand();
 		$object['object']['content'] = 'Same host';
-		$same_host                   = Interactions::add_comment( $object );
-		$this->assertSame( $same_host, url_to_commentid( $object['object']['url'] ) );
-		$this->assertSame( $legacy, url_to_commentid( $without_id ) );
-		$this->assertCount( 1, Interactions::get_by_id( $without_id ) );
+		$this->assertIsInt( Interactions::add_comment( $object ) );
+		$this->assertNull( url_to_commentid( $object['object']['url'] ) );
+		$this->assertNull( url_to_commentid( $without_id ) );
+		$this->assertSame( array(), Interactions::get_by_id( $without_id ) );
 	}
 
 	/**
@@ -931,14 +931,12 @@ class Test_Interactions extends \WP_UnitTestCase {
 		$this->assertIsArray( $interactions );
 		$this->assertEquals( $comment->comment_ID, $interactions[0]->comment_ID );
 
-		$comment      = object_id_to_comment( $id );
-		$interactions = Interactions::get_by_id( $url );
-		$this->assertIsArray( $interactions );
-		$this->assertEquals( $comment->comment_ID, $interactions[0]->comment_ID );
+		// The link does not identify the interaction.
+		$this->assertSame( array(), Interactions::get_by_id( $url ) );
 	}
 
 	/**
-	 * Test that get_by_id only finds the exact ID or URL.
+	 * Test that get_by_id only finds the exact ID.
 	 *
 	 * @covers ::get_by_id
 	 * @dataProvider lookalike_uri_provider

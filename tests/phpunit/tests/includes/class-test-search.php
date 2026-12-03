@@ -743,6 +743,24 @@ class Test_Search extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A reply pasted by its web URL leads to the stored reply, which is stored under its ID.
+	 *
+	 * @covers \Activitypub\Search::try_import_activitypub_object
+	 */
+	public function test_import_finds_a_stored_reply_by_its_id() {
+		$url     = 'https://1.1.1.1/@test/8';
+		$filters = $this->serve_reply( $url, array( 'id' => 'https://1.1.1.1/users/test/statuses/8' ) );
+
+		$first  = $this->try_import_activitypub_object_accessible( $url );
+		$second = $this->try_import_activitypub_object_accessible( $url );
+
+		$this->stop_serving( $filters );
+
+		$this->assertIsInt( $first );
+		$this->assertSame( $first, $second, 'The stored reply has to be found, not stored again.' );
+	}
+
+	/**
 	 * A reply without an author is not imported.
 	 *
 	 * @covers \Activitypub\Search::try_import_activitypub_object

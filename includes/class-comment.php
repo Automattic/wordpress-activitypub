@@ -444,12 +444,7 @@ class Comment {
 		$args = array(
 			// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 			'meta_query' => array(
-				'relation' => 'OR',
-				array(
-					'key'   => 'source_url',
-					'value' => $url,
-					'type'  => 'BINARY',
-				),
+				// Only the ID identifies a comment; the link (`source_url`) is whatever the remote server sent along.
 				array(
 					'key'   => 'source_id',
 					'value' => $url,
@@ -461,12 +456,8 @@ class Comment {
 		$query    = new \WP_Comment_Query();
 		$comments = $query->query( $args );
 
-		foreach ( (array) $comments as $comment ) {
-			// The URL is only a link: it finds a comment when it is on the host of the comment's ID, or the comment has none (before 1.3.0).
-			$source_id = \get_comment_meta( $comment->comment_ID, 'source_id', true );
-			if ( ! $source_id || is_same_host( $source_id, $url ) ) {
-				return (int) $comment->comment_ID;
-			}
+		if ( $comments && \is_array( $comments ) ) {
+			return (int) $comments[0]->comment_ID;
 		}
 
 		return null;
