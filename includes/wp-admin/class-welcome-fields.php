@@ -384,27 +384,32 @@ class Welcome_Fields {
 							);
 							?>
 						</p>
-					<?php elseif ( $health_issues['recommended'] ) : ?>
-						<h3><?php \esc_html_e( 'Your site is healthy', 'activitypub' ); ?></h3>
-						<p>
-							<?php
-							echo \esc_html(
-								\sprintf(
-									/* translators: %d: Number of recommendations. */
-									\_n( 'No critical issues were found. %d recommendation is still open.', 'No critical issues were found. %d recommendations are still open.', $health_issues['recommended'], 'activitypub' ),
-									$health_issues['recommended']
-								)
-							);
-							?>
-						</p>
 					<?php else : ?>
-						<h3><?php \esc_html_e( 'Your site is healthy', 'activitypub' ); ?></h3>
-						<p><?php \esc_html_e( 'Your setup is fine, no configuration issues were found.', 'activitypub' ); ?></p>
+						<h3><?php \esc_html_e( 'Your site passed the ActivityPub checks', 'activitypub' ); ?></h3>
+						<?php if ( $health_issues['recommended'] ) : ?>
+							<p>
+								<?php
+								echo \esc_html(
+									\sprintf(
+										/* translators: %d: Number of recommendations. */
+										\_n( '%d recommendation is still open.', '%d recommendations are still open.', $health_issues['recommended'], 'activitypub' ),
+										$health_issues['recommended']
+									)
+								);
+								?>
+							</p>
+						<?php else : ?>
+							<p><?php \esc_html_e( 'The ActivityPub checks found nothing to fix.', 'activitypub' ); ?></p>
+						<?php endif; ?>
 					<?php endif; ?>
 				</div>
 				<div class="step-action">
 					<a href="<?php echo \esc_url( \admin_url( 'site-health.php' ) ); ?>" class="button <?php echo \esc_attr( $button_class ); ?>">
-						<?php \esc_html_e( 'Review issues', 'activitypub' ); ?>
+						<?php if ( $checked ) : ?>
+							<?php \esc_html_e( 'View Site Health', 'activitypub' ); ?>
+						<?php else : ?>
+							<?php \esc_html_e( 'Review issues', 'activitypub' ); ?>
+						<?php endif; ?>
 					</a>
 				</div>
 			</div>
