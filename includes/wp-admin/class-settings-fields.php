@@ -254,7 +254,16 @@ class Settings_Fields {
 				<div>
 					<label for="actor-blog-mode"><strong><?php \esc_html_e( 'Author and blog', 'activitypub' ); ?></strong></label>
 					<p class="description">
-						<?php \esc_html_e( 'Each author gets a profile, and your blog gets one too. People can follow authors or the whole blog.', 'activitypub' ); ?>
+						<?php
+						echo \wp_kses(
+							\sprintf(
+								// translators: %s is a URL.
+								\__( 'Each author has their own profile, and so does your blog. People can follow an author or the whole blog. You can choose which users get one on the <a href="%s">Users screen</a>.', 'activitypub' ),
+								\esc_url( \admin_url( 'users.php' ) )
+							),
+							array( 'a' => array( 'href' => array() ) )
+						);
+						?>
 					</p>
 			</div>
 		</div>
