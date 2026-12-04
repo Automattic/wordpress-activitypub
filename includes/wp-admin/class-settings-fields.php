@@ -75,7 +75,7 @@ class Settings_Fields {
 		// Add settings fields.
 		\add_settings_field(
 			'activitypub_actor_mode',
-			\__( 'Enable profiles by type', 'activitypub' ),
+			\__( 'Profile Options', 'activitypub' ),
 			array( self::class, 'render_actor_mode_field' ),
 			'activitypub_settings',
 			'activitypub_profiles'
@@ -225,40 +225,27 @@ class Settings_Fields {
 			<div class="row">
 				<input type="radio" id="actor-mode" name="activitypub_actor_mode" value="<?php echo \esc_attr( ACTIVITYPUB_ACTOR_MODE ); ?>" <?php \checked( ACTIVITYPUB_ACTOR_MODE, $value ); ?> />
 				<div>
-					<label for="actor-mode"><strong><?php \esc_html_e( 'Author Profiles Only', 'activitypub' ); ?></strong></label>
+					<label for="actor-mode"><strong><?php \esc_html_e( 'Author only', 'activitypub' ); ?></strong></label>
 					<p class="description">
-						<?php echo \wp_kses( \__( 'Every author on this blog (with the <code>activitypub</code> capability) gets their own ActivityPub profile.', 'activitypub' ), array( 'code' => array() ) ); ?>
-						<strong>
-							<?php
-							echo \wp_kses(
-								\sprintf(
-								// translators: %s is a URL.
-									\__( 'You can add/remove the capability in the <a href="%s">user settings.</a>', 'activitypub' ),
-									\admin_url( '/users.php' )
-								),
-								array( 'a' => array( 'href' => array() ) )
-							);
-							?>
-						</strong>
-						<?php echo \wp_kses( \__( 'Select all the users you want to update, choose the method from the drop-down list and click on the "Apply" button.', 'activitypub' ), array( 'code' => array() ) ); ?>
+						<?php \esc_html_e( 'Each author gets their own social profile. Posts are shared from their personal accounts.', 'activitypub' ); ?>
 					</p>
 				</div>
 			</div>
 			<div class="row">
 				<input type="radio" id="blog-mode" name="activitypub_actor_mode" value="<?php echo \esc_attr( ACTIVITYPUB_BLOG_MODE ); ?>" <?php \checked( ACTIVITYPUB_BLOG_MODE, $value ); ?> />
 				<div>
-					<label for="blog-mode"><strong><?php \esc_html_e( 'Blog profile only', 'activitypub' ); ?></strong></label>
+					<label for="blog-mode"><strong><?php \esc_html_e( 'Blog only', 'activitypub' ); ?></strong></label>
 					<p class="description">
-						<?php \esc_html_e( 'Your blog becomes a single ActivityPub profile and every post will be published under this profile instead of the individual author profiles.', 'activitypub' ); ?>
+						<?php \esc_html_e( 'Your blog has one shared profile. All posts come from the blog, not individual authors.', 'activitypub' ); ?>
 					</p>
 				</div>
 			</div>
 			<div class="row">
 				<input type="radio" id="actor-blog-mode" name="activitypub_actor_mode" value="<?php echo \esc_attr( ACTIVITYPUB_ACTOR_AND_BLOG_MODE ); ?>" <?php \checked( ACTIVITYPUB_ACTOR_AND_BLOG_MODE, $value ); ?> />
 				<div>
-					<label for="actor-blog-mode"><strong><?php \esc_html_e( 'Both author and blog profiles', 'activitypub' ); ?></strong></label>
+					<label for="actor-blog-mode"><strong><?php \esc_html_e( 'Author and blog', 'activitypub' ); ?></strong></label>
 					<p class="description">
-						<?php \esc_html_e( "This combines both modes. Users can be followed individually, while following the blog will show boosts of individual user's posts.", 'activitypub' ); ?>
+						<?php \esc_html_e( 'Each author gets a profile, and your blog gets one too. People can follow authors or the whole blog.', 'activitypub' ); ?>
 					</p>
 			</div>
 		</div>
