@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Accounts on other servers that no longer exist are cleaned up again, and a server that is down for a while no longer blocks the updates of all other accounts.

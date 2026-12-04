@@ -1628,6 +1628,16 @@ tjUBdXrPxz998Ns/cu9jjg06d+XV3TcSU+AOldmGLJuB/AWV/+F9c9DlczqmnXqd
 		$this->assertCount( 1, $faulty );
 		$this->assertEquals( 'http://sally.example.org', $faulty[0]->guid );
 
+		// Only actors with at least the given number of errors.
+		Remote_Actors::add_error( $ids['https://example.com/author/jon'], 'error' );
+		$this->assertCount( 2, Remote_Actors::get_faulty() );
+		$this->assertCount( 0, Remote_Actors::get_faulty( 20, 16 ) );
+
+		$faulty = Remote_Actors::get_faulty( 20, 15 );
+		$this->assertCount( 1, $faulty );
+		$this->assertEquals( 'http://sally.example.org', $faulty[0]->guid );
+		Remote_Actors::clear_errors( $ids['https://example.com/author/jon'] );
+
 		// Clearing the errors removes it from the faulty set.
 		Remote_Actors::clear_errors( $faulty_id );
 		$this->assertCount( 0, Remote_Actors::get_faulty() );

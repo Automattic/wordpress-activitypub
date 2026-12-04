@@ -125,6 +125,23 @@ class Test_Tombstone extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Only a 410 or a Tombstone object is gone for good, a 404 is not.
+	 *
+	 * @covers ::is_gone
+	 */
+	public function test_is_gone() {
+		$this->assertTrue( Tombstone::is_gone( new \WP_Error( 'http_request_failed', 'Gone', array( 'status' => 410 ) ) ) );
+		$this->assertTrue( Tombstone::is_gone( array( 'type' => 'Tombstone' ) ) );
+		$this->assertTrue( Tombstone::is_gone( (object) array( 'type' => 'Tombstone' ) ) );
+
+		$this->assertFalse( Tombstone::is_gone( new \WP_Error( 'http_request_failed', 'Not Found', array( 'status' => 404 ) ) ) );
+		$this->assertTrue( Tombstone::exists( new \WP_Error( 'http_request_failed', 'Not Found', array( 'status' => 404 ) ) ), 'exists() still takes a 404.' );
+		$this->assertFalse( Tombstone::is_gone( new \WP_Error( 'http_request_failed', 'No answer' ) ) );
+		$this->assertFalse( Tombstone::is_gone( array( 'type' => 'Person' ) ) );
+		$this->assertFalse( Tombstone::is_gone( 'https://example.com/author/gone' ) );
+	}
+
+	/**
 	 * Response code is 404 -> is_tombstone returns true
 	 *
 	 * @covers ::check_array

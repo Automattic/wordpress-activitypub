@@ -661,10 +661,28 @@ class Remote_Actors {
 	 * Get all remote actors (Custom Post Type) that had errors.
 	 *
 	 * @param int $number Optional. Number of actors to return. Default 20.
+	 * @param int $errors Optional. Only actors with at least this many stored errors, the one
+	 *                    that was tried longest ago first. Default 1.
 	 *
 	 * @return \WP_Post[] Array of faulty actor posts.
 	 */
-	public static function get_faulty( $number = 20 ) {
+	public static function get_faulty( $number = 20, $errors = 1 ) {
+		if ( $errors > 1 ) {
+			global $wpdb;
+
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$ids = $wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT pm.post_id FROM $wpdb->postmeta pm INNER JOIN $wpdb->posts p ON p.ID = pm.post_id WHERE p.post_type = %s AND pm.meta_key = '_activitypub_errors' GROUP BY pm.post_id HAVING COUNT(*) >= %d ORDER BY MIN( p.post_modified_gmt ) ASC LIMIT %d",
+					self::POST_TYPE,
+					$errors,
+					$number
+				)
+			);
+
+			return \array_values( \array_filter( \array_map( 'get_post', $ids ) ) );
+		}
+
 		$args = array(
 			'post_type'      => self::POST_TYPE,
 			'posts_per_page' => $number,
@@ -708,7 +726,7 @@ class Remote_Actors {
 			'date_query'     => array(
 				array(
 					'column' => 'post_modified_gmt',
-					'before' => \gmdate( 'Y-m-d', \time() - $older_than ),
+					'before' => \gmdate( 'Y-m-d H:i:s', \time() - $older_than ),
 				),
 			),
 		);

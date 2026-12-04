@@ -76,6 +76,33 @@ class Tombstone {
 	}
 
 	/**
+	 * Check if a fetched resource is gone for good.
+	 *
+	 * Stricter than exists(): only a `410 Gone` or a Tombstone object counts. A `404` can
+	 * be temporary, so it is not enough where nobody announced the deletion. Use exists()
+	 * to confirm a `Delete` that arrived, and this to decide from the answer alone.
+	 *
+	 * @since unreleased
+	 *
+	 * @param \WP_Error|array|object $various The result of fetching the resource.
+	 *
+	 * @return bool True if the resource is gone for good, false otherwise.
+	 */
+	public static function is_gone( $various ) {
+		if ( \is_wp_error( $various ) ) {
+			$data = $various->get_error_data();
+
+			return \is_array( $data ) && 410 === (int) ( $data['status'] ?? 0 );
+		}
+
+		if ( \is_array( $various ) ) {
+			return self::check_array( $various );
+		}
+
+		return self::check_object( $various );
+	}
+
+	/**
 	 * Check if a remote URL is tombstoned.
 	 *
 	 * Makes an HTTP request to the remote URL with ActivityPub headers

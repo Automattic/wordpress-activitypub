@@ -14,6 +14,7 @@ use Activitypub\Collection\Inbox;
 use Activitypub\Collection\Outbox;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Collection\Remote_Posts;
+use Activitypub\Handler\Delete;
 use Activitypub\Scheduler\Actor;
 use Activitypub\Scheduler\Collection_Sync;
 use Activitypub\Scheduler\Comment;
@@ -27,6 +28,13 @@ use Activitypub\Scheduler\Statistics;
  * @author Matthias Pfefferle
  */
 class Scheduler {
+
+	/**
+	 * The failed days in a row after which a remote Actor is removed.
+	 *
+	 * @var int
+	 */
+	const REMOTE_ACTOR_ERROR_LIMIT = 14;
 
 	/**
 	 * Scheduled events with their recurrence.
@@ -294,56 +302,7 @@ class Scheduler {
 		$actors = Remote_Actors::get_outdated( $number );
 
 		foreach ( $actors as $actor ) {
-			/*
-			 * Use Proxy::get() directly here.
-			 * get_remote_metadata_by_actor() short-circuits to the locally
-			 * cached ap_actor CPT via Remote_Actors::fetch_by_uri() and never
-			 * makes an HTTP request when the actor is already cached, so the
-			 * upsert would just rewrite the same stale data and this refresh
-			 * would be a no-op. The Update handler documents the same trap.
-			 */
-			$actor_uri = unescape_guid( $actor->guid );
-			$meta      = Proxy::get( $actor_uri, array( 'cached' => false ) );
-
-			if ( empty( $meta ) || ! \is_array( $meta ) || \is_wp_error( $meta ) ) {
-				Remote_Actors::add_error( $actor->ID, 'Failed to fetch or parse metadata' );
-			} else {
-				/*
-				 * Only refresh when the remote still reports the same identity. A
-				 * different (or missing) id means a Move or a malformed response;
-				 * applying it would rewrite the cached guid in place and could
-				 * collide with another cached actor, so leave the record alone.
-				 * Updating by the known post ID otherwise refreshes it without the
-				 * redundant get_by_uri() lookup upsert() would do.
-				 */
-				$fetched_id = \esc_url_raw( (string) object_to_id( $meta ) );
-				if ( \esc_url_raw( $actor_uri ) !== $fetched_id ) {
-					/*
-					 * Bump only the modified date, directly, so the skipped actor
-					 * drops out of the outdated queue and is not re-fetched every
-					 * run. A direct write avoids the save_post hooks wp_update_post()
-					 * fires (which would needlessly clear the cached avatar); the
-					 * record is intentionally left unchanged otherwise.
-					 */
-					global $wpdb;
-					$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-						$wpdb->posts,
-						array(
-							'post_modified'     => \current_time( 'mysql' ),
-							'post_modified_gmt' => \current_time( 'mysql', true ),
-						),
-						array( 'ID' => $actor->ID )
-					);
-					\clean_post_cache( $actor->ID );
-					continue;
-				}
-
-				$id = Remote_Actors::update( $actor->ID, $meta );
-				if ( \is_wp_error( $id ) ) {
-					continue;
-				}
-				Remote_Actors::clear_errors( $id );
-			}
+			self::refresh_remote_actor( $actor );
 		}
 	}
 
@@ -365,30 +324,140 @@ class Scheduler {
 		 * @param int $number The number of remote Actors to clean up.
 		 */
 		$number = \apply_filters( 'activitypub_cleanup_remote_actors_number', $number );
-		$actors = Remote_Actors::get_faulty( $number );
+
+		/*
+		 * Only remove while this site reaches other servers: when no Actor was stored or
+		 * refreshed without an error within the last day, the problem is on this side.
+		 */
+		$reached = ( new \WP_Query() )->query(
+			array(
+				'post_type'      => Remote_Actors::POST_TYPE,
+				'post_status'    => 'any',
+				'posts_per_page' => 1,
+				'fields'         => 'ids',
+				'no_found_rows'  => true,
+				'date_query'     => array(
+					array(
+						'column' => 'post_modified_gmt',
+						'after'  => \gmdate( 'Y-m-d H:i:s', \time() - DAY_IN_SECONDS ),
+					),
+				),
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'     => array(
+					array(
+						'key'     => '_activitypub_errors',
+						'compare' => 'NOT EXISTS',
+					),
+				),
+			)
+		);
+
+		if ( ! $reached ) {
+			return;
+		}
+
+		$actors = Remote_Actors::get_faulty( $number, self::REMOTE_ACTOR_ERROR_LIMIT );
 
 		foreach ( $actors as $actor ) {
-			$meta = get_remote_metadata_by_actor( unescape_guid( $actor->guid ), false );
-
-			if ( Tombstone::exists( $meta ) ) {
+			/*
+			 * One last try. Only the record goes, and with it the follower: a server
+			 * that does not answer is not the author asking for a deletion, so the
+			 * comments and posts stay.
+			 */
+			if ( ! self::refresh_remote_actor( $actor ) ) {
 				Remote_Actors::delete( $actor->ID );
-			} elseif ( empty( $meta ) || ! \is_array( $meta ) || \is_wp_error( $meta ) ) {
-				if ( Remote_Actors::count_errors( $actor->ID ) >= 5 ) {
-					\wp_schedule_single_event( \time(), 'activitypub_delete_remote_actor_interactions', array( $actor->guid ) );
-					\wp_schedule_single_event( \time(), 'activitypub_delete_remote_actor_posts', array( $actor->guid ) );
-					Remote_Actors::delete( $actor->ID );
-				} else {
-					Remote_Actors::add_error( $actor->ID, $meta );
-				}
-			} else {
-				$id = Remote_Actors::upsert( $meta );
-				if ( \is_wp_error( $id ) ) {
-					Remote_Actors::add_error( $actor->ID, $id );
-				} else {
-					Remote_Actors::clear_errors( $actor->ID );
-				}
 			}
 		}
+	}
+
+	/**
+	 * Fetch a stored remote Actor from its server and apply the answer.
+	 *
+	 * - Gone (`410` or a Tombstone): the Actor and everything from it are deleted.
+	 * - Failed (any other error, or an answer that is no usable Actor): one error is stored.
+	 * - Skipped (`401`, `403`, or another `id`): nothing is stored, the Actor exists.
+	 * - Fine: the stored copy is refreshed and the stored errors are cleared.
+	 *
+	 * A failed or skipped Actor moves to the back of the queue, so it is tried once
+	 * a day and the stored errors count the failed days in a row.
+	 *
+	 * @param \WP_Post $actor The stored remote Actor.
+	 *
+	 * @return bool False if the fetch failed, true otherwise.
+	 */
+	private static function refresh_remote_actor( $actor ) {
+		/*
+		 * Use Proxy::get() directly here.
+		 * get_remote_metadata_by_actor() short-circuits to the locally
+		 * cached ap_actor CPT via Remote_Actors::fetch_by_uri() and never
+		 * makes an HTTP request when the actor is already cached, so it
+		 * would never see a failure and the refresh would be a no-op.
+		 * The Update handler documents the same trap.
+		 */
+		$actor_uri = unescape_guid( $actor->guid );
+		$meta      = Proxy::get( $actor_uri, array( 'cached' => false ) );
+
+		if ( Tombstone::is_gone( $meta ) ) {
+			Delete::maybe_delete_interactions( $actor->ID );
+			Delete::maybe_delete_posts( $actor->ID );
+			Remote_Actors::delete( $actor->ID );
+
+			return true;
+		}
+
+		$failed = false;
+
+		if ( \is_wp_error( $meta ) ) {
+			$data   = $meta->get_error_data();
+			$status = \is_array( $data ) ? (int) ( $data['status'] ?? 0 ) : 0;
+
+			// With a 401 or 403 the account exists, its server only refuses the request.
+			if ( 401 !== $status && 403 !== $status ) {
+				$failed = true;
+				Remote_Actors::add_error( $actor->ID, $meta );
+			}
+		} elseif ( empty( $meta ) || ! \is_array( $meta ) ) {
+			$failed = true;
+			Remote_Actors::add_error( $actor->ID, 'Failed to fetch or parse metadata' );
+		} elseif ( \esc_url_raw( $actor_uri ) === \esc_url_raw( (string) object_to_id( $meta ) ) ) {
+			/*
+			 * Only refresh when the remote still reports the same identity. A
+			 * different (or missing) id means a Move or a malformed response;
+			 * applying it would rewrite the cached guid in place and could
+			 * collide with another cached actor, so leave the record alone.
+			 * Updating by the known post ID otherwise refreshes it without the
+			 * redundant get_by_uri() lookup upsert() would do.
+			 */
+			$id = Remote_Actors::update( $actor->ID, $meta );
+
+			if ( ! \is_wp_error( $id ) ) {
+				Remote_Actors::clear_errors( $actor->ID );
+
+				return true;
+			}
+
+			$failed = true;
+			Remote_Actors::add_error( $actor->ID, $id );
+		}
+
+		/*
+		 * Bump only the modified date, directly, so the actor drops out of the
+		 * outdated queue and is not re-fetched every run. A direct write avoids
+		 * the save_post hooks wp_update_post() fires (which would needlessly
+		 * clear the cached avatar); the record is left unchanged otherwise.
+		 */
+		global $wpdb;
+		$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$wpdb->posts,
+			array(
+				'post_modified'     => \current_time( 'mysql' ),
+				'post_modified_gmt' => \current_time( 'mysql', true ),
+			),
+			array( 'ID' => $actor->ID )
+		);
+		\clean_post_cache( $actor->ID );
+
+		return ! $failed;
 	}
 
 	/**
