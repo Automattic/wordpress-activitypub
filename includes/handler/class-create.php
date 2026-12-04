@@ -43,6 +43,11 @@ class Create {
 	 * @return void
 	 */
 	public static function handle_create( $activity, $user_ids, $activity_object = null ) {
+		// The inbox refuses a Create while incoming interactions are off; an Update of something unknown ends here too.
+		if ( ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS ) {
+			return;
+		}
+
 		// Check for private and/or direct messages.
 		if ( ACTIVITYPUB_CONTENT_VISIBILITY_PRIVATE === get_activity_visibility( $activity ) ) {
 			$result = false;

@@ -1463,45 +1463,88 @@ class Test_Interactions extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Test that incoming likes and reposts are not collected when disabled.
+	 * Remote replies, quotes and reactions are only stored while they are allowed.
 	 *
+	 * The setting is turned off the way `ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS` turns it
+	 * off, see Options::maybe_disable_interactions(). The type is spelled the way it arrived.
+	 *
+	 * @dataProvider remote_interaction_provider
+	 * @covers ::add_comment
 	 * @covers ::add_reaction
+	 *
+	 * @param string $kind    The kind of interaction: reply, quote or the activity type of a reaction.
+	 * @param string $setting The setting that allows it.
 	 */
-	public function test_no_likes_reposts_when_disabled() {
-		\update_option( 'activitypub_allow_likes', false );
+	public function test_remote_interaction_is_only_stored_while_allowed( $kind, $setting ) {
+		$object_id = \sprintf( 'https://example.com/%s/%s', \rawurlencode( $kind ), \uniqid() );
 
-		$activity = array(
-			'id'     => 'https://example.com/activity/1',
-			'type'   => 'Like',
-			'actor'  => 'https://example.com/actor/1',
-			'object' => 'https://example.com/post/1',
-		);
+		if ( 'reply' === $kind || 'quote' === $kind ) {
+			$activity = $this->create_test_object( $object_id );
 
-		$result = Interactions::add_reaction( $activity );
-		$this->assertFalse( $result, 'Likes and reposts should not be collected when disabled.' );
+			if ( 'quote' === $kind ) {
+				unset( $activity['object']['inReplyTo'] );
+				$activity['object']['quote'] = self::$post_permalink;
+			}
 
-		\delete_option( 'activitypub_allow_likes' );
+			$store = array( Interactions::class, 'add_comment' );
+		} else {
+			$activity = array(
+				'id'     => $object_id,
+				'type'   => $kind,
+				'actor'  => self::$user_url,
+				'object' => self::$post_permalink,
+			);
+
+			$store = array( Interactions::class, 'add_reaction' );
+		}
+
+		$filter = "pre_option_activitypub_allow_{$setting}";
+		$off    = static function () {
+			return '0';
+		};
+		\add_filter( $filter, $off );
+		$result = \call_user_func( $store, $activity );
+		\remove_filter( $filter, $off );
+
+		$this->assertFalse( $result, 'Nothing is stored while the setting is off.' );
+		$this->assertEmpty( Interactions::get_by_id( $object_id ), 'No comment exists for the interaction.' );
+
+		$this->assertIsInt( \call_user_func( $store, $activity ), 'The interaction is stored while the setting is on.' );
 	}
 
 	/**
-	 * Test that incoming reposts are not collected when disabled.
+	 * Data provider for test_remote_interaction_is_only_stored_while_allowed.
 	 *
-	 * @covers ::add_reaction
+	 * @return array[]
 	 */
-	public function test_no_reposts_when_disabled() {
-		\update_option( 'activitypub_allow_reposts', false );
-
-		$activity = array(
-			'id'     => 'https://example.com/activity/2',
-			'type'   => 'Announce',
-			'actor'  => 'https://example.com/actor/2',
-			'object' => 'https://example.com/post/1',
+	public function remote_interaction_provider() {
+		return array(
+			'reply'               => array( 'reply', 'replies' ),
+			'quote'               => array( 'quote', 'replies' ),
+			'Like'                => array( 'Like', 'likes' ),
+			'like, lowercase'     => array( 'like', 'likes' ),
+			'Announce'            => array( 'Announce', 'reposts' ),
+			'announce, lowercase' => array( 'announce', 'reposts' ),
 		);
+	}
 
-		$result = Interactions::add_reaction( $activity );
-		$this->assertFalse( $result, 'Reposts should not be collected when disabled.' );
+	/**
+	 * A reply by a local user is stored while remote replies are not, that is how it is sent.
+	 *
+	 * @covers ::add_comment
+	 */
+	public function test_local_reply_is_stored_while_remote_replies_are_off() {
+		$activity = $this->create_test_object( 'https://example.com/local-reply' );
 
-		\delete_option( 'activitypub_allow_reposts' );
+		$off = static function () {
+			return '0';
+		};
+		\add_filter( 'pre_option_activitypub_allow_replies', $off );
+		$result = Interactions::add_comment( $activity, self::$user_id );
+		\remove_filter( 'pre_option_activitypub_allow_replies', $off );
+
+		$this->assertIsInt( $result );
+		$this->assertSame( (string) self::$user_id, \get_comment( $result )->user_id );
 	}
 
 	/**

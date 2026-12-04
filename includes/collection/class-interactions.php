@@ -56,6 +56,11 @@ class Interactions {
 			return false;
 		}
 
+		// Remote replies and quotes are only stored while they are allowed, see Options::maybe_disable_interactions().
+		if ( null === $user_id && '1' !== \get_option( 'activitypub_allow_replies', '1' ) ) {
+			return false;
+		}
+
 		// Determine target URL from reply or quote.
 		$parent_comment_id = 0;
 		$comment_type      = '';
@@ -243,6 +248,11 @@ class Interactions {
 		$comment_type = Comment::get_comment_type_by_activity_type( $activity['type'] );
 		if ( ! $comment_type ) {
 			// Not a valid comment type.
+			return false;
+		}
+
+		// Each reaction type is only stored while it is allowed, see Options::maybe_disable_interactions().
+		if ( ! Comment::is_comment_type_enabled( $comment_type['type'] ) ) {
 			return false;
 		}
 
