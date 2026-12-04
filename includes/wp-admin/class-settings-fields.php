@@ -227,7 +227,16 @@ class Settings_Fields {
 				<div>
 					<label for="actor-mode"><strong><?php \esc_html_e( 'Author only', 'activitypub' ); ?></strong></label>
 					<p class="description">
-						<?php \esc_html_e( 'Each author gets their own social profile. Posts are shared from their personal accounts.', 'activitypub' ); ?>
+						<?php
+						echo \wp_kses(
+							\sprintf(
+								// translators: %s is a URL.
+								\__( 'Each author has their own profile. Posts come from the author who wrote them, not the blog. You can choose which users get one on the <a href="%s">Users screen</a>.', 'activitypub' ),
+								\esc_url( \admin_url( 'users.php' ) )
+							),
+							array( 'a' => array( 'href' => array() ) )
+						);
+						?>
 					</p>
 				</div>
 			</div>
