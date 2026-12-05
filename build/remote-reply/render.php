@@ -191,6 +191,7 @@ $modal_content = ob_get_clean();
 		</button>
 	</div>
 
+	<indie-action do="reply" with="<?php echo esc_url( $selected_comment ); ?>">
 	<a
 		class="comment-reply-link activitypub-remote-reply__link"
 		data-wp-on--click="actions.toggleModal"
@@ -206,6 +207,7 @@ $modal_content = ob_get_clean();
 	>
 		<?php esc_html_e( 'Reply on the Fediverse', 'activitypub' ); ?>
 	</a>
+	</indie-action>
 
 	<?php
 	Blocks::render_modal(
