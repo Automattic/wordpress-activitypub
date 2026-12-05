@@ -260,6 +260,11 @@ class Inbox_Controller extends \WP_REST_Controller {
 			if ( ! $skip ) {
 				$result = Inbox::add( $activity, $allowed_recipients );
 
+				// Recipients who all have the activity already are not handed it again.
+				if ( false === $result ) {
+					return Server::accepted_response();
+				}
+
 				/**
 				 * Fires after an ActivityPub Inbox activity has been handled.
 				 *
