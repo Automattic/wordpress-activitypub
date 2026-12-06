@@ -1009,6 +1009,13 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 		$scheduled = \wp_next_scheduled( 'activitypub_inbox_create_item', array( $activity_id ) );
 		$this->assertNotFalse( $scheduled, 'Should schedule activitypub_inbox_create_item action' );
 
+		// A second delivery of the same activity to the same recipient is accepted, but not handled again.
+		\wp_clear_scheduled_hook( 'activitypub_inbox_create_item', array( $activity_id ) );
+
+		$response = \rest_do_request( $request );
+		$this->assertEquals( 202, $response->get_status() );
+		$this->assertFalse( \wp_next_scheduled( 'activitypub_inbox_create_item', array( $activity_id ) ) );
+
 		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
 	}
 

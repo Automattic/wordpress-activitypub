@@ -7,14 +7,12 @@
 
 namespace Activitypub\Handler;
 
-use Activitypub\Activity\Activity;
 use Activitypub\Collection\Actors;
 use Activitypub\Collection\Interactions;
 use Activitypub\Comment;
-use Activitypub\Moderation;
 use Activitypub\Proxy;
 
-use function Activitypub\camel_to_snake_case;
+use function Activitypub\get_rest_url_by_path;
 use function Activitypub\is_activity;
 use function Activitypub\is_activity_public;
 use function Activitypub\is_same_host;
@@ -30,19 +28,18 @@ class Announce {
 	 * @return void
 	 */
 	public static function init() {
-		\add_action( 'activitypub_inbox_announce', array( self::class, 'handle_announce' ), 10, 3 );
+		\add_action( 'activitypub_inbox_announce', array( self::class, 'handle_announce' ), 10, 2 );
 	}
 
 	/**
 	 * Handles "Announce" requests.
 	 *
-	 * @param array                          $announcement The activity-object.
-	 * @param int|int[]                      $user_ids     The id(s) of the local blog-user(s).
-	 * @param \Activitypub\Activity\Activity $activity     The activity object.
+	 * @param array     $announcement The activity-object.
+	 * @param int|int[] $user_ids     The id(s) of the local blog-user(s).
 	 *
 	 * @return void
 	 */
-	public static function handle_announce( $announcement, $user_ids, $activity = null ) {
+	public static function handle_announce( $announcement, $user_ids ) {
 		// Check if Activity is public or not.
 		if ( ! is_activity_public( $announcement ) ) {
 			// @todo maybe send email
@@ -108,8 +105,13 @@ class Announce {
 		}
 		$object['actor'] = $actor;
 
-		// Only one level: an announced Announce is not handed on, so a chain of them ends here.
-		if ( 'Announce' === $object['type'] ) {
+		/*
+		 * The fetch proves who wrote the activity, not that its actor sends it now. So only what
+		 * groups relay for their members (FEP-1b12) is handed on: posts, their edits and deletions,
+		 * and votes. Every other activity is only taken from its actor's own delivery. An announced
+		 * Announce is not handed on either, so a chain of them ends here.
+		 */
+		if ( ! \in_array( $object['type'], array( 'Create', 'Update', 'Delete', 'Like', 'Dislike' ), true ) ) {
 			return;
 		}
 
@@ -128,63 +130,42 @@ class Announce {
 		 * document from the id it declares when the two disagree, and returns the re-fetched copy.
 		 * Bind the actor to that id as well, which an authentic activity shares a host with.
 		 *
-		 * Only when the document declares one. The id is derived exactly as Proxy::get()
-		 * derives it, so the two cannot disagree about what counts as declared: whatever it treats
-		 * as id-less it returns as served, without re-fetching, and the origin check above is
-		 * already authoritative for those. Binding them here would drop relayed activities that
-		 * legitimately omit an id.
+		 * An activity without an id is not handed on. One sent between servers has to have an id
+		 * (ActivityPub 3.1), and the inbox stores and finds it under that id.
 		 */
 		$declared_id = $object['id'] ?? '';
 
-		if ( '' !== $declared_id && ! is_same_host( $declared_id, $object['actor'] ) ) {
+		if ( ! is_same_host( $declared_id, $object['actor'] ) ) {
 			return;
 		}
 
-		// The inbox checked its blocks against the Announce, not against the activity it carries.
-		$inner = Activity::init_from_array( $object );
-		if ( Moderation::activity_is_blocked( $inner ) ) {
-			return;
-		}
-
-		$user_ids = \array_values(
-			\array_filter(
-				(array) $user_ids,
-				static function ( $user_id ) use ( $inner ) {
-					return ! Moderation::activity_is_blocked_for_user( $inner, $user_id );
-				}
-			)
-		);
-
-		if ( ! $user_ids ) {
-			return;
-		}
-
-		// A request asks the owner of an object in their own inbox, an Announce of it asks nobody.
-		if ( \str_ends_with( $object['type'], 'Request' ) ) {
-			return;
-		}
-
-		// The same hook name as the inbox controllers, so `QuoteRequest` and `quote_request` match.
-		$type = camel_to_snake_case( $object['type'] );
-
-		/**
-		 * Fires after an Announce has been received.
-		 *
-		 * @param array                               $object   The object.
-		 * @param int[]                               $user_ids The ids of the local blog-users.
-		 * @param string                              $type     The type of the activity.
-		 * @param \Activitypub\Activity\Activity|null $activity The activity object.
+		/*
+		 * The fetch above takes the place of a signature. So the activity is delivered to the inbox
+		 * of each recipient without one, the way the Dispatcher delivers to local inboxes, and is
+		 * checked, stored and handled there like any other delivery, blocks included.
 		 */
-		\do_action( 'activitypub_inbox', $object, (array) $user_ids, $type, $activity );
+		$json = \wp_json_encode( $object );
 
-		/**
-		 * Fires after an Announce of a specific type has been received.
-		 *
-		 * @param array                               $object   The object.
-		 * @param int[]                               $user_ids The ids of the local blog-users.
-		 * @param \Activitypub\Activity\Activity|null $activity The activity object.
-		 */
-		\do_action( "activitypub_inbox_{$type}", $object, (array) $user_ids, $activity );
+		foreach ( (array) $user_ids as $user_id ) {
+			// Core resolves the route of the inbox URL, as in the Dispatcher.
+			$inbox = \WP_REST_Request::from_url( get_rest_url_by_path( \sprintf( 'actors/%d/inbox', $user_id ) ) );
+			if ( ! $inbox ) {
+				continue;
+			}
+
+			$request = new \WP_REST_Request( 'POST', $inbox->get_route() );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( $json );
+
+			// Only this request goes without a signature, and never one to a route that forces it.
+			$defer = static function ( $deferred, $inner_request, $force_signature ) use ( $request ) {
+				return $inner_request === $request && ! $force_signature ? true : $deferred;
+			};
+
+			\add_filter( 'activitypub_defer_signature_verification', $defer, \PHP_INT_MAX, 3 );
+			\rest_do_request( $request );
+			\remove_filter( 'activitypub_defer_signature_verification', $defer, \PHP_INT_MAX );
+		}
 	}
 
 	/**

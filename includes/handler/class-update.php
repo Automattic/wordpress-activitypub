@@ -146,33 +146,21 @@ class Update {
 	 */
 	public static function update_actor( $activity, $user_ids ) {
 		/*
-		 * Prefer the actor data embedded in the activity object, as it contains
-		 * the fresh data sent by the remote server.
+		 * The actor's own document is the only proof of its data. Proxy::get() is used directly,
+		 * because get_remote_metadata_by_actor() returns the stale locally cached copy.
 		 */
-		$actor = $activity['object'] ?? null;
+		$actor    = null;
+		$actor_id = object_to_id( $activity['actor'] ?? null );
 
 		/*
-		 * The object may be a string IRI instead of an embedded object,
-		 * in which case we need to fetch the actor data remotely.
-		 * We use Proxy::get() directly instead of
-		 * get_remote_metadata_by_actor() because the latter returns the
-		 * stale locally cached copy via fetch_by_uri().
+		 * An actor may only update itself (the same constraint the Delete handler enforces), so
+		 * the object of the Update has to be its actor, and so has the document that is fetched.
 		 */
-		if ( ! \is_array( $actor ) || ! isset( $actor['id'] ) ) {
-			$object = Proxy::get( $activity['actor'], array( 'cached' => false ) );
-
-			if ( ! \is_wp_error( $object ) && \is_array( $object ) ) {
-				$actor = $object;
-			}
+		if ( $actor_id && object_to_id( $activity['object'] ?? null ) === $actor_id ) {
+			$actor = Proxy::get( $actor_id, array( 'cached' => false ) );
 		}
 
-		/*
-		 * An actor may only update itself. Bind the updated object to the activity
-		 * actor (the same constraint the Delete handler enforces) so a remote server
-		 * cannot overwrite another host's cached actor by sending an Update whose
-		 * object.id points at a victim actor.
-		 */
-		if ( \is_array( $actor ) && isset( $actor['id'] ) && object_to_id( $actor ) === object_to_id( $activity['actor'] ) ) {
+		if ( \is_array( $actor ) && object_to_id( $actor ) === $actor_id ) {
 			$state = Remote_Actors::upsert( $actor );
 		} else {
 			$state = new \WP_Error( 'activitypub_update_failed', \__( 'Update failed: missing, invalid, or unauthorized actor object in Update activity.', 'activitypub' ) );
