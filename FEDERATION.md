@@ -38,7 +38,7 @@ The WordPress plugin largely follows ActivityPub's server-to-server specificatio
 
 ### Partially supported FEPs
 
-- [FEP-1b12: Group federation](https://codeberg.org/fediverse/fep/src/branch/main/fep/1b12/fep-1b12.md) (receives a `Create`, `Update`, `Delete`, `Like` or `Dislike` that a group wraps in an `Announce`, after fetching it from its own `id`; other wrapped activities, such as `Undo` and the moderation activities, are not processed)
+- [FEP-1b12: Group federation](https://codeberg.org/fediverse/fep/src/branch/main/fep/1b12/fep-1b12.md) (receives a `Create`, `Update`, `Delete`, `Like` or `Dislike` that a group wraps in an `Announce`, for recipients who follow the group and after fetching it from its own `id`; other wrapped activities, such as `Undo` and the moderation activities, are not processed)
 - [FEP-2fa1: Federated Categories](https://codeberg.org/fediverse/fep/src/branch/main/fep/2fa1/fep-2fa1.md) (mapping to remote categories is not yet implemented)
 - [FEP-65ca: Common Client Configuration](https://codeberg.org/fediverse/fep/src/branch/main/fep/65ca/fep-65ca.md)
 - [FEP-7aa9: Featuring recommendations using a dedicated collection](https://codeberg.org/fediverse/fep/src/branch/main/fep/7aa9/fep-7aa9.md) (answers `FeatureRequest` with a `FeatureAuthorization`; the plugin does not publish featured collections of its own)

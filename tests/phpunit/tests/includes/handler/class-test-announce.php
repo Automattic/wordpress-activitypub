@@ -10,7 +10,9 @@ namespace Activitypub\Tests\Handler;
 use Activitypub\Activity\Activity;
 use Activitypub\Collection\Actors;
 use Activitypub\Collection\Followers;
+use Activitypub\Collection\Following;
 use Activitypub\Collection\Outbox;
+use Activitypub\Collection\Remote_Actors;
 use Activitypub\Handler\Announce;
 use Activitypub\Model\Blog;
 use Activitypub\Moderation;
@@ -62,6 +64,29 @@ class Test_Announce extends \WP_UnitTestCase {
 		$this->post_permalink = \get_permalink( $this->post_id );
 
 		\add_filter( 'pre_get_remote_metadata_by_actor', array( $this, 'get_remote_metadata_by_actor' ), 0, 2 );
+
+		// An announced activity is only handed on to recipients who follow the announcing actor.
+		foreach ( array( 'https://booster.example/user', 'https://attacker.test/users/mallory', 'https://example.com/users/bob', 'https://chain.example/users/alice' ) as $actor ) {
+			$this->follow( $actor );
+		}
+	}
+
+	/**
+	 * Let the test user follow a remote actor.
+	 *
+	 * @param string $actor The ID of the remote actor.
+	 */
+	private function follow( $actor ) {
+		$actor_id = Remote_Actors::upsert(
+			array(
+				'id'                => $actor,
+				'type'              => 'Group',
+				'inbox'             => \sprintf( '%s/inbox', $actor ),
+				'preferredUsername' => 'group',
+			)
+		);
+
+		\add_post_meta( $actor_id, Following::FOLLOWING_META_KEY, (string) $this->user_id );
 	}
 
 	/**
@@ -311,6 +336,49 @@ class Test_Announce extends \WP_UnitTestCase {
 
 		$this->assertSame( 1, $handled->get_call_count() );
 		$this->assertCount( 1, \get_comments( array( 'post_id' => $this->post_id ) ), 'The reply is stored as a comment.' );
+	}
+
+	/**
+	 * An announced activity is not handed on to a recipient who does not follow the announcing actor.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_only_relays_for_followers_of_the_announcer() {
+		$activity_url = 'https://example.com/activities/like-unfollowed';
+		$fetch        = function ( $pre, $url_or_object ) use ( $activity_url ) {
+			if ( $activity_url !== $url_or_object ) {
+				return $pre;
+			}
+
+			return array(
+				'id'     => $activity_url,
+				'type'   => 'Like',
+				'actor'  => 'https://example.com/user',
+				'object' => $this->post_permalink,
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+
+		$inbox = new \MockAction();
+		\add_action( 'activitypub_inbox', array( $inbox, 'action' ) );
+
+		$announce = array(
+			'actor'  => 'https://unfollowed.example/user',
+			'type'   => 'Announce',
+			'id'     => 'https://unfollowed.example/a/like-1',
+			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'object' => $activity_url,
+		);
+		Announce::handle_announce( $announce, $this->user_id );
+		$this->assertSame( 0, $inbox->get_call_count(), 'Nothing is handed on for an actor the recipient does not follow.' );
+
+		$this->follow( 'https://unfollowed.example/user' );
+		Announce::handle_announce( $announce, $this->user_id );
+
+		\remove_action( 'activitypub_inbox', array( $inbox, 'action' ) );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+
+		$this->assertSame( 1, $inbox->get_call_count(), 'The same activity is handed on once the recipient follows the actor.' );
 	}
 
 	/**

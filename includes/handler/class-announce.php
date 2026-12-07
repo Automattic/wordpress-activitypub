@@ -8,6 +8,7 @@
 namespace Activitypub\Handler;
 
 use Activitypub\Collection\Actors;
+use Activitypub\Collection\Following;
 use Activitypub\Collection\Interactions;
 use Activitypub\Comment;
 use Activitypub\Proxy;
@@ -146,7 +147,13 @@ class Announce {
 		 */
 		$json = \wp_json_encode( $object );
 
-		foreach ( (array) $user_ids as $user_id ) {
+		/*
+		 * A group relays the activities of its members to its followers (FEP-1b12). So the activity
+		 * is only handed on to recipients who follow the announcing actor.
+		 */
+		$user_ids = \array_intersect( \array_map( 'intval', (array) $user_ids ), Following::get_follower_ids( $announcement['actor'] ) );
+
+		foreach ( $user_ids as $user_id ) {
 			// Core resolves the route of the inbox URL, as in the Dispatcher.
 			$inbox = \WP_REST_Request::from_url( get_rest_url_by_path( \sprintf( 'actors/%d/inbox', $user_id ) ) );
 			if ( ! $inbox ) {
