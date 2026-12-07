@@ -108,8 +108,13 @@ class Announce {
 		}
 		$object['actor'] = $actor;
 
-		// Only one level: an announced Announce is not handed on, so a chain of them ends here.
-		if ( 'Announce' === $object['type'] ) {
+		/*
+		 * The fetch proves who wrote the activity, not that its actor sends it now. So only what
+		 * groups relay for their members (FEP-1b12) is handed on: posts, their edits and deletions,
+		 * and votes. Every other activity is only taken from its actor's own delivery. An announced
+		 * Announce is not handed on either, so a chain of them ends here.
+		 */
+		if ( ! \in_array( $object['type'], array( 'Create', 'Update', 'Delete', 'Like', 'Dislike' ), true ) ) {
 			return;
 		}
 
