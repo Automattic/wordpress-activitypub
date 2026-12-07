@@ -164,12 +164,6 @@ class Announce {
 			return;
 		}
 
-		// A request asks the owner of an object in their own inbox, an Announce of it asks nobody.
-		if ( \str_ends_with( $object['type'], 'Request' ) ) {
-			return;
-		}
-
-		// The same hook name as the inbox controllers, so `QuoteRequest` and `quote_request` match.
 		$type = camel_to_snake_case( $object['type'] );
 
 		/**
