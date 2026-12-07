@@ -89,7 +89,7 @@ jobs:
         run: |
           composer install --working-dir=ema --no-dev --no-interaction --prefer-dist
           ln -s "$GITHUB_WORKSPACE/ema" ../enable-mastodon-apps
-          vendor/bin/phpunit tests/phpunit/tests/integration/class-test-enable-mastodon-apps.php --filter=test_reader_reaction_notifications_require_local_target --fail-on-skipped
+          vendor/bin/phpunit --filter=test_reader_reaction_notifications_require_local_target --fail-on-skipped
         env:
           PHP_VERSION: ${{ matrix.php-versions }}
           WP_ENVIRONMENT_TYPE: production
