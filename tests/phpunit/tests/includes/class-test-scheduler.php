@@ -687,64 +687,78 @@ class Test_Scheduler extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Test cleanup_remote_actors method.
+	 * The cleanup removes an actor that failed for too many days in a row and still fails,
+	 * and only its record: nobody asked for its comments and posts to be deleted.
 	 *
 	 * @covers ::cleanup_remote_actors
+	 * @covers ::refresh_remote_actor
 	 */
-	public function test_cleanup_remote_actors() {
-		// Mock actor metadata.
-		$activitypub_pre_http_get_remote_object_callback = function () {
-			return array(
-				'type'              => 'Person',
-				'name'              => 'Test User',
-				'preferredUsername' => 'test',
-				'id'                => 'https://example.com/users/test',
-				'url'               => 'https://example.com/@test',
-				'inbox'             => 'https://example.com/users/test/inbox',
-			);
-		};
-		\add_filter( 'activitypub_pre_http_get_remote_object', $activitypub_pre_http_get_remote_object_callback );
+	public function test_cleanup_remote_actors_removes_actor_at_the_limit() {
+		$uri      = 'https://example.com/author/unreachable';
+		$id       = $this->create_outdated_actor( $uri );
+		$below_id = $this->create_outdated_actor( 'https://example.com/author/below-the-limit' );
 
-		$actor = Remote_Actors::fetch_by_uri( 'https://example.com/users/test' );
-
-		for ( $i = 0; $i < 6; $i++ ) {
-			Remote_Actors::add_error( $actor->ID, 'Failed to fetch or parse metadata ' . $i );
+		for ( $i = 0; $i < Scheduler::REMOTE_ACTOR_ERROR_LIMIT; $i++ ) {
+			Remote_Actors::add_error( $id, 'Failed day ' . $i );
 		}
+		Remote_Actors::add_error( $below_id, 'Failed day 0' );
 
-		// Track scheduled events.
-		$scheduled_events        = array();
-		$schedule_event_callback = function ( $event ) use ( &$scheduled_events ) {
-			if ( 'activitypub_delete_remote_actor_interactions' === $event->hook ) {
-				$scheduled_events[] = array(
-					'hook' => $event->hook,
-					'args' => $event->args,
-					'time' => $event->timestamp,
-				);
-			}
-			return $event;
-		};
-		\add_filter( 'schedule_event', $schedule_event_callback );
-		$pre_get_remote_metadata_by_actor_callback = function () {
-			return new \WP_Error( 'no_actor', 'No actor found' );
-		};
-		\add_filter( 'pre_get_remote_metadata_by_actor', $pre_get_remote_metadata_by_actor_callback );
+		// Without an actor that answered within the last day, the problem may be on this side.
+		Scheduler::cleanup_remote_actors();
+		$this->assertInstanceOf( \WP_Post::class, \get_post( $id ), 'Nothing is removed while this site reaches nobody.' );
+		$this->assertSame( Scheduler::REMOTE_ACTOR_ERROR_LIMIT, Remote_Actors::count_errors( $id ), 'Nothing is tried either.' );
 
-		// Run the cleanup function.
+		$this->create_reached_actor();
+
+		// The server fails. The copy that is still stored must not hide that.
+		$filter = static function () {
+			return new \WP_Error( 'http_request_failed', 'Server error', array( 'status' => 500 ) );
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
 		Scheduler::cleanup_remote_actors();
 
-		// Verify that the event was scheduled with the actor URL as parameter.
-		$this->assertCount( 1, $scheduled_events, 'Should schedule 1 event' );
-		$this->assertEquals( 'activitypub_delete_remote_actor_interactions', $scheduled_events[0]['hook'], 'Should schedule the correct hook' );
-		$this->assertCount( 1, $scheduled_events[0]['args'], 'Should have 1 argument' );
-		$this->assertEquals( 'https://example.com/users/test', $scheduled_events[0]['args'][0], 'Should pass actor URL as parameter' );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $filter );
 
-		// Verify the actor was deleted.
-		$this->assertNull( \get_post( $actor->ID ), 'Actor should be deleted' );
+		$this->assertNull( \get_post( $id ), 'The actor at the limit is removed.' );
+		$this->assertInstanceOf( \WP_Post::class, \get_post( $below_id ), 'An actor below the limit stays.' );
+		$this->assertSame( 1, Remote_Actors::count_errors( $below_id ), 'An actor below the limit is not tried by the cleanup.' );
+		$this->assertFalse( \wp_next_scheduled( 'activitypub_delete_remote_actor_interactions', array( $id ) ), 'The comments stay.' );
+		$this->assertFalse( \wp_next_scheduled( 'activitypub_delete_remote_actor_posts', array( $id ) ), 'The posts stay.' );
+	}
 
-		// Clean up.
-		\remove_filter( 'activitypub_pre_http_get_remote_object', $activitypub_pre_http_get_remote_object_callback );
-		\remove_filter( 'pre_get_remote_metadata_by_actor', $pre_get_remote_metadata_by_actor_callback );
-		\remove_filter( 'schedule_event', $schedule_event_callback );
+	/**
+	 * An actor at the limit that answers again is kept and starts over.
+	 *
+	 * @covers ::cleanup_remote_actors
+	 * @covers ::refresh_remote_actor
+	 */
+	public function test_cleanup_remote_actors_keeps_actor_that_answers_again() {
+		$uri = 'https://example.com/author/back-again';
+		$id  = $this->create_outdated_actor( $uri );
+
+		for ( $i = 0; $i < Scheduler::REMOTE_ACTOR_ERROR_LIMIT; $i++ ) {
+			Remote_Actors::add_error( $id, 'Failed day ' . $i );
+		}
+		$this->create_reached_actor();
+
+		$filter = static function () use ( $uri ) {
+			return array(
+				'type'              => 'Person',
+				'id'                => $uri,
+				'inbox'             => $uri . '/inbox',
+				'preferredUsername' => 'refreshme',
+				'name'              => 'New Name',
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
+		Scheduler::cleanup_remote_actors();
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
+		$this->assertSame( 'New Name', \get_post( $id )->post_title );
+		$this->assertSame( 0, Remote_Actors::count_errors( $id ) );
 	}
 
 	/**
@@ -967,6 +981,25 @@ class Test_Scheduler extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Store an actor that answered just now, so the site counts as reaching other servers.
+	 *
+	 * @return int The actor post ID.
+	 */
+	private function create_reached_actor() {
+		$id = Remote_Actors::upsert(
+			array(
+				'type'              => 'Person',
+				'id'                => 'https://example.com/author/reached',
+				'inbox'             => 'https://example.com/author/reached/inbox',
+				'preferredUsername' => 'reached',
+			)
+		);
+		$this->assertNotWPError( $id );
+
+		return $id;
+	}
+
+	/**
 	 * Refreshing an outdated actor updates the cached record in place by its
 	 * post ID, without re-resolving it or creating a duplicate.
 	 *
@@ -1054,6 +1087,78 @@ class Test_Scheduler extends \WP_UnitTestCase {
 		$this->assertSame( $uri, \get_post( $id )->guid, 'The cached actor guid must be left unchanged.' );
 		$this->assertSame( 'Old Name', \get_post( $id )->post_title, 'A changed remote identity must not be applied to the cached actor.' );
 		$this->assertEmpty( Remote_Actors::get_outdated(), 'A skipped actor must be touched so it is not re-fetched on the next run.' );
+	}
+
+	/**
+	 * A failed fetch stores one error and moves the actor to the back of the queue. An
+	 * answer that only refuses the request stores nothing, the account exists.
+	 *
+	 * @dataProvider failed_fetch_provider
+	 * @covers ::update_remote_actors
+	 * @covers ::refresh_remote_actor
+	 *
+	 * @param array $data   The data of the fetch error.
+	 * @param int   $errors The number of errors stored afterwards.
+	 */
+	public function test_update_remote_actors_counts_failed_fetch( $data, $errors ) {
+		$id = $this->create_outdated_actor( 'https://example.com/author/failing' );
+
+		$filter = static function () use ( $data ) {
+			return new \WP_Error( 'http_request_failed', 'Failed', $data );
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
+		Scheduler::update_remote_actors();
+
+		$this->assertInstanceOf( \WP_Post::class, \get_post( $id ), 'The actor is kept.' );
+		$this->assertSame( $errors, Remote_Actors::count_errors( $id ) );
+		$this->assertEmpty( Remote_Actors::get_outdated(), 'The actor is not tried again in the same run or the next.' );
+
+		// The next run does not try it again, so the errors count days and not runs.
+		Scheduler::update_remote_actors();
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
+		$this->assertSame( $errors, Remote_Actors::count_errors( $id ) );
+	}
+
+	/**
+	 * Data provider for test_update_remote_actors_counts_failed_fetch.
+	 *
+	 * @return array[]
+	 */
+	public function failed_fetch_provider() {
+		return array(
+			'not found'    => array( array( 'status' => 404 ), 1 ),
+			'server error' => array( array( 'status' => 500 ), 1 ),
+			'too many'     => array( array( 'status' => 429 ), 1 ),
+			'no answer'    => array( array(), 1 ),
+			'unauthorized' => array( array( 'status' => 401 ), 0 ),
+			'forbidden'    => array( array( 'status' => 403 ), 0 ),
+		);
+	}
+
+	/**
+	 * An actor that is gone for good is deleted at once, with everything from it.
+	 *
+	 * @covers ::update_remote_actors
+	 * @covers ::refresh_remote_actor
+	 */
+	public function test_update_remote_actors_deletes_gone_actor() {
+		$id = $this->create_outdated_actor( 'https://example.com/author/gone' );
+
+		$filter = static function () {
+			return new \WP_Error( 'http_request_failed', 'Gone', array( 'status' => 410 ) );
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
+		Scheduler::update_remote_actors();
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
+		$this->assertNull( \get_post( $id ) );
+		$this->assertNotFalse( \wp_next_scheduled( 'activitypub_delete_remote_actor_interactions', array( $id ) ), 'The comments are deleted by the ID they are stored under.' );
+		$this->assertNotFalse( \wp_next_scheduled( 'activitypub_delete_remote_actor_posts', array( $id ) ), 'The posts are deleted by the ID they are stored under.' );
 	}
 
 	/**

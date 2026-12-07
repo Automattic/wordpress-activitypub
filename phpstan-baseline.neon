@@ -237,12 +237,6 @@ parameters:
 		-
 			message: '#^Call to function is_wp_error\(\) with non\-empty\-array\<mixed, mixed\> will always evaluate to false\.$#'
 			identifier: function.impossibleType
-			count: 2
-			path: includes/class-scheduler.php
-
-		-
-			message: '#^Call to function is_wp_error\(\) with non\-empty\-array\<mixed, mixed\> will always evaluate to false\.$#'
-			identifier: function.impossibleType
 			count: 1
 			path: includes/collection/class-followers.php
 

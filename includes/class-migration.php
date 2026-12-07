@@ -260,6 +260,11 @@ class Migration {
 			\delete_post_meta_by_key( '_activitypub_acct' );
 		}
 
+		if ( \version_compare( $version_from_db, 'unreleased', '<' ) ) {
+			// Errors of remote actors were stored with every try. They now count the failed days in a row.
+			\delete_post_meta_by_key( '_activitypub_errors' );
+		}
+
 		/*
 		 * Defer the flush to late in the `init` cycle (priority 20). Migration::init
 		 * runs at priority 1, which is earlier than most plugins register their
