@@ -441,9 +441,10 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 
 		$metadata = static function () use ( $actor_url ) {
 			return array(
-				'id'    => $actor_url,
-				'type'  => 'Person',
-				'inbox' => str_replace( '/users/', '/inbox/', $actor_url ),
+				'id'                => $actor_url,
+				'type'              => 'Person',
+				'preferredUsername' => 'follower',
+				'inbox'             => str_replace( '/users/', '/inbox/', $actor_url ),
 			);
 		};
 		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata );
@@ -581,10 +582,11 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 		// Mock HTTP requests for actor metadata.
 		$pre_get_remote_metadata_callback = function () use ( $actor_url ) {
 			return array(
-				'id'    => $actor_url,
-				'actor' => $actor_url,
-				'type'  => 'Person',
-				'inbox' => str_replace( '/users/', '/inbox/', $actor_url ),
+				'id'                => $actor_url,
+				'actor'             => $actor_url,
+				'type'              => 'Person',
+				'preferredUsername' => 'follower',
+				'inbox'             => str_replace( '/users/', '/inbox/', $actor_url ),
 			);
 		};
 		add_filter( 'pre_get_remote_metadata_by_actor', $pre_get_remote_metadata_callback );
@@ -1113,7 +1115,7 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 				'comment_approved'   => 1,
 			)
 		);
-		\add_comment_meta( $comment_id, 'source_url', $instrument_url );
+		\add_comment_meta( $comment_id, 'source_id', $instrument_url );
 
 		// Track outbox activities.
 		$outbox_activities               = array();
@@ -1195,6 +1197,47 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 		\wp_delete_comment( $comment_id, true );
 
 		$this->assertSame( array( $stored ), \get_post_meta( self::$post_id, '_activitypub_quoted_by', false ) );
+
+		\delete_post_meta( self::$post_id, '_activitypub_quoted_by' );
+	}
+
+	/**
+	 * Test that deleting a quote comment finds its instrument by the ID, not by the web URL.
+	 *
+	 * @covers ::handle_quote_delete
+	 */
+	public function test_delete_quote_comment_uses_source_id() {
+		$instrument_id = 'https://mastodon.example/users/alice/statuses/123';
+		$other_id      = 'https://other.example/users/bob/statuses/456';
+
+		\add_post_meta( self::$post_id, '_activitypub_quoted_by', $instrument_id );
+		\add_post_meta( self::$post_id, '_activitypub_quoted_by', $other_id );
+
+		$comment_id = \wp_insert_comment(
+			array(
+				'comment_post_ID'    => self::$post_id,
+				'comment_author'     => 'Alice',
+				'comment_author_url' => 'https://mastodon.example/users/alice',
+				'comment_content'    => 'Quote comment content',
+				'comment_type'       => 'quote',
+				'comment_approved'   => 1,
+			)
+		);
+		\add_comment_meta( $comment_id, 'source_id', $instrument_id );
+		\add_comment_meta( $comment_id, 'source_url', $other_id );
+
+		$instruments = array();
+		$callback    = function ( $deleted_id, $post_id, $instrument ) use ( &$instruments ) {
+			$instruments[] = $instrument;
+		};
+		\add_action( 'activitypub_quote_comment_deleted', $callback, 10, 3 );
+
+		\wp_delete_comment( $comment_id, true );
+
+		\remove_action( 'activitypub_quote_comment_deleted', $callback );
+
+		$this->assertSame( array( $instrument_id ), $instruments );
+		$this->assertSame( array( $other_id ), \get_post_meta( self::$post_id, '_activitypub_quoted_by', false ) );
 
 		\delete_post_meta( self::$post_id, '_activitypub_quoted_by' );
 	}

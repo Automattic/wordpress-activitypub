@@ -10,6 +10,7 @@ namespace Activitypub\Collection;
 use Activitypub\Emoji;
 use Activitypub\Sanitize;
 
+use function Activitypub\date_to_timestamp;
 use function Activitypub\get_id_hash;
 use function Activitypub\get_stored_id_forms;
 use function Activitypub\is_same_actor;
@@ -17,6 +18,7 @@ use function Activitypub\is_same_host;
 use function Activitypub\object_to_id;
 use function Activitypub\object_to_uri;
 use function Activitypub\process_remote_media;
+use function Activitypub\string_or_empty;
 
 /**
  * Remote Posts collection.
@@ -66,7 +68,12 @@ class Remote_Posts {
 	 */
 	public static function add( $activity, $recipients ) {
 		$recipients      = (array) $recipients;
-		$activity_object = $activity['object'];
+		$activity_object = $activity['object'] ?? null;
+
+		$valid = self::check_object_id( $activity_object );
+		if ( \is_wp_error( $valid ) ) {
+			return $valid;
+		}
 
 		$existing = self::get_by_guid( $activity_object['id'] );
 		// If post exists, call update instead.
@@ -178,27 +185,30 @@ class Remote_Posts {
 	public static function update( $activity, $recipients ) {
 		$recipients = (array) $recipients;
 
+		$valid = self::check_object_id( $activity['object'] ?? null );
+		if ( \is_wp_error( $valid ) ) {
+			return $valid;
+		}
+
 		$post = self::get_by_guid( $activity['object']['id'] );
 		if ( \is_wp_error( $post ) ) {
 			return $post;
 		}
 
 		/*
-		 * Only the post's author may update it. When the activity carries an actor (every
-		 * signature-verified inbound activity does), compare it against the remote actor
+		 * Only the post's author may update it. Compare the actor against the remote actor
 		 * stored when the post was first cached (its guid is the actor URI), so a remote
 		 * server cannot overwrite another host's cached post by sending an Update whose
 		 * object.id points at a post it does not own. The actor must be used here, not the
 		 * payload's attributedTo, because only the actor is bound to the HTTP signature.
+		 * An activity without an actor owns nothing, like in add().
 		 */
-		if ( isset( $activity['actor'] ) ) {
-			if ( ! Remote_Actors::has_uri( (int) \get_post_meta( $post->ID, '_activitypub_remote_actor_id', true ), $activity['actor'] ) ) {
-				return new \WP_Error(
-					'activitypub_update_forbidden',
-					\__( 'Update failed: the actor does not own this post.', 'activitypub' ),
-					array( 'status' => 403 )
-				);
-			}
+		if ( ! Remote_Actors::has_uri( (int) \get_post_meta( $post->ID, '_activitypub_remote_actor_id', true ), $activity['actor'] ?? '' ) ) {
+			return new \WP_Error(
+				'activitypub_update_forbidden',
+				\__( 'Update failed: the actor does not own this post.', 'activitypub' ),
+				array( 'status' => 403 )
+			);
 		}
 
 		$post_array       = self::activity_to_post( $activity['object'] );
@@ -261,9 +271,9 @@ class Remote_Posts {
 		}
 
 		foreach ( $tags as $tag ) {
-			if ( isset( $tag['type'] ) && 'Hashtag' === $tag['type'] && isset( $tag['name'] ) ) {
+			if ( isset( $tag['type'] ) && 'Hashtag' === $tag['type'] ) {
 				// Strip # prefix, trim whitespace, and sanitize.
-				$normalized = \trim( \ltrim( $tag['name'], '#' ) );
+				$normalized = \trim( \ltrim( string_or_empty( $tag['name'] ?? null ), '#' ) );
 				$normalized = \wp_strip_all_tags( $normalized );
 
 				if ( ! empty( $normalized ) ) {
@@ -322,6 +332,27 @@ class Remote_Posts {
 	}
 
 	/**
+	 * Check the id a post is stored under.
+	 *
+	 * A post is stored under its id, and other servers decide the types in their documents.
+	 *
+	 * @param array|null $activity_object The object of the activity.
+	 *
+	 * @return true|\WP_Error True when the id is a string, otherwise an error.
+	 */
+	private static function check_object_id( $activity_object ) {
+		if ( \is_string( $activity_object['id'] ?? null ) ) {
+			return true;
+		}
+
+		return new \WP_Error(
+			'activitypub_invalid_object_id',
+			\__( 'The object id must be a string.', 'activitypub' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	/**
 	 * Convert an activity to a post array.
 	 *
 	 * @param array $activity The activity array.
@@ -333,7 +364,8 @@ class Remote_Posts {
 			return new \WP_Error( 'invalid_activity', \__( 'Invalid activity format', 'activitypub' ) );
 		}
 
-		$gm_date = \gmdate( 'Y-m-d H:i:s', \strtotime( $activity['published'] ?? 'now' ) );
+		$published = date_to_timestamp( $activity['published'] ?? null );
+		$gm_date   = \gmdate( 'Y-m-d H:i:s', $published ? $published : \time() );
 
 		// Sanitize content and remove hashtags.
 		$content = isset( $activity['content'] ) ? Sanitize::content( $activity['content'] ) : '';
@@ -351,7 +383,7 @@ class Remote_Posts {
 		 * reason.
 		 */
 		return array(
-			'post_title'    => \is_string( $activity['name'] ?? null ) ? \wp_slash( \wp_strip_all_tags( $activity['name'] ) ) : '',
+			'post_title'    => \wp_slash( \wp_strip_all_tags( string_or_empty( $activity['name'] ?? null ) ) ),
 			'post_content'  => \wp_slash( $content ),
 			'post_excerpt'  => \wp_slash( \is_string( $activity['summary'] ?? null ) ? \wp_strip_all_tags( $activity['summary'] ) : \wp_trim_words( $content, 55 ) ),
 			'post_status'   => 'publish',
@@ -374,7 +406,7 @@ class Remote_Posts {
 	 */
 	private static function add_taxonomies( $post_id, $activity_object ) {
 		// Save Object Type as Taxonomy item.
-		\wp_set_post_terms( $post_id, array( $activity_object['type'] ), 'ap_object_type' );
+		\wp_set_post_terms( $post_id, array( string_or_empty( $activity_object['type'] ?? null ) ), 'ap_object_type' );
 
 		// Save the Hashtags as Taxonomy items.
 		$tags = self::extract_hashtags( $activity_object['tag'] ?? array() );
@@ -441,11 +473,11 @@ class Remote_Posts {
 			if ( empty( $url ) || ! \is_string( $url ) ) {
 				continue;
 			}
-			$mime_type = \is_string( $attachment['mediaType'] ?? null ) ? \strtolower( $attachment['mediaType'] ) : '';
+			$mime_type = \strtolower( string_or_empty( $attachment['mediaType'] ?? null ) );
 
 			if ( '' === $mime_type ) {
 				// Without a media type, only the object type can mark audio or video.
-				$type = \is_string( $attachment['type'] ?? null ) ? \strtolower( $attachment['type'] ) : 'image';
+				$type = \strtolower( string_or_empty( $attachment['type'] ?? null ) );
 				$type = \in_array( $type, array( 'audio', 'video' ), true ) ? $type : 'image';
 			} elseif ( \str_starts_with( $mime_type, 'video/' ) ) {
 				$type = 'video';
@@ -473,7 +505,7 @@ class Remote_Posts {
 			$attachments[] = array(
 				'url'  => $url,
 				// Descriptions are plain text; HTML attribute escaping happens when building the image.
-				'alt'  => \is_string( $attachment['name'] ?? null ) ? \wp_check_invalid_utf8( $attachment['name'] ) : '',
+				'alt'  => \wp_check_invalid_utf8( string_or_empty( $attachment['name'] ?? null ) ),
 				'type' => $type,
 			);
 			$index         = \count( $attachments ) - 1;

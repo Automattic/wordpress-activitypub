@@ -91,6 +91,11 @@ class Blocks {
 		// Before do_blocks() at 9.
 		\add_filter( 'the_content', array( Emoji::class, 'remove_blocks_in_tags' ), 8 );
 
+		foreach ( array( 'reply', 'quote', 'emoji', 'image', 'audio', 'video' ) as $remote_block ) {
+			// Late, after the callbacks that rebuild these blocks for federation.
+			\add_filter( 'render_block_activitypub/' . $remote_block, __NAMESPACE__ . '\encode_shortcode_brackets', 20 );
+		}
+
 		\add_action( 'activitypub_before_get_content', array( self::class, 'add_post_transformation_callbacks' ) );
 		\add_filter( 'activitypub_the_content', array( self::class, 'remove_post_transformation_callbacks' ) );
 	}
@@ -594,7 +599,8 @@ class Blocks {
 			array(
 				'id'                  => \wp_unique_id( 'activitypub-' . $endpoint . '-block-' ),
 				'data-wp-interactive' => $store_name,
-				'data-wp-context'     => \wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ),
+				// Core runs the content's shortcodes in attributes too; the browser decodes the attribute before reading the JSON.
+				'data-wp-context'     => encode_shortcode_brackets( \wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ) ),
 			)
 		);
 
@@ -613,6 +619,8 @@ class Blocks {
 					'total'        => $data['total'],
 					'per_page'     => $_per_page,
 					'nav_label'    => $nav_label,
+					'items'        => $prepared_items,
+					'namespace'    => $store_name,
 				)
 			);
 			?>
@@ -711,6 +719,19 @@ class Blocks {
 		if ( isset( $attrs['alt'] ) && ( ! $processor->next_tag( array( 'tag_name' => 'IMG' ) ) || ! $processor->get_attribute( 'src' ) ) ) {
 			// Comment sanitization removes img attributes; retain them in the block instead.
 			$content = \sprintf( '<img src="%s" alt="%s" loading="lazy" style="max-width:100%%;height:auto" />', \esc_url( \htmlspecialchars( $url, ENT_QUOTES, 'UTF-8', true ) ), \esc_attr( $attrs['alt'] ) );
+		}
+
+		/*
+		 * An img that sanitization kept, on a site that allows images in comments, still has the
+		 * size the remote server gave it. Comments are also shown where no stylesheet limits
+		 * images, as in the comments list of the admin, so the image carries the limit itself.
+		 */
+		if ( $comment_id ) {
+			$processor = new \WP_HTML_Tag_Processor( $content );
+			if ( $processor->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
+				$processor->set_attribute( 'style', 'max-width:100%;height:auto' );
+				$content = $processor->get_updated_html();
+			}
 		}
 
 		// Get entity ID from context, comment images are cached per comment.
@@ -1145,6 +1166,8 @@ class Blocks {
 			'total'           => 0,
 			'per_page'        => 10,
 			'nav_label'       => \__( 'Actor navigation', 'activitypub' ),
+			'items'           => array(),
+			'namespace'       => '',
 		);
 
 		$args = \wp_parse_args( $args, $defaults );
@@ -1152,24 +1175,29 @@ class Blocks {
 		// Sanitize numeric values, ensuring per_page is at least 1 to avoid division by zero.
 		$args['total']    = \absint( $args['total'] );
 		$args['per_page'] = \max( 1, \absint( $args['per_page'] ) );
-		?>
 
-		<div class="activitypub-actor-list-container">
-			<ul class="activitypub-actor-list">
-				<template data-wp-each="context.items">
-					<li class="activitypub-actor-item">
-						<a href="#"
+		/*
+		 * One item, as the template for the browser or, with its data, as rendered on the server.
+		 * The server renders the items itself (`data-wp-each-child`), so the names from other
+		 * servers are encoded like other remote text before the content's shortcodes run.
+		 */
+		$render_item = static function ( $item = null ) use ( $args ) {
+			$icon = (string) object_to_uri( $item['icon'] ?? null );
+			?>
+					<li class="activitypub-actor-item"<?php echo $item ? ' data-wp-each-child="' . \esc_attr( $args['namespace'] . '::context.items' ) . '"' : ''; ?>>
+						<a href="<?php echo $item ? \esc_url( $item['url'] ) : '#'; ?>"
 							data-wp-bind--href="context.item.url"
 							class="activitypub-actor-link"
 							target="_blank"
 							rel="external noreferrer noopener"
+							<?php echo $item ? 'title="' . \esc_attr( $item['handle'] ) . '"' : ''; ?>
 							data-wp-bind--title="context.item.handle">
 
 							<?php if ( $args['show_avatars'] ) : ?>
 							<img
 								data-wp-bind--src="context.item.icon.url"
 								data-wp-on--error="callbacks.setDefaultAvatar"
-								src=""
+								src="<?php echo $item ? \esc_url( $icon ) : ''; ?>"
 								alt=""
 								class="activitypub-actor-avatar"
 								width="48"
@@ -1178,8 +1206,8 @@ class Blocks {
 							<?php endif; ?>
 
 							<div class="activitypub-actor-info">
-								<span class="activitypub-actor-name" data-wp-text="context.item.name"></span>
-								<span class="activitypub-actor-handle" data-wp-text="context.item.handle"></span>
+								<span class="activitypub-actor-name" data-wp-text="context.item.name"><?php echo $item ? \esc_html( $item['name'] ) : ''; ?></span>
+								<span class="activitypub-actor-handle" data-wp-text="context.item.handle"><?php echo $item ? \esc_html( $item['handle'] ) : ''; ?></span>
 							</div>
 
 							<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" class="external-link-icon" aria-hidden="true" focusable="false" fill="currentColor">
@@ -1187,7 +1215,23 @@ class Blocks {
 							</svg>
 						</a>
 					</li>
+			<?php
+		};
+		?>
+
+		<div class="activitypub-actor-list-container">
+			<ul class="activitypub-actor-list">
+				<template data-wp-each="context.items">
+					<?php $render_item(); ?>
 				</template>
+				<?php
+				\ob_start();
+				// The items need the store to be recognized by the browser.
+				foreach ( $args['namespace'] ? $args['items'] : array() as $item ) {
+					$render_item( $item );
+				}
+				echo encode_shortcode_brackets( \ob_get_clean() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in $render_item().
+				?>
 			</ul>
 
 			<?php if ( $args['show_pagination'] && $args['total'] > $args['per_page'] ) : ?>
@@ -1247,8 +1291,9 @@ class Blocks {
 		$data['post_content'] = \rtrim( \implode( PHP_EOL, $blocks ), PHP_EOL );
 
 		// Add reply block if it's a reply.
-		if ( ! empty( $post['object']['inReplyTo'] ) ) {
-			$reply_block          = \sprintf( '<!-- wp:activitypub/reply {"url":"%1$s","embedPost":true} /-->' . PHP_EOL, \esc_url( $post['object']['inReplyTo'] ) );
+		$in_reply_to = string_or_empty( $post['object']['inReplyTo'] ?? null );
+		if ( $in_reply_to ) {
+			$reply_block          = \sprintf( '<!-- wp:activitypub/reply {"url":"%1$s","embedPost":true} /-->' . PHP_EOL, \esc_url( $in_reply_to ) );
 			$data['post_content'] = $reply_block . $data['post_content'];
 		}
 
@@ -1353,13 +1398,14 @@ class Blocks {
 		}
 
 		// Get webfinger identifier.
-		$webfinger = '';
-		if ( ! empty( $author['webfinger'] ) ) {
-			$webfinger = \str_replace( 'acct:', '', $author['webfinger'] );
-		} elseif ( ! empty( $author['preferredUsername'] ) && ! empty( $author['url'] ) ) {
+		$webfinger = string_or_empty( $author['webfinger'] ?? null );
+		$username  = string_or_empty( $author['preferredUsername'] ?? null );
+		if ( $webfinger ) {
+			$webfinger = \str_replace( 'acct:', '', $webfinger );
+		} elseif ( $username && ! empty( $author['url'] ) ) {
 			// Construct webfinger-style identifier from username and domain.
-			$domain    = \wp_parse_url( $author['url'], PHP_URL_HOST );
-			$webfinger = '@' . $author['preferredUsername'] . '@' . $domain;
+			$domain    = \wp_parse_url( (string) object_to_uri( $author['url'] ), PHP_URL_HOST );
+			$webfinger = '@' . $username . '@' . $domain;
 		}
 
 		if ( ! $webfinger ) {

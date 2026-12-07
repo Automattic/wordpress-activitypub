@@ -7,6 +7,7 @@
 
 namespace Activitypub\Tests\OAuth;
 
+use Activitypub\Http;
 use Activitypub\OAuth\Client;
 use Activitypub\OAuth\Scope;
 use Activitypub\OAuth\Token;
@@ -1031,6 +1032,104 @@ class Test_Client extends \WP_UnitTestCase {
 		$this->assertEquals( 'https://example.com/cimd-client', $metadata['client_id'] );
 		$this->assertEquals( 'CIMD Name', $metadata['client_name'] );
 		$this->assertEquals( array( 'https://example.com/cimd-callback' ), $metadata['redirect_uris'] );
+	}
+
+	/**
+	 * The client metadata document is fetched with a size limit, because its name and redirect URIs are stored.
+	 *
+	 * @covers ::fetch_client_metadata
+	 */
+	public function test_fetch_client_metadata_limits_the_response_size() {
+		$limit   = null;
+		$resolve = static function () {
+			return array(
+				'ipv4' => array( '93.184.216.34' ),
+				'ipv6' => array(),
+			);
+		};
+		$capture = static function ( $pre, $args ) use ( &$limit ) {
+			$limit = $args['limit_response_size'] ?? null;
+
+			return array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => '{"client_id":"https://app.example/client.json"}',
+			);
+		};
+
+		$method = new \ReflectionMethod( Client::class, 'fetch_client_metadata' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		\add_filter( 'activitypub_pre_resolve_public_host', $resolve );
+		\add_filter( 'pre_http_request', $capture, 10, 2 );
+		$metadata = $method->invoke( null, 'https://app.example/client.json' );
+		\remove_filter( 'pre_http_request', $capture, 10 );
+		\remove_filter( 'activitypub_pre_resolve_public_host', $resolve );
+
+		$this->assertSame( Http::SMALL_RESPONSE_SIZE, $limit );
+		$this->assertSame( 'https://app.example/client.json', $metadata['client_id'] );
+	}
+
+	/**
+	 * Data provider for client ids that storage would change.
+	 *
+	 * @return array[]
+	 */
+	public function changed_by_storage_provider() {
+		return array(
+			'percent-encoded octet' => array( 'https://app.example/app%41.json' ),
+			'backslash'             => array( 'https://app.example/app\.json' ),
+		);
+	}
+
+	/**
+	 * A client id that would be stored differently is not registered.
+	 *
+	 * The id is stored unslashed and through sanitize_text_field(), which removes percent-encoded
+	 * octets, so a lookup for the requested id would not find it, and another id would.
+	 *
+	 * @dataProvider changed_by_storage_provider
+	 * @covers ::discover_and_register
+	 *
+	 * @param string $client_id The requested client id.
+	 */
+	public function test_discover_refuses_an_id_that_would_be_stored_differently( $client_id ) {
+		$resolve = static function () {
+			return array(
+				'ipv4' => array( '93.184.216.34' ),
+				'ipv6' => array(),
+			);
+		};
+		$respond = static function () use ( $client_id ) {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+				'body'     => \wp_json_encode(
+					array(
+						'client_id'     => $client_id,
+						'client_name'   => 'App',
+						'redirect_uris' => array( 'https://app.example/callback' ),
+					)
+				),
+			);
+		};
+
+		$method = new \ReflectionMethod( Client::class, 'discover_and_register' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		\add_filter( 'activitypub_pre_resolve_public_host', $resolve );
+		\add_filter( 'pre_http_request', $respond );
+		$result = $method->invoke( null, $client_id );
+		\remove_filter( 'pre_http_request', $respond );
+		\remove_filter( 'activitypub_pre_resolve_public_host', $resolve );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_client_id_mismatch', $result->get_error_code() );
+		$this->assertWPError( Client::get( 'https://app.example/app.json' ), 'No client is stored under the shortened id.' );
 	}
 
 	/**

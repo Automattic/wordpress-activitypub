@@ -105,6 +105,9 @@ $content = Blocks::add_directions(
 	)
 );
 
+// Mark the button as a web action (https://indieweb.org/webactions).
+$content = sprintf( '<indie-action do="follow" with="%s">%s</indie-action>', esc_url( $actor->get_url() ), $content );
+
 $header_image = $actor->get_image();
 $has_header   = ! empty( $header_image['url'] ) && str_contains( $attributes['className'] ?? '', 'is-style-profile' );
 

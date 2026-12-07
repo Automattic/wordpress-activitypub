@@ -99,8 +99,8 @@ class Actors_Inbox_Controller extends Actors_Controller {
 							'required'          => true,
 							'sanitize_callback' => 'sanitize_html_class',
 							'validate_callback' => static function ( $param ) {
-								// Reject values that sanitize to empty so dynamic hook names always have a suffix.
-								return '' !== \sanitize_html_class( (string) $param );
+								// Reject values that are not text or sanitize to empty, so dynamic hook names always have a suffix.
+								return \is_string( $param ) && '' !== \sanitize_html_class( $param );
 							},
 						),
 						'object'  => array(

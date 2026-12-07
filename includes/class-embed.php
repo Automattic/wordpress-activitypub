@@ -77,54 +77,60 @@ class Embed {
 		}
 
 		// The display name, the handle, and the address as the last resort.
-		$author_name = $author['name'] ?? '';
+		$username    = string_or_empty( $author['preferredUsername'] ?? '' );
+		$author_name = string_or_empty( $author['name'] ?? '' );
 		if ( '' === $author_name ) {
-			$author_name = $author['preferredUsername'] ?? $author_url;
+			$author_name = $username ?: $author_url;
 		}
 
-		// Create Webfinger where not found.
-		if ( empty( $author['webfinger'] ) ) {
-			if ( ! empty( $author['preferredUsername'] ) && ! empty( $author['url'] ) ) {
-				// Construct webfinger-style identifier from username and domain.
-				$domain              = \wp_parse_url( object_to_uri( $author['url'] ), PHP_URL_HOST );
-				$author['webfinger'] = '@' . $author['preferredUsername'] . '@' . $domain;
-			} else {
-				// Fallback to URL.
-				$author['webfinger'] = $author_url;
-			}
+		$webfinger = string_or_empty( $author['webfinger'] ?? '' );
+		if ( '' === $webfinger ) {
+			$domain = \wp_parse_url( object_to_uri( $author['url'] ?? '' ) ?? '', PHP_URL_HOST );
+			// Construct webfinger-style identifier from username and domain, or fall back to the URL.
+			$webfinger = $username && $domain ? '@' . $username . '@' . $domain : $author_url;
 		}
 
-		$title = $is_actor ? '' : ( $activity_object['name'] ?? '' );
+		$title = $is_actor ? '' : string_or_empty( $activity_object['name'] ?? '' );
 		// An actor's bio is its `summary`, a post's text its `content`.
-		$content   = ( $is_actor ? $activity_object['summary'] ?? '' : $activity_object['content'] ?? '' );
-		$published = isset( $activity_object['published'] ) ? \gmdate( \get_option( 'date_format' ) . ', ' . \get_option( 'time_format' ), \strtotime( $activity_object['published'] ) ) : '';
+		$content   = string_or_empty( $is_actor ? $activity_object['summary'] ?? '' : $activity_object['content'] ?? '' );
+		$timestamp = date_to_timestamp( $activity_object['published'] ?? null );
+		$published = $timestamp ? \gmdate( \get_option( 'date_format' ) . ', ' . \get_option( 'time_format' ), $timestamp ) : '';
 		$boosts    = isset( $activity_object['shares']['totalItems'] ) ? (int) $activity_object['shares']['totalItems'] : null;
 		$favorites = isset( $activity_object['likes']['totalItems'] ) ? (int) $activity_object['likes']['totalItems'] : null;
 
 		$audio  = null;
 		$images = array();
 		$video  = null;
-		if ( isset( $activity_object['image']['url'] ) ) {
+		$image  = object_to_uri( $activity_object['image'] ?? null );
+		if ( $image ) {
 			$images = array(
 				array(
-					'type' => 'Image',
-					'url'  => $activity_object['image']['url'],
-					'name' => $activity_object['image']['name'] ?? '',
+					'url'  => $image,
+					'name' => string_or_empty( $activity_object['image']['name'] ?? '' ),
 				),
 			);
-		} elseif ( isset( $activity_object['attachment'] ) ) {
+		} elseif ( \is_array( $activity_object['attachment'] ?? null ) ) {
 			foreach ( $activity_object['attachment'] as $attachment ) {
-				$type = isset( $attachment['mediaType'] ) ? \strtok( $attachment['mediaType'], '/' ) : \strtolower( $attachment['type'] );
+				$item = array(
+					'url'  => object_to_uri( $attachment['url'] ?? '' ),
+					'name' => string_or_empty( $attachment['name'] ?? '' ),
+				);
+				if ( ! $item['url'] ) {
+					continue;
+				}
+
+				$media_type = string_or_empty( $attachment['mediaType'] ?? '' );
+				$type       = $media_type ? \strtok( $media_type, '/' ) : \strtolower( string_or_empty( $attachment['type'] ?? '' ) );
 
 				switch ( $type ) {
 					case 'image':
-						$images[] = $attachment;
+						$images[] = $item;
 						break;
 					case 'video':
-						$video = $attachment;
+						$video = $item;
 						break 2;
 					case 'audio':
-						$audio = $attachment;
+						$audio = $item;
 						break 2;
 				}
 			}
@@ -146,9 +152,9 @@ class Embed {
 				'images'      => $images,
 				'published'   => $published,
 				'title'       => $title,
-				'url'         => $activity_object['id'],
+				'url'         => (string) object_to_id( $activity_object ),
 				'video'       => $video,
-				'webfinger'   => $author['webfinger'],
+				'webfinger'   => $webfinger,
 			)
 		);
 

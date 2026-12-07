@@ -265,9 +265,10 @@ class Test_Announce extends \WP_UnitTestCase {
 		$fetch        = function ( $pre, $url_or_object ) use ( $activity_url ) {
 			if ( 'https://example.com/user' === $url_or_object ) {
 				return array(
-					'id'    => 'https://example.com/user',
-					'type'  => 'Person',
-					'inbox' => 'https://example.com/user/inbox',
+					'id'                => 'https://example.com/user',
+					'type'              => 'Person',
+					'preferredUsername' => 'user',
+					'inbox'             => 'https://example.com/user/inbox',
 				);
 			}
 
@@ -315,9 +316,10 @@ class Test_Announce extends \WP_UnitTestCase {
 		$fetch        = function ( $pre, $url_or_object ) use ( $activity_url ) {
 			if ( 'https://example.com/user' === $url_or_object ) {
 				return array(
-					'id'    => 'https://example.com/user',
-					'type'  => 'Person',
-					'inbox' => 'https://example.com/user/inbox',
+					'id'                => 'https://example.com/user',
+					'type'              => 'Person',
+					'preferredUsername' => 'user',
+					'inbox'             => 'https://example.com/user/inbox',
 				);
 			}
 
@@ -912,5 +914,60 @@ class Test_Announce extends \WP_UnitTestCase {
 		$this->assertInstanceOf( 'WP_Comment', $result[0] );
 
 		\remove_action( 'activitypub_handled_announce', array( $handled_action, 'action' ) );
+	}
+
+	/**
+	 * An announced activity is handed on only with a string id, and with its actor read as an id, like at the inbox.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_relays_only_values_of_the_expected_type() {
+		$activity_url = 'https://example.com/activities/types-1';
+		$documents    = array(
+			array(
+				'id'     => array( $activity_url ),
+				'type'   => 'Like',
+				'actor'  => 'https://example.com/user',
+				'object' => $this->post_permalink,
+			),
+			array(
+				'id'     => $activity_url,
+				'type'   => 'Like',
+				'actor'  => array(
+					'id'   => 'https://example.com/user',
+					'type' => 'Person',
+				),
+				'object' => $this->post_permalink,
+			),
+		);
+
+		$actors = array();
+		$inbox  = static function ( $data ) use ( &$actors ) {
+			$actors[] = $data['actor'];
+		};
+		\add_action( 'activitypub_inbox', $inbox );
+
+		foreach ( $documents as $document ) {
+			$fetch = static function ( $pre, $url_or_object ) use ( $activity_url, $document ) {
+				return $activity_url === $url_or_object ? $document : $pre;
+			};
+			\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+
+			$announce = array(
+				'actor'  => 'https://booster.example/user',
+				'type'   => 'Announce',
+				'id'     => 'https://booster.example/a/types',
+				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'object' => $activity_url,
+			);
+			Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+
+			\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+		}
+
+		\remove_action( 'activitypub_inbox', $inbox );
+
+		// Only the second document is handed on, with the actor as its id.
+		$this->assertSame( array( 'https://example.com/user' ), $actors );
 	}
 }

@@ -8,10 +8,13 @@
 namespace Activitypub\WP_Admin\Import;
 
 use Activitypub\Attachments;
+use Activitypub\Collection\Remote_Posts;
 use Activitypub\Sanitize;
 
+use function Activitypub\date_to_timestamp;
 use function Activitypub\get_id_hash;
 use function Activitypub\is_activity_public;
+use function Activitypub\string_or_empty;
 
 /**
  * Mastodon importer class.
@@ -223,58 +226,74 @@ class Mastodon {
 		\WP_Filesystem();
 
 		global $wp_filesystem;
-		$import_folder = $wp_filesystem->wp_content_dir() . 'import/';
-		self::$archive = $import_folder . \basename( \basename( $file, '.txt' ), '.zip' );
 
-		// Clean up working directory.
-		if ( $wp_filesystem->is_dir( self::$archive ) ) {
-			$wp_filesystem->delete( self::$archive, true );
+		// A working directory of its own, outside the web root, so nothing from the archive can be requested.
+		$working_dir   = \trailingslashit( \get_temp_dir() ) . 'activitypub-import-' . \wp_generate_password( 12, false );
+		self::$archive = $working_dir;
+
+		// Local media may only be read from this archive.
+		$only_archive = static function () use ( $working_dir ) {
+			return array( \realpath( $working_dir ) );
+		};
+		\add_filter( 'activitypub_allowed_import_directories', $only_archive );
+
+		try {
+			// Only the web server's user may read the working directory.
+			$wp_filesystem->mkdir( $working_dir, 0700 );
+
+			// Unzip package to working directory.
+			$unzipped = \unzip_file( $file, $working_dir );
+			if ( \is_wp_error( $unzipped ) ) {
+				echo '<p><strong>' . \esc_html( $error_message ) . '</strong><br />';
+				echo \esc_html( $unzipped->get_error_message() ) . '</p>';
+				return;
+			}
+
+			self::maybe_unwrap_archive();
+
+			if ( ! $wp_filesystem->exists( self::$archive . '/outbox.json' ) ) {
+				echo '<p><strong>' . \esc_html( $error_message ) . '</strong><br />';
+				echo \esc_html__( 'The archive does not contain an Outbox file, please try again.', 'activitypub' ) . '</p>';
+				return;
+			}
+
+			self::$outbox = \json_decode( $wp_filesystem->get_contents( self::$archive . '/outbox.json' ), true );
+
+			\wp_suspend_cache_invalidation();
+			\wp_defer_term_counting( true );
+			\wp_defer_comment_counting( true );
+
+			/**
+			 * Fires when the Mastodon import starts.
+			 */
+			\do_action( 'import_start' );
+
+			$result = self::import_posts();
+
+			\wp_suspend_cache_invalidation( false );
+			\wp_defer_term_counting( false );
+			\wp_defer_comment_counting( false );
+
+			\wp_import_cleanup( (string) self::$import_id );
+
+			if ( \is_wp_error( $result ) ) {
+				echo '<p><strong>' . \esc_html( $error_message ) . '</strong><br />';
+				echo \esc_html( $result->get_error_message() ) . '</p>';
+			} else {
+				echo '<p>';
+				/* translators: Home URL */
+				\printf( \wp_kses_post( \__( 'All done. <a href="%s">Have fun!</a>', 'activitypub' ) ), \esc_url( \admin_url() ) );
+				echo '</p>';
+			}
+
+			/**
+			 * Fires when the Mastodon import ends.
+			 */
+			\do_action( 'import_end' );
+		} finally {
+			\remove_filter( 'activitypub_allowed_import_directories', $only_archive );
+			$wp_filesystem->delete( $working_dir, true );
 		}
-
-		// Unzip package to working directory.
-		\unzip_file( $file, self::$archive );
-		self::maybe_unwrap_archive();
-
-		if ( ! $wp_filesystem->exists( self::$archive . '/outbox.json' ) ) {
-			echo '<p><strong>' . \esc_html( $error_message ) . '</strong><br />';
-			echo \esc_html__( 'The archive does not contain an Outbox file, please try again.', 'activitypub' ) . '</p>';
-			return;
-		}
-
-		self::$outbox = \json_decode( $wp_filesystem->get_contents( self::$archive . '/outbox.json' ), true );
-
-		\wp_suspend_cache_invalidation();
-		\wp_defer_term_counting( true );
-		\wp_defer_comment_counting( true );
-
-		/**
-		 * Fires when the Mastodon import starts.
-		 */
-		\do_action( 'import_start' );
-
-		$result = self::import_posts();
-
-		\wp_suspend_cache_invalidation( false );
-		\wp_defer_term_counting( false );
-		\wp_defer_comment_counting( false );
-
-		$wp_filesystem->delete( $import_folder, true );
-		\wp_import_cleanup( (string) self::$import_id );
-
-		if ( \is_wp_error( $result ) ) {
-			echo '<p><strong>' . \esc_html( $error_message ) . '</strong><br />';
-			echo \esc_html( $result->get_error_message() ) . '</p>';
-		} else {
-			echo '<p>';
-			/* translators: Home URL */
-			\printf( \wp_kses_post( \__( 'All done. <a href="%s">Have fun!</a>', 'activitypub' ) ), \esc_url( \admin_url() ) );
-			echo '</p>';
-		}
-
-		/**
-		 * Fires when the Mastodon import ends.
-		 */
-		\do_action( 'import_end' );
 	}
 
 	/**
@@ -295,9 +314,9 @@ class Mastodon {
 		$posts_to_import = array();
 		$self_replies    = array();
 
-		foreach ( self::$outbox['orderedItems'] as $post ) {
-			// Skip boosts.
-			if ( 'Announce' === $post['type'] ) {
+		foreach ( (array) ( self::$outbox['orderedItems'] ?? array() ) as $post ) {
+			// Skip boosts, and posts without an id to map their replies by.
+			if ( ! \is_array( $post ) || 'Announce' === ( $post['type'] ?? '' ) || ! \is_string( $post['object']['id'] ?? null ) ) {
 				continue;
 			}
 
@@ -337,7 +356,7 @@ class Mastodon {
 		\usort(
 			$self_replies,
 			static function ( $a, $b ) {
-				return \strtotime( $a['published'] ) <=> \strtotime( $b['published'] );
+				return date_to_timestamp( $a['published'] ?? null ) <=> date_to_timestamp( $b['published'] ?? null );
 			}
 		);
 
@@ -389,7 +408,10 @@ class Mastodon {
 	 * @return bool True if replying to own post.
 	 */
 	private static function is_self_reply( $post ) {
-		if ( empty( $post['object']['inReplyTo'] ) ) {
+		$in_reply_to = string_or_empty( $post['object']['inReplyTo'] ?? null );
+		$actor       = string_or_empty( $post['actor'] ?? null );
+
+		if ( ! $in_reply_to || ! $actor ) {
 			return false;
 		}
 
@@ -403,7 +425,7 @@ class Mastodon {
 		 * Adding a trailing slash ensures we don't match partial usernames
 		 * (e.g., "example" shouldn't match "example2").
 		 */
-		return \str_starts_with( $post['object']['inReplyTo'], \rtrim( $post['actor'], '/' ) . '/' );
+		return \str_starts_with( $in_reply_to, \rtrim( $actor, '/' ) . '/' );
 	}
 
 	/**
@@ -424,25 +446,19 @@ class Mastodon {
 		 * for this request and `wp_insert_post()` would otherwise store whatever the archive
 		 * contained; these posts are published publicly, so they are the wider exposure.
 		 */
+		$published = date_to_timestamp( $post['published'] ?? null );
+		$gm_date   = \gmdate( 'Y-m-d H:i:s', $published ? $published : \time() );
 		$post_data = array(
-			'post_author'  => self::$author,
-			'post_date'    => $post['published'],
+			'post_author'   => self::$author,
+			'post_date'     => \get_date_from_gmt( $gm_date ),
+			'post_date_gmt' => $gm_date,
 			// Slashed like the federated path: wp_insert_post() unslashes what it is given.
-			'post_excerpt' => \wp_slash( \is_string( $post['object']['summary'] ?? null ) ? \wp_strip_all_tags( $post['object']['summary'] ) : '' ),
-			'post_content' => \wp_slash( Sanitize::content( $post['object']['content'] ?? '' ) ),
-			'post_status'  => 'publish',
-			'post_type'    => 'post',
-			'meta_input'   => array( '_source_id' => $post['object']['id'] ),
-			'tags_input'   => \array_map(
-				static function ( $tag ) {
-					if ( 'Hashtag' === $tag['type'] ) {
-						return \ltrim( $tag['name'], '#' );
-					}
-
-					return '';
-				},
-				$post['object']['tag'] ?? array()
-			),
+			'post_excerpt'  => \wp_slash( \wp_strip_all_tags( string_or_empty( $post['object']['summary'] ?? null ) ) ),
+			'post_content'  => \wp_slash( Sanitize::content( $post['object']['content'] ?? '' ) ),
+			'post_status'   => 'publish',
+			'post_type'     => 'post',
+			'meta_input'    => array( '_source_id' => $post['object']['id'] ),
+			'tags_input'    => Remote_Posts::extract_hashtags( $post['object']['tag'] ?? array() ),
 		);
 
 		/**
@@ -500,7 +516,7 @@ class Mastodon {
 		\set_post_format( $post_id, 'status' );
 
 		// Process attachments if enabled.
-		if ( self::$fetch_attachments && ! empty( $post['object']['attachment'] ) ) {
+		if ( self::$fetch_attachments && ! empty( $post['object']['attachment'] ) && \is_array( $post['object']['attachment'] ) ) {
 			// Prepend archive path to attachment URLs for local files.
 			$attachments = \array_map( array( self::class, 'prepend_archive_path' ), $post['object']['attachment'] );
 
@@ -603,6 +619,8 @@ class Mastodon {
 			return false;
 		}
 
+		$published    = date_to_timestamp( $post['published'] ?? null );
+		$gm_date      = \gmdate( 'Y-m-d H:i:s', $published ? $published : \time() );
 		$comment_data = array(
 			'comment_post_ID'  => $parent_post_id,
 			'comment_parent'   => $parent_comment_id,
@@ -620,7 +638,8 @@ class Mastodon {
 			 */
 			// Slashed like the federated path: wp_insert_comment() unslashes what it is given.
 			'comment_content'  => \wp_slash( Sanitize::comment_content( $post['object']['content'] ?? '' ) ),
-			'comment_date'     => $post['published'],
+			'comment_date'     => \get_date_from_gmt( $gm_date ),
+			'comment_date_gmt' => $gm_date,
 			'user_id'          => self::$author,
 			'comment_approved' => 1,
 		);
@@ -700,8 +719,10 @@ class Mastodon {
 	 * @return array The attachment array with updated URL.
 	 */
 	private static function prepend_archive_path( $attachment ) {
-		if ( ! empty( $attachment['url'] ) && ! \preg_match( '#^https?://#i', $attachment['url'] ) ) {
-			$attachment['url'] = self::$archive . $attachment['url'];
+		$url = string_or_empty( $attachment['url'] ?? null );
+
+		if ( $url && ! \preg_match( '#^https?://#i', $url ) ) {
+			$attachment['url'] = self::$archive . $url;
 		}
 
 		return $attachment;

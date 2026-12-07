@@ -14,7 +14,6 @@ Prefer reading project files and `docs/` over relying on training data for WordP
 ## Common Pitfalls
 
 - **PHP 7.4 compatibility.** CI tests against PHP 7.4. No named arguments, no union types, no `match` (PHP 8.0+).
-- **Never edit WordPress core files.** Only modify plugin code.
 - **Pre-commit hooks modify files.** If the hook changed files, stage and commit again — do not assume the first commit succeeded.
 - **`remove_all_filters('pre_http_request')` is forbidden in tests.** The pre-commit hook blocks this. Use targeted filter removal.
 - **Changelog entries are end-user friendly and end with punctuation.** Users see these in the WordPress update screen. Describe what changed from their perspective — no jargon, class names, or method names.
@@ -27,6 +26,7 @@ Prefer reading project files and `docs/` over relying on training data for WordP
 - **Identify with `object_to_id()`, link with `object_to_uri()`.** Anything that stores, looks up, compares or fetches an object or an actor uses `object_to_id()`, which returns only the `id` (a `Link` or `Mention` gives its `href`). `object_to_uri()` returns the file of an `Image`, `Audio`, `Video` or `Document` and otherwise falls back to `url`, so it is only for links: icons, avatars, emoji, attachments, `source_url`, profile links. `is_same_host()`, `is_same_actor()` and the signature checks in `Rest\Verification` compare by `object_to_id()`, so a check and the code after it must read the same form.
 - **Check the multisite path for every new piece of stored data.** A network shares users and user meta across all sites; posts, comments and options are per site. Data that belongs to one site (tokens, per-site settings or state of a user) is stored as a user option (`update_user_option()`, key with the site's table prefix), not as plain user meta. Lookups by key and reads use the prefixed key (`$wpdb->get_blog_prefix()`), because `get_user_option()` falls back to the key without the prefix. Sites can also share the user tables without multisite (`CUSTOM_USER_META_TABLE`); treat that like multisite. A migration runs once per site, so a migration of shared data must also be safe on the second site. Run the tests for such changes with `WP_MULTISITE=1` too; CI has a multisite PHPUnit job. See `OAuth\Token::get_token_key()`.
 - **Scheduled cron handlers must be idempotent if they have user-visible side effects** (emails, external API calls, push notifications). WP-Cron can re-enter the same callback via concurrent workers, plugin deactivate→reactivate (which re-runs `register_schedules()`), `wp cron event run`, and traffic spikes that fire overlapping loopback requests. Claim the unit of work atomically — `add_option( $key, $value, '', false )` only succeeds when the row doesn't yet exist, which makes it a race-safe sentinel — *before* the side effect runs, not after. See `Activitypub\Scheduler\Statistics::send_monthly_email()` for the canonical pattern.
+- **An inbox reads the activity from the JSON body.** `Rest\Server::request_parameter_order()` sets where a value of a POST request in the plugin's namespace may come from: `JSON` (the body), `POST` (form fields), `URL`. The query string (`GET` in core) is left out, so `?type=Create` is never read. `URL` means the matched parts of the route, such as the `user_id` in `/actors/5/inbox`, not the query string. `$request->get_param( 'type' )` in the inbox controllers therefore returns the `type` of the body, after the route's `sanitize_callback` (`sanitize_html_class()`, which keeps only letters, digits, `_` and `-`). Core writes sanitized values back into their source, so `get_json_params()` returns the same value. Code that decides on a request before the controllers run (`Server::validate_requests()`) reads and normalizes a value the way the controller does (`camel_to_snake_case()` for the hook name), so both agree on what arrived. Form fields stay in the order because the OAuth endpoints in the same namespace take form posts. Before acting on a claim that a value can be passed "in the URL", check this order first.
 
 ## PHP Conventions
 
@@ -43,20 +43,6 @@ Prefer reading project files and `docs/` over relying on training data for WordP
 **Read `tests/README.md` and the `test` skill before writing or changing tests.** It covers test utilities, data factories, and detailed patterns.
 
 **One test file per source file.** Tests mirror the file they test: `includes/rest/class-seek-controller.php` → `tests/phpunit/tests/includes/rest/class-test-seek-controller.php`. Add tests to that file; never create a test file that spans several source files. The pre-commit hook enforces this.
-
-## Documentation Index
-
-```
-docs/development-environment.md  — wp-env setup, prerequisites, troubleshooting
-docs/php-coding-standards.md     — full WordPress coding standards reference
-docs/php-class-structure.md      — complete directory and class organization
-docs/code-linting.md             — linting configuration and rules
-docs/pull-request.md             — PR workflow details
-docs/release-process.md          — release workflow and versioning
-tests/README.md                  — test file layout, utilities, data factories, writing patterns
-src/app/README.md                — admin React app: target architecture for new screens
-FEDERATION.md                    — implemented FEPs, supported standards, compatibility
-```
 
 ## Skills and Agents
 

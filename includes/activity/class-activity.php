@@ -12,6 +12,8 @@ namespace Activitypub\Activity;
 use Activitypub\Activity\Extended_Object\Event;
 use Activitypub\Activity\Extended_Object\Place;
 
+use function Activitypub\string_or_empty;
+
 /**
  * \Activitypub\Activity\Activity implements the common
  * attributes of an Activity.
@@ -215,7 +217,7 @@ class Activity extends Base_Object {
 
 		// Check if `$object` is a URL and use it to generate an ID then.
 		if ( \is_string( $object ) && \filter_var( $object, FILTER_VALIDATE_URL ) && ! $this->get_id() ) {
-			$this->set( 'id', $object . '#activity-' . \strtolower( $this->get_type() ) . '-' . \time() );
+			$this->set( 'id', $object . '#activity-' . \strtolower( string_or_empty( $this->get_type() ) ) . '-' . \time() );
 
 			return;
 		}
@@ -240,6 +242,7 @@ class Activity extends Base_Object {
 			$this->set( 'updated', $object->get_updated() );
 		}
 
+		// For activities this site builds. Received activities always come with an actor.
 		if ( $object->get_attributed_to() && ! $this->get_actor() ) {
 			$this->set( 'actor', $object->get_attributed_to() );
 		}
@@ -252,7 +255,7 @@ class Activity extends Base_Object {
 			$this->set( 'interaction_policy', $object->get_interaction_policy() );
 		}
 
-		if ( $object->get_id() && ! $this->get_id() ) {
+		if ( string_or_empty( $object->get_id() ) && ! $this->get_id() ) {
 			$id = \strtok( $object->get_id(), '#' );
 			if ( $object->get_updated() ) {
 				$updated = $object->get_updated();
@@ -261,7 +264,7 @@ class Activity extends Base_Object {
 			} else {
 				$updated = \time();
 			}
-			$this->set( 'id', $id . '#activity-' . \strtolower( $this->get_type() ) . '-' . $updated );
+			$this->set( 'id', $id . '#activity-' . \strtolower( string_or_empty( $this->get_type() ) ) . '-' . $updated );
 		}
 	}
 

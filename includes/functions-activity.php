@@ -271,7 +271,7 @@ function object_to_uri( $data ) {
  * this returns only the `id`, so an object is stored, looked up and compared by its identity.
  * A string is already an ID, and a Link or Mention refers to an object by its `href`.
  *
- * @since unreleased
+ * @since 9.5.0
  *
  * @param mixed $data The ActivityPub object, an array of it, or its ID.
  *
@@ -292,6 +292,39 @@ function object_to_id( $data ) {
 	}
 
 	return \is_string( $data['id'] ?? null ) ? $data['id'] : null;
+}
+
+/**
+ * Get a text value.
+ *
+ * Other servers decide the types in their documents, so only a string is read as text.
+ *
+ * @since unreleased
+ *
+ * @param mixed $value The value, as other servers send it.
+ *
+ * @return string The value, or an empty string when it is not a string.
+ */
+function string_or_empty( $value ) {
+	return \is_string( $value ) ? $value : '';
+}
+
+/**
+ * Get the Unix timestamp of a date.
+ *
+ * Other servers decide the types in their documents, so only a string is read as a date.
+ *
+ * @since unreleased
+ *
+ * @param mixed $date The date, as other servers send it.
+ *
+ * @return int|false The timestamp, or false when the date is not a string, cannot be read or is not after 1970.
+ */
+function date_to_timestamp( $date ) {
+	$timestamp = \is_string( $date ) ? \strtotime( $date ) : false;
+
+	// A date before 1970 is no post date, and one before year 0 is not a date WordPress accepts.
+	return 0 < $timestamp ? $timestamp : false;
 }
 
 /**
@@ -574,6 +607,19 @@ function is_actor( $data ) {
 	$types = \apply_filters( 'activitypub_actor_types', Actor::TYPES );
 
 	return _is_type_of( $data, $types );
+}
+
+/**
+ * Check whether an actor's preferredUsername can be used as the local part of a handle.
+ *
+ * @since 9.5.0
+ *
+ * @param mixed $username The actor's preferredUsername.
+ * @return bool Whether the entire value matches the username pattern.
+ */
+function is_valid_preferred_username( $username ) {
+	// Percent escapes belong to acct: URIs. An actor supplies its username as plain text.
+	return \is_string( $username ) && ! \str_contains( $username, '%' ) && \preg_match( '/\A' . ACTIVITYPUB_USERNAME_LOCAL_PART_REGEXP . '\z/u', $username );
 }
 
 /**

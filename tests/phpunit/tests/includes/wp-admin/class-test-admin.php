@@ -213,6 +213,49 @@ class Test_Admin extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * On multisite, a bulk action only acts on members of the site.
+	 *
+	 * Adding a capability writes the capabilities of the current site, which makes the user a member.
+	 *
+	 * @covers ::handle_bulk_request
+	 * @covers ::process_capability_removal
+	 */
+	public function test_bulk_action_only_acts_on_site_members() {
+		if ( ! \is_multisite() ) {
+			$this->markTestSkipped( 'Only multisite has users that are not members of the site.' );
+		}
+
+		$admin_id   = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$member_id  = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		$outside_id = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		\remove_user_from_blog( $outside_id, \get_current_blog_id() );
+		\wp_set_current_user( $admin_id );
+
+		$_REQUEST['_wpnonce'] = \wp_create_nonce( 'bulk-users' );
+
+		Admin::handle_bulk_request( 'users.php', 'add_activitypub_cap', array( $member_id, $outside_id ) );
+
+		unset( $_REQUEST['_wpnonce'] );
+
+		$this->assertTrue( \user_can( $member_id, 'activitypub' ), 'A member is enabled.' );
+		$this->assertFalse( \is_user_member_of_blog( $outside_id ), 'A user of the network does not become a member.' );
+		$this->assertFalse( \user_can( $outside_id, 'activitypub' ) );
+
+		// A removal sent with that user's ID does not delete an actor the site never had.
+		Admin::process_capability_removal( array( $outside_id ), array( $outside_id ), 'users.php' );
+
+		$deletes = \get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'any',
+				'fields'      => 'ids',
+				'author'      => $outside_id,
+			)
+		);
+		$this->assertSame( array(), $deletes, 'No Delete is queued for a user who is not a member.' );
+	}
+
+	/**
 	 * A bulk action sent from the users screen runs in the request that carries its nonce.
 	 *
 	 * Replays users.php: the list form sends `_wpnonce` and `_wp_http_referer`. For an action

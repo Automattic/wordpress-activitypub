@@ -139,12 +139,6 @@ parameters:
 			path: includes/class-migration.php
 
 		-
-			message: '#^If condition is always false\.$#'
-			identifier: if.alwaysFalse
-			count: 1
-			path: includes/class-options.php
-
-		-
 			message: '#^Strict comparison using \=\=\= between false and false will always evaluate to true\.$#'
 			identifier: identical.alwaysTrue
 			count: 1
@@ -247,12 +241,6 @@ parameters:
 			path: includes/class-scheduler.php
 
 		-
-			message: '#^Unable to resolve the template type TUrl in call to function wp_http_validate_url$#'
-			identifier: argument.templateType
-			count: 1
-			path: includes/class-search.php
-
-		-
 			message: '#^Call to function is_wp_error\(\) with non\-empty\-array\<mixed, mixed\> will always evaluate to false\.$#'
 			identifier: function.impossibleType
 			count: 1
@@ -267,12 +255,6 @@ parameters:
 		-
 			message: '#^Expression on left side of \?\? is not nullable\.$#'
 			identifier: nullCoalesce.expr
-			count: 1
-			path: includes/collection/class-inbox.php
-
-		-
-			message: '#^If condition is always false\.$#'
-			identifier: if.alwaysFalse
 			count: 1
 			path: includes/collection/class-inbox.php
 
@@ -403,7 +385,7 @@ parameters:
 			path: includes/oauth/class-token.php
 
 		-
-			message: '#^Call to function is_wp_error\(\) with array\{id\: mixed, type\: ''OrderedCollection'', totalItems\: int\<0, max\>, orderedItems\: mixed, ''@context''\: mixed\} will always evaluate to false\.$#'
+			message: '#^Call to function is_wp_error\(\) with array\{.+\} will always evaluate to false\.$#'
 			identifier: function.impossibleType
 			count: 1
 			path: includes/rest/class-moderators-controller.php
@@ -425,12 +407,6 @@ parameters:
 			identifier: method.childReturnType
 			count: 1
 			path: includes/rest/class-outbox-controller.php
-
-		-
-			message: '#^Left side of && is always false\.$#'
-			identifier: booleanAnd.leftAlwaysFalse
-			count: 1
-			path: includes/rest/class-server.php
 
 		-
 			message: '#^Method Activitypub\\Rest\\OAuth\\Token_Controller\:\:handle_authorization_code_grant\(\) never returns WP_Error so it can be removed from the return type\.$#'
@@ -517,12 +493,6 @@ parameters:
 			path: includes/transformer/class-term.php
 
 		-
-			message: '#^Right side of && is always false\.$#'
-			identifier: booleanAnd.rightAlwaysFalse
-			count: 1
-			path: includes/wp-admin/class-settings-fields.php
-
-		-
 			message: '#^Static property Activitypub\\WP_Admin\\Import\\Starter_Kit\:\:\$blog_user_filter_callback \(callable\(\)\: mixed\) does not accept null\.$#'
 			identifier: assign.propertyType
 			count: 1
@@ -539,12 +509,6 @@ parameters:
 			identifier: assign.propertyType
 			count: 1
 			path: includes/wp-admin/import/class-starter-kit.php
-
-		-
-			message: '#^Parameter \#1 \$user_id of static method Activitypub\\Collection\\Followers\:\:count\(\) expects int, string given\.$#'
-			identifier: argument.type
-			count: 1
-			path: integration/class-enable-mastodon-apps.php
 
 		-
 			message: '#^Parameter \#1 \$user_id of static method Activitypub\\Integration\\Enable_Mastodon_Apps\:\:maybe_map_user_to_blog\(\) expects int, string given\.$#'

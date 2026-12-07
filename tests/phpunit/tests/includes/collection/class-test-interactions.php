@@ -16,6 +16,7 @@ use Activitypub\Tests\Uri_Test_Cases;
 
 use function Activitypub\get_id_hash;
 use function Activitypub\object_id_to_comment;
+use function Activitypub\url_to_commentid;
 
 /**
  * Test class for Activitypub Interactions.
@@ -693,6 +694,58 @@ class Test_Interactions extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A comment is found by its ID only, never by its link.
+	 *
+	 * @covers ::get_by_id
+	 * @covers \Activitypub\Comment::url_to_commentid
+	 */
+	public function test_lookup_only_by_id() {
+		$other_id = 'https://other.example/users/bob/statuses/1';
+		$other    = \wp_insert_comment(
+			array(
+				'comment_post_ID' => self::$post_id,
+				'comment_content' => 'Other',
+				'comment_meta'    => array(
+					'protocol'  => 'activitypub',
+					'source_id' => $other_id,
+				),
+			)
+		);
+
+		$without_id = 'https://legacy.example/@carol/1';
+		\wp_insert_comment(
+			array(
+				'comment_post_ID' => self::$post_id,
+				'comment_content' => 'Legacy',
+				'comment_meta'    => array(
+					'protocol'   => 'activitypub',
+					'source_url' => $without_id,
+				),
+			)
+		);
+
+		$object                  = $this->create_test_object( 'https://example.com/users/test/statuses/' . \wp_rand() );
+		$object['object']['url'] = $other_id;
+		$comment_id              = Interactions::add_comment( $object );
+
+		$this->assertIsInt( $comment_id );
+		$this->assertSame( $other_id, \get_comment_meta( $comment_id, 'source_url', true ), 'The link is kept as it is.' );
+
+		// The URL of this comment is the ID of a comment from another server, and does not find this comment.
+		$this->assertSame( $other, url_to_commentid( $other_id ) );
+		$this->assertSame( array( (string) $other ), \wp_list_pluck( Interactions::get_by_id( $other_id ), 'comment_ID' ) );
+
+		// A comment is not found by its link, even on its own host or when it is stored without an ID.
+		$object                      = $this->create_test_object( 'https://example.com/users/test/statuses/' . \wp_rand() );
+		$object['object']['url']     = 'https://example.com/@test/' . \wp_rand();
+		$object['object']['content'] = 'Same host';
+		$this->assertIsInt( Interactions::add_comment( $object ) );
+		$this->assertNull( url_to_commentid( $object['object']['url'] ) );
+		$this->assertNull( url_to_commentid( $without_id ) );
+		$this->assertSame( array(), Interactions::get_by_id( $without_id ) );
+	}
+
+	/**
 	 * Test that remote comment content is sanitized independently of the current user.
 	 *
 	 * `wp_new_comment()` only applies kses when the request installed the
@@ -878,14 +931,12 @@ class Test_Interactions extends \WP_UnitTestCase {
 		$this->assertIsArray( $interactions );
 		$this->assertEquals( $comment->comment_ID, $interactions[0]->comment_ID );
 
-		$comment      = object_id_to_comment( $id );
-		$interactions = Interactions::get_by_id( $url );
-		$this->assertIsArray( $interactions );
-		$this->assertEquals( $comment->comment_ID, $interactions[0]->comment_ID );
+		// The link does not identify the interaction.
+		$this->assertSame( array(), Interactions::get_by_id( $url ) );
 	}
 
 	/**
-	 * Test that get_by_id only finds the exact ID or URL.
+	 * Test that get_by_id only finds the exact ID.
 	 *
 	 * @covers ::get_by_id
 	 * @dataProvider lookalike_uri_provider
@@ -1412,45 +1463,88 @@ class Test_Interactions extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Test that incoming likes and reposts are not collected when disabled.
+	 * Remote replies, quotes and reactions are only stored while they are allowed.
 	 *
+	 * The setting is turned off the way `ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS` turns it
+	 * off, see Options::maybe_disable_interactions(). The type is spelled the way it arrived.
+	 *
+	 * @dataProvider remote_interaction_provider
+	 * @covers ::add_comment
 	 * @covers ::add_reaction
+	 *
+	 * @param string $kind    The kind of interaction: reply, quote or the activity type of a reaction.
+	 * @param string $setting The setting that allows it.
 	 */
-	public function test_no_likes_reposts_when_disabled() {
-		\update_option( 'activitypub_allow_likes', false );
+	public function test_remote_interaction_is_only_stored_while_allowed( $kind, $setting ) {
+		$object_id = \sprintf( 'https://example.com/%s/%s', \rawurlencode( $kind ), \uniqid() );
 
-		$activity = array(
-			'id'     => 'https://example.com/activity/1',
-			'type'   => 'Like',
-			'actor'  => 'https://example.com/actor/1',
-			'object' => 'https://example.com/post/1',
-		);
+		if ( 'reply' === $kind || 'quote' === $kind ) {
+			$activity = $this->create_test_object( $object_id );
 
-		$result = Interactions::add_reaction( $activity );
-		$this->assertFalse( $result, 'Likes and reposts should not be collected when disabled.' );
+			if ( 'quote' === $kind ) {
+				unset( $activity['object']['inReplyTo'] );
+				$activity['object']['quote'] = self::$post_permalink;
+			}
 
-		\delete_option( 'activitypub_allow_likes' );
+			$store = array( Interactions::class, 'add_comment' );
+		} else {
+			$activity = array(
+				'id'     => $object_id,
+				'type'   => $kind,
+				'actor'  => self::$user_url,
+				'object' => self::$post_permalink,
+			);
+
+			$store = array( Interactions::class, 'add_reaction' );
+		}
+
+		$filter = "pre_option_activitypub_allow_{$setting}";
+		$off    = static function () {
+			return '0';
+		};
+		\add_filter( $filter, $off );
+		$result = \call_user_func( $store, $activity );
+		\remove_filter( $filter, $off );
+
+		$this->assertFalse( $result, 'Nothing is stored while the setting is off.' );
+		$this->assertEmpty( Interactions::get_by_id( $object_id ), 'No comment exists for the interaction.' );
+
+		$this->assertIsInt( \call_user_func( $store, $activity ), 'The interaction is stored while the setting is on.' );
 	}
 
 	/**
-	 * Test that incoming reposts are not collected when disabled.
+	 * Data provider for test_remote_interaction_is_only_stored_while_allowed.
 	 *
-	 * @covers ::add_reaction
+	 * @return array[]
 	 */
-	public function test_no_reposts_when_disabled() {
-		\update_option( 'activitypub_allow_reposts', false );
-
-		$activity = array(
-			'id'     => 'https://example.com/activity/2',
-			'type'   => 'Announce',
-			'actor'  => 'https://example.com/actor/2',
-			'object' => 'https://example.com/post/1',
+	public function remote_interaction_provider() {
+		return array(
+			'reply'               => array( 'reply', 'replies' ),
+			'quote'               => array( 'quote', 'replies' ),
+			'Like'                => array( 'Like', 'likes' ),
+			'like, lowercase'     => array( 'like', 'likes' ),
+			'Announce'            => array( 'Announce', 'reposts' ),
+			'announce, lowercase' => array( 'announce', 'reposts' ),
 		);
+	}
 
-		$result = Interactions::add_reaction( $activity );
-		$this->assertFalse( $result, 'Reposts should not be collected when disabled.' );
+	/**
+	 * A reply by a local user is stored while remote replies are not, that is how it is sent.
+	 *
+	 * @covers ::add_comment
+	 */
+	public function test_local_reply_is_stored_while_remote_replies_are_off() {
+		$activity = $this->create_test_object( 'https://example.com/local-reply' );
 
-		\delete_option( 'activitypub_allow_reposts' );
+		$off = static function () {
+			return '0';
+		};
+		\add_filter( 'pre_option_activitypub_allow_replies', $off );
+		$result = Interactions::add_comment( $activity, self::$user_id );
+		\remove_filter( 'pre_option_activitypub_allow_replies', $off );
+
+		$this->assertIsInt( $result );
+		$this->assertSame( (string) self::$user_id, \get_comment( $result )->user_id );
 	}
 
 	/**
@@ -1684,6 +1778,72 @@ class Test_Interactions extends \WP_UnitTestCase {
 		$this->assertEquals( 'quote', $comment->comment_type, 'Comment type should be set to quote' );
 
 		\remove_filter( 'pre_get_remote_metadata_by_actor', array( $this, 'mock_actor_metadata' ), 10 );
+	}
+
+	/**
+	 * A reply to a quote is not stored while quotes are only shown with the reactions and comments are threaded.
+	 *
+	 * The comment list would count the reply and never show it. Once quotes are shown as
+	 * comments, as the quotes-as-comments snippet does, replies to them are stored again.
+	 * A reply by a local user is always stored, that is how it is sent.
+	 *
+	 * @covers ::add_comment
+	 */
+	public function test_add_comment_refuses_a_reply_to_a_reaction() {
+		$quote = self::factory()->comment->create(
+			array(
+				'comment_post_ID' => self::$post_id,
+				'comment_type'    => 'quote',
+				'comment_meta'    => array(
+					'protocol'  => 'activitypub',
+					'source_id' => 'https://example.com/note/quote',
+				),
+			)
+		);
+		$reply = static function ( $id ) {
+			return array(
+				'type'   => 'Create',
+				'actor'  => 'https://example.com/users/testuser',
+				'object' => array(
+					'type'      => 'Note',
+					'id'        => $id,
+					'content'   => \sprintf( '<p>A reply to the quote, %s.</p>', \basename( $id ) ),
+					'inReplyTo' => 'https://example.com/note/quote',
+				),
+			);
+		};
+
+		\add_filter( 'pre_get_remote_metadata_by_actor', array( $this, 'mock_actor_metadata' ), 10, 2 );
+
+		$this->assertFalse( Interactions::add_comment( $reply( 'https://example.com/note/reply-1' ) ) );
+		$this->assertEmpty( \get_comments( array( 'parent' => $quote ) ), 'The reply must not be stored.' );
+
+		$local = Interactions::add_comment( $reply( 'https://example.com/note/reply-2' ), self::$user_id );
+		$this->assertSame( $quote, (int) \get_comment( $local )->comment_parent, 'A local reply is stored.' );
+
+		// What the quotes-as-comments snippet does.
+		$show_quotes = static function ( $query ) {
+			if ( ! empty( $query->query_vars['type__not_in'] ) && \is_array( $query->query_vars['type__not_in'] ) ) {
+				$query->query_vars['type__not_in'] = \array_values( \array_diff( $query->query_vars['type__not_in'], array( 'quote' ) ) );
+			}
+		};
+		\add_action( 'pre_get_comments', $show_quotes, 20 );
+		$shown = Interactions::add_comment( $reply( 'https://example.com/note/reply-3' ) );
+		\remove_action( 'pre_get_comments', $show_quotes, 20 );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', array( $this, 'mock_actor_metadata' ), 10 );
+
+		$this->assertSame( $quote, (int) \get_comment( $shown )->comment_parent, 'A reply to a quote that is shown as a comment is stored.' );
+
+		// Without threads the reply is listed on its own, so it is stored.
+		$threaded = \get_option( 'thread_comments' );
+		\update_option( 'thread_comments', '0' );
+		\add_filter( 'pre_get_remote_metadata_by_actor', array( $this, 'mock_actor_metadata' ), 10, 2 );
+		$flat = Interactions::add_comment( $reply( 'https://example.com/note/reply-4' ) );
+		\remove_filter( 'pre_get_remote_metadata_by_actor', array( $this, 'mock_actor_metadata' ), 10 );
+		\update_option( 'thread_comments', $threaded );
+
+		$this->assertSame( $quote, (int) \get_comment( $flat )->comment_parent, 'Without threads a reply to a quote is stored.' );
 	}
 
 	/**
@@ -2740,5 +2900,41 @@ class Test_Interactions extends \WP_UnitTestCase {
 		);
 		$this->assertIsInt( $comment_id );
 		$this->assertSame( get_id_hash( $uri ), \get_comment_meta( $comment_id, '_activitypub_source_id_hash', true ) );
+	}
+
+	/**
+	 * A `published` that is not a string is read like a missing one.
+	 *
+	 * @covers ::activity_to_comment
+	 */
+	public function test_activity_to_comment_ignores_published_of_wrong_type() {
+		$actor_url = 'https://example.com/users/tester';
+		$activity  = array(
+			'type'   => 'Create',
+			'actor'  => $actor_url,
+			'object' => array(
+				'content'   => 'Test comment content',
+				'id'        => 'https://example.com/activities/published',
+				'published' => array( 'x' ),
+			),
+		);
+
+		$filter = $this->webfinger_answer( 'acct:tester@example.com', $actor_url );
+		\add_filter( 'pre_http_request', $filter );
+
+		$comment_data = Interactions::activity_to_comment( $activity );
+
+		\remove_filter( 'pre_http_request', $filter );
+
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $comment_data['comment_date_gmt'] ) );
+
+		// The date of the activity is used when the one of its object cannot be read.
+		$activity['published'] = '2024-01-01T00:00:00Z';
+
+		\add_filter( 'pre_http_request', $filter );
+		$comment_data = Interactions::activity_to_comment( $activity );
+		\remove_filter( 'pre_http_request', $filter );
+
+		$this->assertSame( '2024-01-01 00:00:00', $comment_data['comment_date_gmt'] );
 	}
 }

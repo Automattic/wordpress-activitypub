@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Posts from other servers saved by versions before 9.3.0 are now escaped the same way as newer ones.

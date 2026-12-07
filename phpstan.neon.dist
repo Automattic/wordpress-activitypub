@@ -23,6 +23,9 @@ parameters:
 		# The WordPress stub omits the supported tag-name string shorthand.
 		- tests/phpstan/stubs/html-tag-processor.stub
 	treatPhpDocTypesAsCertain: false
+	# A site sets this in wp-config.php; `includes/constants.php` only holds the default.
+	dynamicConstantNames:
+		- ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS
 	# Keep the baseline in sync when findings are fixed, rather than hiding regressions.
 	reportUnmatchedIgnoredErrors: true
 	ignoreErrors:

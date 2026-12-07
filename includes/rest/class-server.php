@@ -10,6 +10,7 @@ namespace Activitypub\Rest;
 use Activitypub\Moderation;
 use Activitypub\Signature;
 
+use function Activitypub\camel_to_snake_case;
 use function Activitypub\maybe_set_no_store;
 use function Activitypub\object_to_id;
 use function Activitypub\use_authorized_fetch;
@@ -104,16 +105,21 @@ class Server {
 			return $response;
 		}
 
-		$params = $request->get_json_params();
+		// A user's own post to the outbox is not incoming; every other route is checked, however it is spelled.
+		if ( \WP_REST_Server::CREATABLE !== $request->get_method() || \str_ends_with( $route, '/outbox' ) ) {
+			return $response;
+		}
 
-		// Type is required for ActivityPub requests, so it fail later in the process.
-		if ( ! isset( $params['type'] ) ) {
+		// The type is read the way the inbox controllers read it, so the check sees what they dispatch.
+		$type = $request->get_param( 'type' );
+
+		if ( ! \is_string( $type ) ) {
 			return $response;
 		}
 
 		if (
 			ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS &&
-			\in_array( $params['type'], array( 'Create', 'Like', 'Announce' ), true )
+			\in_array( camel_to_snake_case( $type ), array( 'create', 'like', 'announce' ), true )
 		) {
 			return new \WP_Error(
 				'activitypub_server_does_not_accept_incoming_interactions',
@@ -213,7 +219,7 @@ class Server {
 	 * the activity. A site that turns off incoming interactions refuses those with a `202`
 	 * of its own, see validate_requests().
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return \WP_REST_Response The response.
 	 */

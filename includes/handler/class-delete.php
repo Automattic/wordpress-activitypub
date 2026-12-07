@@ -407,7 +407,7 @@ class Delete {
 	/**
 	 * Delete a post from the Posts collection.
 	 *
-	 * @since unreleased Added the `$post` parameter.
+	 * @since 9.5.0 Added the `$post` parameter.
 	 *
 	 * @param array                   $activity The delete activity.
 	 * @param \WP_Post|\WP_Error|null $post     Optional. The reader post of the object, if already looked up. Default null.
@@ -465,7 +465,7 @@ class Delete {
 	 *
 	 * @since 8.2.0 The `$force_signature` parameter is now respected.
 	 * @since 9.4.0 Limited to POST deliveries to an inbox route.
-	 * @since unreleased Keeps the request of a Delete of an object.
+	 * @since 9.5.0 Keeps the request of a Delete of an object.
 	 *
 	 * @param bool             $defer           Whether to defer signature verification.
 	 * @param \WP_REST_Request $request         The request object.
@@ -511,7 +511,7 @@ class Delete {
 	/**
 	 * Check whether the actor that signed the Delete owns all the objects.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param array $activity  The Delete activity.
 	 * @param int[] $owner_ids The IDs of the remote actors that own the objects.
@@ -537,7 +537,7 @@ class Delete {
 	 *
 	 * The signature is verified on the first call only, and only for the Delete of an object.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param array|string $actor The actor.
 	 *
@@ -559,7 +559,7 @@ class Delete {
 	/**
 	 * Set the request of the current Delete and forget the signer of the previous one.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param \WP_REST_Request|null $request Optional. The request of a Delete of an object. Default null.
 	 *

@@ -134,7 +134,8 @@ class Moderation {
 		$user_agent  = \sanitize_text_field( \wp_unslash( $_SERVER['HTTP_USER_AGENT'] ?? '' ) );
 
 		// Fall back to WordPress comment disallowed list.
-		return \wp_check_comment_disallowed_list( $activity->to_json( false ), '', '', $activity->get_content(), $remote_addr, $user_agent );
+		// An activity without content (Follow, Like, Delete) has none, and core matches strings only.
+		return \wp_check_comment_disallowed_list( $activity->to_json( false ), '', '', (string) $activity->get_content(), $remote_addr, $user_agent );
 	}
 
 	/**
@@ -584,10 +585,9 @@ class Moderation {
 		 * whether resolving is worth a request, but the id it resolves to can be on another host
 		 * and still be blocked.
 		 */
-		return ! \is_wp_error( $object )
-			&& isset( $object['id'] )
-			&& \is_string( $object['id'] )
-			&& self::uri_matches_actors( $object['id'], $blocked_actors );
+		$id = \is_wp_error( $object ) ? null : object_to_id( $object );
+
+		return $id && self::uri_matches_actors( $id, $blocked_actors );
 	}
 
 	/**
@@ -605,6 +605,11 @@ class Moderation {
 
 		// Extract actor information.
 		$actor_id = object_to_id( $activity->get_actor() );
+
+		// Without a readable actor, neither the blocked actors nor their domains can be checked.
+		if ( ! $actor_id ) {
+			return true;
+		}
 
 		/*
 		 * Domains are checked before anything that goes to the network: the webfinger lookup

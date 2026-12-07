@@ -82,6 +82,27 @@ class Post_Types {
 		foreach ( \get_option( 'activitypub_support_post_types', array( 'post' ) ) as $post_type ) {
 			\add_post_type_support( $post_type, 'activitypub' );
 		}
+
+		\add_filter( 'pre_do_shortcode_tag', array( self::class, 'skip_remote_post_shortcodes' ), 10, 4 );
+	}
+
+	/**
+	 * Keep the shortcodes in a post from another server as text.
+	 *
+	 * New posts are stored encoded by {@see Sanitize::content()}, posts stored before that are not.
+	 * Every shortcode runs through this filter, `[embed]` too.
+	 *
+	 * @since unreleased
+	 *
+	 * @param false|string $output The output to short-circuit with, false to run the shortcode.
+	 * @param string       $tag    The shortcode name.
+	 * @param array|string $attr   The shortcode attributes.
+	 * @param array        $m      The regular expression match of the shortcode.
+	 *
+	 * @return false|string The shortcode as text in a post from another server, else `$output`.
+	 */
+	public static function skip_remote_post_shortcodes( $output, $tag, $attr, $m ) {
+		return is_ap_post( \get_post() ) ? $m[0] : $output;
 	}
 
 	/**

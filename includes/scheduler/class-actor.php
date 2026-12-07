@@ -161,7 +161,7 @@ class Actor {
 	 *
 	 * A delete is no status transition, so schedule_post_activity() does not see it.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param int      $post_id The post ID.
 	 * @param \WP_Post $post    The deleted post.

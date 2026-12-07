@@ -7,6 +7,7 @@
 
 namespace Activitypub\OAuth;
 
+use Activitypub\Http;
 use Activitypub\Sanitize;
 
 use function Activitypub\get_url_authority;
@@ -262,7 +263,8 @@ class Client {
 			);
 		}
 
-		if ( $metadata['client_id'] !== $client_id ) {
+		// The id is stored unslashed and through sanitize_text_field(), so it must survive both unchanged to be found again.
+		if ( $metadata['client_id'] !== $client_id || \sanitize_text_field( \wp_unslash( $client_id ) ) !== $client_id ) {
 			return new \WP_Error(
 				'activitypub_client_id_mismatch',
 				\__( 'Client ID in metadata does not match request.', 'activitypub' ),
@@ -342,11 +344,12 @@ class Client {
 		}
 
 		$args = array(
-			'timeout'     => 10,
-			'headers'     => array(
+			'timeout'             => 10,
+			'headers'             => array(
 				'Accept' => 'application/cimd+json, application/json, application/ld+json, application/activity+json',
 			),
-			'redirection' => 0, // CIMDs prohibit following redirects to prevent client impersonation.
+			'redirection'         => 0, // CIMDs prohibit following redirects to prevent client impersonation.
+			'limit_response_size' => Http::SMALL_RESPONSE_SIZE, // The name and the redirect URIs are stored, so the document must not get large.
 		);
 
 		/*
