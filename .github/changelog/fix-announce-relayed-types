@@ -1,4 +1,4 @@
 Significance: patch
-Type: security
+Type: fixed
 
-Boosted activities from other servers are now only processed for posts, edits, deletions and votes, and boosted posts and edits from groups arrive again.
+Boosted posts and edits from groups arrive again.
