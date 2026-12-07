@@ -121,27 +121,33 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 	public function test_reader_reaction_notifications_require_local_target() {
 		$user_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
 		\wp_set_current_user( $user_id );
+		// Core defaults a cached post's author to the user who triggered its insertion.
 		$remote_id = self::factory()->post->create(
 			array(
 				'post_type'   => Remote_Posts::POST_TYPE,
-				'post_author' => 0,
+				'post_author' => $user_id,
 			)
 		);
 		$own_id    = self::factory()->post->create( array( 'post_author' => $user_id ) );
 		foreach ( array( 'reblog', 'favourite' ) as $type ) {
-			$remote     = new Status();
-			$remote->id = (string) $remote_id;
-			$own        = new Status();
-			$own->id    = (string) $own_id;
-			$unrelated  = array(
+			$remote      = new Status();
+			$remote->id  = (string) $remote_id;
+			$own         = new Status();
+			$own->id     = (string) $own_id;
+			$unrelated   = array(
 				'type'   => $type,
 				'status' => $remote,
 			);
-			$genuine    = array(
+			$genuine     = array(
 				'type'   => $type,
 				'status' => $own,
 			);
-			$this->assertSame( array( $genuine ), Enable_Mastodon_Apps::filter_reader_comment_notifications( array( $unrelated, $genuine ) ) );
+			$missing     = array( 'type' => $type );
+			$unavailable = array(
+				'type'   => $type,
+				'status' => null,
+			);
+			$this->assertSame( array( $genuine ), Enable_Mastodon_Apps::filter_reader_comment_notifications( array( $unrelated, $missing, $unavailable, $genuine ) ) );
 		}
 	}
 

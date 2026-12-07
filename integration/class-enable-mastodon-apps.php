@@ -310,10 +310,10 @@ class Enable_Mastodon_Apps {
 		foreach ( $notifications as $key => $notification ) {
 			$data   = (array) $notification;
 			$status = $data['status'] ?? null;
-			if ( $status && \in_array( $data['type'] ?? '', array( 'reblog', 'favourite' ), true ) ) {
-				$target = \get_post( $status->id );
-				if ( $target && \get_current_user_id() !== (int) $target->post_author ) {
-					// A reaction concerns the target's author, not everyone caching their post.
+			if ( \in_array( $data['type'] ?? '', array( 'reblog', 'favourite' ), true ) ) {
+				$target = ! empty( $status->id ) ? \get_post( $status->id ) : null;
+				if ( ! $target || Remote_Posts::POST_TYPE === $target->post_type || \get_current_user_id() !== (int) $target->post_author ) {
+					// Only notify the owner of an available local target.
 					unset( $notifications[ $key ] );
 					continue;
 				}
