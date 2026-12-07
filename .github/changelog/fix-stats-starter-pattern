@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+The prompt to share your yearly Fediverse stats only opens for the first new post on your site in December and January, not for every new post.

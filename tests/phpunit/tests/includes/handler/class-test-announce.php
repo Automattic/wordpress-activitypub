@@ -633,7 +633,7 @@ class Test_Announce extends \WP_UnitTestCase {
 			// Served by attacker.test but claims a victim actor on another host.
 			return array(
 				'id'     => $activity_url,
-				'type'   => 'Undo',
+				'type'   => 'Like',
 				'actor'  => 'https://victim.test/users/carol',
 				'object' => 'https://victim.test/acts/reply-1',
 			);
@@ -766,26 +766,26 @@ class Test_Announce extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * The reported PoC shape: an Undo naming a victim actor, embedded inline in the
+	 * A Like naming an actor on another host, embedded inline in the
 	 * Announce, must never be dispatched from that inline copy. It is resolved from
 	 * its id, and an unfetchable / unverifiable activity is dropped.
 	 *
 	 * @covers ::handle_announce
 	 */
 	public function test_handle_announce_does_not_relay_embedded_activity() {
-		$undo_id = 'https://attacker.test/acts/undo-2';
-		$fetch   = function ( $pre, $url_or_object ) use ( $undo_id ) {
-			if ( $undo_id !== $url_or_object ) {
+		$like_id = 'https://attacker.test/acts/like-2';
+		$fetch   = function ( $pre, $url_or_object ) use ( $like_id ) {
+			if ( $like_id !== $url_or_object ) {
 				return $pre;
 			}
 
-			// The inline Undo is not served at its id (transient activity).
+			// The inline Like is not served at its id (transient activity).
 			return new \WP_Error( 'http_request_failed', 'not found' );
 		};
 		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
 
 		$inbox = new \MockAction();
-		\add_action( 'activitypub_inbox_undo', array( $inbox, 'action' ) );
+		\add_action( 'activitypub_inbox_like', array( $inbox, 'action' ) );
 
 		$announce = array(
 			'actor'  => 'https://attacker.test/users/mallory',
@@ -793,8 +793,8 @@ class Test_Announce extends \WP_UnitTestCase {
 			'id'     => 'https://attacker.test/a/2',
 			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			'object' => array(
-				'type'   => 'Undo',
-				'id'     => $undo_id,
+				'type'   => 'Like',
+				'id'     => $like_id,
 				'actor'  => 'https://victim.test/users/carol',
 				'object' => 'https://victim.test/acts/reply-2',
 			),

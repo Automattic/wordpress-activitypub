@@ -293,6 +293,11 @@ class Search {
 			return new \WP_Error( 'activitypub_import_not_a_reply', \__( 'This URL is not a reply.', 'activitypub' ) );
 		}
 
+		// Interactions::add_comment() refuses it too, see Options::maybe_disable_interactions().
+		if ( '1' !== \get_option( 'activitypub_allow_replies', '1' ) ) {
+			return new \WP_Error( 'activitypub_import_replies_off', \__( 'This site does not accept replies from the Fediverse.', 'activitypub' ) );
+		}
+
 		if ( ! $activity['actor'] ) {
 			return new \WP_Error( 'activitypub_import_no_author', \__( 'This reply has no author.', 'activitypub' ) );
 		}

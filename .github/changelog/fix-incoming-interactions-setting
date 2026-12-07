@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Replies, quotes, likes and reposts from the Fediverse are no longer stored when incoming interactions are turned off for the site.

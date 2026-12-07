@@ -8,6 +8,7 @@
 namespace Activitypub\Tests;
 
 use Activitypub\Blocks;
+use Activitypub\Collection\Actors;
 use Activitypub\Collection\Extra_Fields;
 use Activitypub\Collection\Followers;
 use Activitypub\Collection\Following;
@@ -18,6 +19,7 @@ use Activitypub\Tests\Remote_Request_Stub;
 use Activitypub\Transformer\Post;
 
 use function Activitypub\generate_image_block;
+use function Activitypub\get_post_id;
 use function Activitypub\object_to_uri;
 use function Activitypub\process_remote_images;
 use function Activitypub\register_comment_type;
@@ -1138,6 +1140,33 @@ class Test_Blocks extends \WP_UnitTestCase {
 
 		// Without actions there is no placeholder.
 		$this->assertStringNotContainsString( 'reaction-action-placeholder', $without_actions );
+	}
+
+	/**
+	 * Test that every button that starts a Fediverse action is marked as a web action.
+	 */
+	public function test_action_buttons_are_web_actions() {
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+		$post_id = $this->get_post_id_with_reactions();
+
+		$follow = new \WP_HTML_Tag_Processor( do_blocks( '<!-- wp:activitypub/follow-me {"selectedUser":"' . $user_id . '"} /-->' ) );
+		$this->assertTrue( $follow->next_tag( 'indie-action' ) );
+		$this->assertSame( 'follow', $follow->get_attribute( 'do' ) );
+		$this->assertSame( Actors::get_by_id( $user_id )->get_url(), $follow->get_attribute( 'with' ) );
+		$this->assertTrue( $follow->next_tag() && $follow->has_class( 'wp-block-button' ), 'The web action wraps the button.' );
+
+		// The post has a like, so its button is in the row of the likes and the others are in the row of buttons.
+		$reactions = do_blocks( '<!-- wp:activitypub/reactions {"postId":' . $post_id . ',"showActions":true} /-->' );
+		$tags      = new \WP_HTML_Tag_Processor( $reactions );
+		$verbs     = array();
+		while ( $tags->next_tag( 'indie-action' ) ) {
+			$verbs[] = $tags->get_attribute( 'do' );
+			$this->assertSame( get_post_id( $post_id ), $tags->get_attribute( 'with' ) );
+		}
+
+		$this->assertSame( array( 'like', 'repost', 'repost' ), $verbs, 'Repost and quote are both a repost.' );
+		$this->assertSame( \substr_count( $reactions, 'data-intent=' ), \count( $verbs ), 'Every action button is a web action.' );
 	}
 
 	/**

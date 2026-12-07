@@ -760,6 +760,62 @@ class Test_Update extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * While replies are off, an Update of a reply that is not stored creates none, and an
+	 * Update of a stored reply still applies.
+	 *
+	 * The setting is turned off the way `ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS` turns it off.
+	 *
+	 * @covers ::update_object
+	 */
+	public function test_update_object_with_replies_off() {
+		$actor           = 'https://example.com/users/replier';
+		$metadata_filter = static function () use ( $actor ) {
+			return array(
+				'id'                => $actor,
+				'url'               => $actor,
+				'name'              => 'Replier',
+				'preferredUsername' => 'replier',
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata_filter );
+
+		$permalink = \get_permalink( self::factory()->post->create() );
+		$update    = static function ( $object_id, $content ) use ( $actor, $permalink ) {
+			return array(
+				'type'   => 'Update',
+				'actor'  => $actor,
+				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'object' => array(
+					'id'        => $object_id,
+					'type'      => 'Note',
+					'content'   => $content,
+					'inReplyTo' => $permalink,
+				),
+			);
+		};
+
+		$stored = $update( 'https://example.com/notes/stored', 'Original content' );
+		$this->assertIsInt( Interactions::add_comment( $stored ) );
+
+		$off = static function () {
+			return '0';
+		};
+		\add_filter( 'pre_option_activitypub_allow_replies', $off );
+
+		Update::update_object( $update( 'https://example.com/notes/unknown', 'New reply' ), array( $this->user_id ), null );
+		Update::update_object( $update( 'https://example.com/notes/stored', 'Edited content' ), array( $this->user_id ), null );
+
+		\remove_filter( 'pre_option_activitypub_allow_replies', $off );
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata_filter );
+
+		$this->assertEmpty( Interactions::get_by_id( 'https://example.com/notes/unknown' ), 'No reply is created.' );
+
+		$comments = Interactions::get_by_id( 'https://example.com/notes/stored' );
+		$this->assertCount( 1, $comments );
+		$this->assertStringContainsString( 'Edited content', $comments[0]->comment_content, 'The stored reply is updated.' );
+	}
+
+	/**
 	 * Data provider for update_actor tests.
 	 *
 	 * @return array Test cases with activity data, HTTP response, expected outcome, and description.

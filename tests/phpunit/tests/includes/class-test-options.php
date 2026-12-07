@@ -7,6 +7,7 @@
 
 namespace Activitypub\Tests;
 
+use Activitypub\Comment;
 use Activitypub\Options;
 use Activitypub\Sanitize;
 use Activitypub\Scheduler;
@@ -203,6 +204,30 @@ class Test_Options extends \WP_UnitTestCase {
 
 		// Create posts should be disabled.
 		$this->assertFalse( \get_option( 'activitypub_create_posts', false ) );
+	}
+
+	/**
+	 * Turning off incoming interactions turns off the setting of every interaction that is stored.
+	 *
+	 * Interactions::add_comment() stores replies and quotes while `activitypub_allow_replies` is
+	 * on, Interactions::add_reaction() stores each other comment type while its own setting is on.
+	 * A new comment type fails here until it is decided.
+	 *
+	 * @covers \Activitypub\Options::init
+	 * @covers \Activitypub\Options::maybe_disable_interactions
+	 */
+	public function test_disabling_incoming_interactions_covers_every_comment_type() {
+		$settings = array( 'replies' );
+		foreach ( Comment::get_comment_type_slugs() as $slug ) {
+			$settings[] = 'quote' === $slug ? 'replies' : $slug . 's';
+		}
+
+		foreach ( \array_unique( $settings ) as $setting ) {
+			$this->assertNotFalse(
+				\has_filter( "pre_option_activitypub_allow_{$setting}", array( Options::class, 'maybe_disable_interactions' ) ),
+				\sprintf( 'The %s setting is not turned off with incoming interactions.', $setting )
+			);
+		}
 	}
 
 	/**
