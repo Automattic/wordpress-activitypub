@@ -51,6 +51,9 @@ class Server {
 	 * case-varied request from being served while slipping past those checks. Every route this plugin
 	 * registers is lowercase ASCII, so this is a no-op for the spelling a caller normally sends.
 	 *
+	 * The namespace is recognized the way WordPress recognizes it, so a request that reaches one of our
+	 * handlers always carries the registered route.
+	 *
 	 * Routes outside the ActivityPub namespace are left alone: their segments belong to other endpoints,
 	 * which may well treat them as case-sensitive.
 	 *
@@ -72,10 +75,13 @@ class Server {
 			return $result;
 		}
 
-		$route = \strtolower( $request->get_route() );
+		$route = $request->get_route();
 
-		if ( \str_starts_with( $route, '/' . ACTIVITYPUB_REST_NAMESPACE ) ) {
-			$request->set_route( $route );
+		if ( \preg_match( \sprintf( '@^/%s(?=/|$)@i', ACTIVITYPUB_REST_NAMESPACE ), $route, $matches ) ) {
+			// Nothing is left behind the registered route.
+			$path = \rtrim( \strtolower( \substr( $route, \strlen( $matches[0] ) ) ), "\n" );
+
+			$request->set_route( \sprintf( '/%s%s', ACTIVITYPUB_REST_NAMESPACE, $path ) );
 		}
 
 		return $result;
