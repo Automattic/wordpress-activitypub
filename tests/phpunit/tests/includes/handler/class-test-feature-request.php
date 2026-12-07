@@ -385,7 +385,7 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 		$this->assertCount( 1, $outbox );
 		$this->assertSame( 'Reject', \json_decode( $outbox[0]->post_content, true )['type'] );
 		$this->assertSame( $recipient, (int) $outbox[0]->post_author );
-		$this->assertEmpty( \get_user_meta( self::$user_id, '_activitypub_featured_by', false ), 'No stamp is stored for the featured actor.' );
+		$this->assertEmpty( \get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false ), 'No stamp is stored for the featured actor.' );
 
 		\delete_option( 'activitypub_default_feature_policy' );
 	}
@@ -521,7 +521,7 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 		$this->assertCount( 1, $outbox );
 		$this->assertSame( $expected, \json_decode( $outbox[0]->post_content, true )['type'] );
 
-		$featured_by = \get_user_meta( self::$user_id, '_activitypub_featured_by', false );
+		$featured_by = \get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false );
 		if ( 'Accept' === $expected ) {
 			$this->assertSame( array( $instrument ), $featured_by );
 		} else {
@@ -573,7 +573,7 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 		Feature_Request::queue_accept( $activity, self::$user_id );
 
 		// Verify usermeta row was created.
-		$stored = get_user_meta( self::$user_id, '_activitypub_featured_by', false );
+		$stored = get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false );
 		$this->assertContains( $activity['instrument'], $stored, 'Instrument URL should be recorded in user meta.' );
 
 		// Verify Accept activity in outbox carries a `result` URL containing actor and stamp params.
@@ -611,7 +611,7 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 		Feature_Request::queue_accept( $activity, self::$user_id );
 		Feature_Request::queue_accept( $activity, self::$user_id );
 
-		$stored = get_user_meta( self::$user_id, '_activitypub_featured_by', false );
+		$stored = get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false );
 		$this->assertCount( 1, $stored, 'Duplicate FeatureRequests for the same instrument must not produce multiple stamps.' );
 	}
 
@@ -797,12 +797,33 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 	 * @param string $requested The instrument of this stamp.
 	 */
 	public function test_add_stamp_reuses_exact_instrument( $stored, $requested ) {
-		$other_id = \add_user_meta( self::$user_id, '_activitypub_featured_by', $stored );
-		$stamp_id = \add_user_meta( self::$user_id, '_activitypub_featured_by', $requested );
+		$other_id = \add_user_meta( self::$user_id, Feature_Request::get_stamp_key(), $stored );
+		$stamp_id = \add_user_meta( self::$user_id, Feature_Request::get_stamp_key(), $requested );
 
 		$this->assertSame( $stamp_id, Feature_Request::add_stamp( self::$user_id, $requested ) );
 		$this->assertSame( $other_id, Feature_Request::add_stamp( self::$user_id, $stored ) );
 
-		\delete_user_meta( self::$user_id, '_activitypub_featured_by' );
+		\delete_user_meta( self::$user_id, Feature_Request::get_stamp_key() );
+	}
+
+	/**
+	 * Test that a stamp only exists on the site that issued it.
+	 *
+	 * @covers ::get_stamp
+	 * @covers ::get_stamp_key
+	 */
+	public function test_get_stamp_is_bound_to_the_site() {
+		$instrument = 'https://remote.example/collections/1';
+		$stamp_id   = Feature_Request::add_stamp( self::$user_id, $instrument );
+
+		$this->assertSame( $instrument, Feature_Request::get_stamp( self::$user_id, $stamp_id ) );
+
+		// The same user's stamps under the key of another site, and without a site.
+		$other_site = \add_user_meta( self::$user_id, 'other_' . Feature_Request::STAMP_META_KEY, $instrument );
+		$no_site    = \add_user_meta( self::$user_id, Feature_Request::STAMP_META_KEY, $instrument );
+
+		$this->assertNull( Feature_Request::get_stamp( self::$user_id, $other_site ) );
+		$this->assertNull( Feature_Request::get_stamp( self::$user_id, $no_site ) );
+		$this->assertSame( $stamp_id, Feature_Request::add_stamp( self::$user_id, $instrument ), 'Only the stamp of this site is reused.' );
 	}
 }
