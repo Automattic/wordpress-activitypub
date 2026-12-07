@@ -747,4 +747,32 @@ class Test_Token_Controller extends \WP_UnitTestCase {
 			Client::delete( $other_client_id );
 		}
 	}
+
+	/**
+	 * The permission checks leave a Bearer token to the OAuth server, which sets the user together
+	 * with the token. A token the server did not accept for the request logs nobody in.
+	 *
+	 * @covers ::revoke_permissions_check
+	 * @covers ::introspect_permissions_check
+	 */
+	public function test_permission_checks_leave_the_token_to_the_oauth_server() {
+		$token_data = Token::create( $this->user_id, $this->client_id, array( Scope::READ ) );
+
+		\wp_set_current_user( 0 );
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $token_data['access_token'];
+
+		try {
+			foreach ( array( 'revoke', 'introspect' ) as $endpoint ) {
+				$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/oauth/' . $endpoint );
+				$request->set_param( 'token', $token_data['access_token'] );
+
+				$this->assertSame( 401, \rest_get_server()->dispatch( $request )->get_status(), $endpoint );
+				$this->assertSame( 0, \get_current_user_id(), $endpoint );
+			}
+
+			$this->assertNotWPError( Token::validate( $token_data['access_token'] ), 'The token is untouched.' );
+		} finally {
+			unset( $_SERVER['HTTP_AUTHORIZATION'] );
+		}
+	}
 }

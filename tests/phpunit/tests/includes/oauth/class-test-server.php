@@ -256,6 +256,29 @@ class Test_Server extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The route is read before it is normalized, so only the registered spelling is known here.
+	 * A token on another spelling of a plugin route is not accepted.
+	 *
+	 * @covers ::authenticate_oauth
+	 */
+	public function test_bearer_token_ignored_on_another_spelling_of_a_route() {
+		$this->set_bearer_header();
+
+		$namespaces = array(
+			\strtoupper( ACTIVITYPUB_REST_NAMESPACE ),
+			\str_replace( '.', 'x', ACTIVITYPUB_REST_NAMESPACE ),
+		);
+
+		foreach ( $namespaces as $namespace ) {
+			$this->set_rest_route( '/' . $namespace . '/oauth/revoke' );
+
+			$this->assertNull( Server::authenticate_oauth( null ), $namespace );
+			$this->assertFalse( Server::is_oauth_request(), $namespace );
+			$this->assertSame( 0, \get_current_user_id(), $namespace );
+		}
+	}
+
+	/**
 	 * An invalid bearer token must not turn the client configuration (FEP-65ca) into a 401.
 	 *
 	 * @covers ::authenticate_oauth
@@ -543,6 +566,51 @@ class Test_Server extends \WP_UnitTestCase {
 			$this->assertWPError( $result, $request->get_route() );
 			$this->assertSame( 'activitypub_oauth_not_allowed', $result->get_error_code() );
 			$this->assertSame( 403, $result->get_error_data()['status'] );
+		}
+	}
+
+	/**
+	 * Only this class authenticates a Bearer token, so the user and the token are always set together.
+	 *
+	 * A permission callback that logs a user in on its own leaves the request without a token, and
+	 * every check that tells an app from a browser session then takes it for a browser session.
+	 *
+	 * @covers ::authenticate_oauth
+	 * @covers ::is_oauth_request
+	 */
+	public function test_no_permission_callback_sets_a_user_without_the_token() {
+		global $wp_rest_server;
+		$wp_rest_server = new \Spy_REST_Server();
+		\do_action( 'rest_api_init', $wp_rest_server );
+
+		$routes = $wp_rest_server->get_routes( ACTIVITYPUB_REST_NAMESPACE );
+
+		try {
+			$this->assertArrayHasKey( '/' . ACTIVITYPUB_REST_NAMESPACE . '/oauth/revoke', $routes, 'The OAuth routes are part of the check.' );
+
+			foreach ( $routes as $route => $handlers ) {
+				foreach ( $handlers as $handler ) {
+					if ( empty( $handler['permission_callback'] ) ) {
+						continue;
+					}
+
+					// Start every callback logged out and without a token.
+					unset( $_SERVER['HTTP_AUTHORIZATION'] );
+					Server::authenticate_oauth( null );
+					\wp_set_current_user( 0 );
+					$this->set_bearer_header();
+
+					$method = \array_key_first( $handler['methods'] );
+					\call_user_func( $handler['permission_callback'], new \WP_REST_Request( $method, $route ) );
+
+					$this->assertTrue(
+						0 === \get_current_user_id() || Server::is_oauth_request(),
+						\sprintf( 'The permission callback of %s %s set a user without the token.', $method, $route )
+					);
+				}
+			}
+		} finally {
+			$wp_rest_server = null;
 		}
 	}
 }
