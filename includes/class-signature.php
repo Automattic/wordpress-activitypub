@@ -150,7 +150,7 @@ class Signature {
 			$headers['(request-target)'][0] = \strtolower( $request->get_method() ) . ' ' . self::get_route( $request );
 		} else {
 			$headers                        = self::format_server_request( $request );
-			$headers['(request-target)'][0] = \strtolower( $headers['request_method'][0] ) . ' ' . $headers['request_uri'][0];
+			$headers['(request-target)'][0] = \sprintf( '%s %s', \strtolower( \wp_unslash( $request['REQUEST_METHOD'] ?? '' ) ), \wp_unslash( $request['REQUEST_URI'] ?? '' ) );
 		}
 
 		$signature = self::get_verifier( $headers );
@@ -253,20 +253,20 @@ class Signature {
 	 * Formats the $_SERVER to resemble the WP_REST_REQUEST array,
 	 * for use with verify_http_signature().
 	 *
+	 * Only the request headers are taken, as the REST API does, so a signature can only cover
+	 * what the client sent.
+	 *
+	 * @since unreleased Returns only the request headers.
+	 *
 	 * @param array $server The $_SERVER array.
 	 *
 	 * @return array $request The formatted request array.
 	 */
 	public static function format_server_request( $server ) {
-		$headers = array();
+		$request = new \WP_REST_Request();
+		$request->set_headers( ( new \WP_REST_Server() )->get_headers( \wp_unslash( $server ) ) );
 
-		foreach ( $server as $key => $value ) {
-			$key               = \str_replace( 'http_', '', \strtolower( $key ) );
-			$headers[ $key ][] = \wp_unslash( $value );
-
-		}
-
-		return $headers;
+		return $request->get_headers();
 	}
 
 	/**

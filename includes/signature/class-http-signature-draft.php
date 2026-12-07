@@ -385,7 +385,7 @@ class Http_Signature_Draft implements Http_Signature {
 				continue;
 			}
 			if ( \str_contains( $header, '-' ) ) {
-				$signed_data .= $header . ': ' . $headers[ \str_replace( '-', '_', $header ) ][0] . "\n";
+				$signed_data .= $header . ': ' . ( $headers[ \str_replace( '-', '_', $header ) ][0] ?? '' ) . "\n";
 				continue;
 			}
 			if ( '(created)' === $header ) {
