@@ -72,7 +72,7 @@ class Inbox {
 	 * @param Activity|\WP_Error $activity   The Activity object.
 	 * @param int|array          $recipients The id(s) of the local blog-user(s).
 	 *
-	 * @return false|int|\WP_Error The ID of the item, false when every recipient already has the activity, or an error.
+	 * @return false|int|\WP_Error The added item or an error.
 	 */
 	public static function add( $activity, $recipients ) {
 		if ( \is_wp_error( $activity ) ) {
@@ -97,15 +97,11 @@ class Inbox {
 
 		// If activity exists, add new recipients to it.
 		if ( $existing instanceof \WP_Post ) {
-			$added = false;
 			foreach ( $recipients as $user_id ) {
-				if ( ! self::has_recipient( $existing->ID, $user_id ) ) {
-					$added = self::add_recipient( $existing->ID, $user_id ) || $added;
-				}
+				self::add_recipient( $existing->ID, $user_id );
 			}
 
-			// Nothing is added when every recipient already has the activity, so the caller does not handle it again.
-			return $added ? $existing->ID : false;
+			return $existing->ID;
 		}
 
 		// Activity doesn't exist, create new post.

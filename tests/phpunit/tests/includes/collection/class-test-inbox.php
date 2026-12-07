@@ -481,9 +481,9 @@ class Test_Inbox extends \WP_UnitTestCase {
 		$inbox_id1 = Inbox::add( $activity, 1 );
 		$this->assertIsInt( $inbox_id1 );
 
-		// The recipient already has it, so nothing is added and no second item is stored.
-		$this->assertFalse( Inbox::add( $activity, 1 ) );
-		$this->assertSame( $inbox_id1, Inbox::get_by_guid( $activity->get_id() )->ID );
+		// Try to add the same activity again.
+		$inbox_id2 = Inbox::add( $activity, 1 );
+		$this->assertEquals( $inbox_id1, $inbox_id2 );
 	}
 
 	/**
@@ -591,7 +591,8 @@ class Test_Inbox extends \WP_UnitTestCase {
 		$this->assertContains( '3', $user_ids );
 
 		// Try adding for user 1 again (should not duplicate).
-		$this->assertFalse( Inbox::add( $activity, 1 ), 'Nothing is added for a recipient who already has it' );
+		$inbox_id_4 = Inbox::add( $activity, 1 );
+		$this->assertEquals( $inbox_id_1, $inbox_id_4, 'Should return the same inbox item ID' );
 
 		// Verify still only three unique users.
 		$user_ids = \get_post_meta( $inbox_id_1, '_activitypub_user_id', false );
