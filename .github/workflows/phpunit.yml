@@ -76,6 +76,25 @@ jobs:
           WP_ENVIRONMENT_TYPE: production
           WP_MULTISITE: ${{ matrix.multisite && '1' || '0' }}
 
+      - name: Checkout Enable Mastodon Apps
+        if: matrix.php-versions == '8.3'
+        uses: actions/checkout@v7
+        with:
+          repository: akirk/enable-mastodon-apps
+          ref: f9dd46a72024c323dd690d9244872a97a147aebd
+          path: ema
+
+      - name: Test EMA notification ownership
+        if: matrix.php-versions == '8.3'
+        run: |
+          composer install --working-dir=ema --no-dev --no-interaction --prefer-dist
+          ln -s "$GITHUB_WORKSPACE/ema" ../enable-mastodon-apps
+          vendor/bin/phpunit tests/phpunit/tests/integration/class-test-enable-mastodon-apps.php --filter=test_reader_reaction_notifications_require_local_target --fail-on-skipped
+        env:
+          PHP_VERSION: ${{ matrix.php-versions }}
+          WP_ENVIRONMENT_TYPE: production
+          WP_MULTISITE: ${{ matrix.multisite && '1' || '0' }}
+
   coverage:
     runs-on: ubuntu-latest
     services:
