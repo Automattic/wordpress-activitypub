@@ -254,6 +254,13 @@ $intent_map = array(
 	'quote'  => 'announce',
 );
 
+// Map comment types to the verbs of web actions (https://indieweb.org/webactions).
+$webactions = array(
+	'like'   => 'like',
+	'repost' => 'repost',
+	'quote'  => 'repost',
+);
+
 // Build reactions content.
 ob_start();
 ?>
@@ -268,6 +275,7 @@ ob_start();
 		?>
 	<div class="reaction-group" data-reaction-type="<?php echo esc_attr( $_type ); ?>">
 		<?php if ( $attributes['showActions'] && $intent ) : ?>
+		<indie-action do="<?php echo esc_attr( $webactions[ $_type ] ); ?>" with="<?php echo esc_url( $context['postUrl'] ); ?>">
 		<button
 			class="reaction-action-button has-text-color has-background"
 			data-intent="<?php echo esc_attr( $intent ); ?>"
@@ -277,6 +285,7 @@ ob_start();
 		>
 			<?php echo esc_html( $singular ); ?>
 		</button>
+		</indie-action>
 		<?php elseif ( $attributes['showActions'] && $singular ) : ?>
 		<span class="reaction-action-placeholder" aria-hidden="true"><?php echo esc_html( $singular ); ?></span>
 		<?php endif; ?>
@@ -352,6 +361,7 @@ ob_start();
 			foreach ( $empty_types as $_type => $intent ) :
 				$singular = Comment::get_comment_type_attr( $_type, 'singular' );
 				?>
+		<indie-action do="<?php echo esc_attr( $webactions[ $_type ] ); ?>" with="<?php echo esc_url( $context['postUrl'] ); ?>">
 		<button
 			class="reaction-action-button has-text-color has-background"
 			data-intent="<?php echo esc_attr( $intent ); ?>"
@@ -361,6 +371,7 @@ ob_start();
 		>
 				<?php echo esc_html( $singular ); ?>
 		</button>
+		</indie-action>
 			<?php endforeach; ?>
 	</div>
 			<?php

@@ -2866,6 +2866,13 @@ class Test_Comment extends \WP_UnitTestCase {
 
 		// Should contain the remote reply block.
 		$this->assertStringContainsString( 'activitypub-remote-reply', $result, 'Should show remote reply block for non-logged-in users.' );
+
+		// The reply link is a web action for the comment.
+		$tags = new \WP_HTML_Tag_Processor( $result );
+		$this->assertTrue( $tags->next_tag( 'indie-action' ) );
+		$this->assertSame( 'reply', $tags->get_attribute( 'do' ) );
+		$this->assertSame( Comment::generate_id( $comment ), $tags->get_attribute( 'with' ) );
+		$this->assertTrue( $tags->next_tag() && $tags->has_class( 'activitypub-remote-reply__link' ), 'The web action wraps the reply link.' );
 	}
 
 	/**
