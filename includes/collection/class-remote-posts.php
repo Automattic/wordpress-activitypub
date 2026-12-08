@@ -45,6 +45,20 @@ class Remote_Posts {
 	const MAX_ITEMS = 5000;
 
 	/**
+	 * Maximum number of hashtags stored for one post.
+	 *
+	 * @var int
+	 */
+	const MAX_HASHTAGS = 30;
+
+	/**
+	 * Maximum length of a hashtag that is stored, in characters.
+	 *
+	 * @var int
+	 */
+	const MAX_HASHTAG_LENGTH = 100;
+
+	/**
 	 * Number of items to process per batch during purge.
 	 *
 	 * @var int
@@ -286,9 +300,30 @@ class Remote_Posts {
 	}
 
 	/**
+	 * Get the hashtags a post stores.
+	 *
+	 * The first MAX_HASHTAGS unique names, without the ones longer than MAX_HASHTAG_LENGTH.
+	 *
+	 * @param array $tags Array of ActivityPub tags.
+	 *
+	 * @return string[] The hashtag names.
+	 */
+	private static function get_stored_hashtags( $tags ) {
+		$hashtags = \array_filter(
+			self::extract_hashtags( $tags ),
+			static function ( $tag ) {
+				return \mb_strlen( $tag ) <= self::MAX_HASHTAG_LENGTH;
+			}
+		);
+
+		return \array_slice( \array_unique( $hashtags ), 0, self::MAX_HASHTAGS );
+	}
+
+	/**
 	 * Remove hashtags from content.
 	 *
-	 * Removes hashtags that appear at the end of the content.
+	 * Removes the hashtags the post stores from the run of hashtags at the end of the content,
+	 * so a hashtag only leaves the content when it is kept as a term.
 	 * Handles both plain text and HTML content, including hashtags within anchor tags.
 	 *
 	 * @param string $content The content to process.
@@ -301,27 +336,42 @@ class Remote_Posts {
 			return $content;
 		}
 
-		// Extract and normalize hashtags from tag objects.
-		$normalized_tags = self::extract_hashtags( $tags );
+		// The hashtags the post stores.
+		$normalized_tags = self::get_stored_hashtags( $tags );
 
 		if ( empty( $normalized_tags ) ) {
 			return $content;
 		}
 
-		// Build pattern to match trailing hashtags (at end of content or before closing tags).
-		$tag_patterns = array();
-		foreach ( $normalized_tags as $tag ) {
-			$escaped_tag    = \preg_quote( $tag, '/' );
-			$tag_patterns[] = '(?:<a[^>]*>\s*)?#' . $escaped_tag . '(?=\s|<|$)(?:\s*<\/a>)?';
-		}
+		/*
+		 * One hashtag, plain or in an anchor tag. The pattern does not grow with the number of tags,
+		 * and a name holds no quote or angle bracket, so a hashtag never reaches into a tag.
+		 */
+		$hashtag = '\s+(?:<a[^>]*>\s*)?#([^\s<>"\']+)(?:\s*<\/a>)?';
+		$known   = \array_flip( \array_map( 'strtolower', $normalized_tags ) );
 
 		/*
 		 * Pattern explanation:
-		 * Match one or more hashtags (plain or in anchor tags) at the end of content.
-		 * The pattern matches trailing hashtags before closing HTML tags or at end of string.
+		 * Match the run of hashtags at the end of content, before closing HTML tags or the end of
+		 * the string. A run that is not at the end is skipped as a whole, so it is only read once.
 		 */
-		$pattern = '/(?:\s+(?:' . \implode( '|', $tag_patterns ) . '))+(?=\s*(?:<\/[^>]+>)*\s*$)/i';
-		$content = \preg_replace( $pattern, '', $content );
+		$stripped = \preg_replace_callback(
+			'/(?:' . $hashtag . ')++(*SKIP)(?=\s*(?:<\/[^>]+>)*\s*$)/i',
+			static function ( $run ) use ( $hashtag, $known ) {
+				// Remove the hashtags the post stores and keep the others.
+				return \preg_replace_callback(
+					'/' . $hashtag . '/i',
+					static function ( $item ) use ( $known ) {
+						return isset( $known[ \strtolower( $item[1] ) ] ) ? '' : $item[0];
+					},
+					$run[0]
+				);
+			},
+			$content
+		);
+
+		// A failed match keeps the content as it is.
+		$content = $stripped ?? $content;
 
 		// Clean up any extra whitespace at end of paragraphs.
 		$content = \preg_replace( '/<p>\s*<\/p>/', '', $content );
@@ -365,7 +415,8 @@ class Remote_Posts {
 		}
 
 		$published = date_to_timestamp( $activity['published'] ?? null );
-		$gm_date   = \gmdate( 'Y-m-d H:i:s', $published ? $published : \time() );
+		// A post is never dated in the future, so it is stored as published, not scheduled.
+		$gm_date = \gmdate( 'Y-m-d H:i:s', $published ? \min( $published, \time() ) : \time() );
 
 		// Sanitize content and remove hashtags.
 		$content = isset( $activity['content'] ) ? Sanitize::content( $activity['content'] ) : '';
@@ -408,7 +459,7 @@ class Remote_Posts {
 		\wp_set_post_terms( $post_id, array( string_or_empty( $activity_object['type'] ?? null ) ), 'ap_object_type' );
 
 		// Save the Hashtags as Taxonomy items.
-		$tags = self::extract_hashtags( $activity_object['tag'] ?? array() );
+		$tags = self::get_stored_hashtags( $activity_object['tag'] ?? array() );
 
 		\wp_set_post_terms( $post_id, $tags, 'ap_tag' );
 	}

@@ -1574,6 +1574,32 @@ class Test_Interactions extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A comment keeps its date from the past, and a date in the future becomes now.
+	 *
+	 * @covers ::add_comment
+	 * @covers ::activity_to_comment
+	 */
+	public function test_activity_to_comment_never_dates_in_the_future() {
+		$activity                        = $this->create_test_object( 'https://example.com/dated-past' );
+		$activity['object']['published'] = '2023-06-15T14:30:00Z';
+
+		$comment_id = Interactions::add_comment( $activity );
+		$this->assertIsInt( $comment_id );
+		$comment = \get_comment( $comment_id );
+		$this->assertSame( '2023-06-15 14:30:00', $comment->comment_date_gmt );
+
+		$activity                        = $this->create_test_object( 'https://example.com/dated-future' );
+		$activity['object']['published'] = '2099-01-01T00:00:00Z';
+		$activity['object']['content']   = 'example from the future';
+
+		$comment_id = Interactions::add_comment( $activity );
+		$this->assertIsInt( $comment_id );
+		$comment = \get_comment( $comment_id );
+		$this->assertLessThanOrEqual( \time(), \strtotime( $comment->comment_date_gmt . ' UTC' ) );
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $comment->comment_date_gmt . ' UTC' ) );
+	}
+
+	/**
 	 * A handle that does not point back to the actor is not used as email.
 	 *
 	 * The actor's server answers the first lookup and may name any account. Core's

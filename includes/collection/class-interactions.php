@@ -448,7 +448,8 @@ class Interactions {
 		}
 
 		$published = date_to_timestamp( $activity['object']['published'] ?? null ) ?: date_to_timestamp( $activity['published'] ?? null );
-		$gm_date   = \gmdate( 'Y-m-d H:i:s', $published ? $published : \time() );
+		// A reply is never dated in the future.
+		$gm_date = \gmdate( 'Y-m-d H:i:s', $published ? \min( $published, \time() ) : \time() );
 
 		return \array_merge(
 			$comment,

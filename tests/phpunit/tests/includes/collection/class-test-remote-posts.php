@@ -1943,6 +1943,136 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A post stores only the first unique hashtags up to the limit and no overlong names.
+	 * Exactly those are removed from the end of the content; the others stay in it.
+	 *
+	 * @covers ::add
+	 * @covers ::add_taxonomies
+	 * @covers ::remove_hashtags
+	 */
+	public function test_add_stores_a_limited_number_of_hashtags() {
+		$overlong = \str_repeat( 'a', Remote_Posts::MAX_HASHTAG_LENGTH + 1 );
+		$tags     = array(
+			array(
+				'type' => 'Hashtag',
+				'name' => '#' . $overlong,
+			),
+			array(
+				'type' => 'Hashtag',
+				'name' => array( '#notastring' ),
+			),
+		);
+		for ( $i = 0; $i < 5000; $i++ ) {
+			$tags[] = array(
+				'type' => 'Hashtag',
+				'name' => \sprintf( '#tag%d', $i % 2500 ),
+			);
+		}
+
+		// All names come back, so the content and the importer still see every hashtag.
+		$this->assertCount( 5001, Remote_Posts::extract_hashtags( $tags ) );
+
+		$trailing = \implode( ' ', \array_map( static fn( $i ) => '#tag' . $i, \range( 0, 39 ) ) );
+		$post     = Remote_Posts::add(
+			array(
+				'actor'  => 'https://example.com/users/testuser',
+				'object' => array(
+					'id'           => 'https://example.com/objects/many-tags',
+					'type'         => 'Note',
+					'content'      => \sprintf( '<p>Test content %s #%s</p>', $trailing, $overlong ),
+					'attributedTo' => 'https://example.com/users/testuser',
+					'tag'          => $tags,
+				),
+			),
+			1
+		);
+
+		$this->assertInstanceOf( '\WP_Post', $post );
+
+		$stored = \wp_get_post_terms( $post->ID, 'ap_tag', array( 'fields' => 'names' ) );
+		$this->assertCount( Remote_Posts::MAX_HASHTAGS, $stored );
+		$this->assertNotContains( $overlong, $stored );
+
+		// Every hashtag is either stored or still in the content, never both and never neither.
+		foreach ( \range( 0, 39 ) as $i ) {
+			$in_content = (bool) \preg_match( \sprintf( '/#tag%d(?!\d)/', $i ), $post->post_content );
+			$this->assertNotSame( \in_array( 'tag' . $i, $stored, true ), $in_content, 'tag' . $i );
+		}
+		$this->assertStringContainsString( '#' . $overlong, $post->post_content );
+	}
+
+	/**
+	 * A post keeps all of its hashtags when it has no more than the limit.
+	 *
+	 * @covers ::add
+	 */
+	public function test_add_keeps_all_hashtags() {
+		$names = array( 'WordPress', 'fediverse', 'café', 'tag-with-dash' ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText
+		$post  = Remote_Posts::add(
+			array(
+				'actor'  => 'https://example.com/users/testuser',
+				'object' => array(
+					'id'           => 'https://example.com/objects/some-tags',
+					'type'         => 'Note',
+					'content'      => '<p>Test content</p>',
+					'attributedTo' => 'https://example.com/users/testuser',
+					'tag'          => \array_map(
+						static function ( $name ) {
+							return array(
+								'type' => 'Hashtag',
+								'name' => '#' . $name,
+							);
+						},
+						$names
+					),
+				),
+			),
+			1
+		);
+
+		$this->assertInstanceOf( '\WP_Post', $post );
+		$stored = \wp_get_post_terms( $post->ID, 'ap_tag', array( 'fields' => 'names' ) );
+		\sort( $stored );
+		\sort( $names );
+		$this->assertSame( $names, $stored );
+	}
+
+	/**
+	 * A post dated in the future is stored as published and dated now, on add and on update.
+	 *
+	 * @covers ::activity_to_post
+	 * @covers ::add
+	 * @covers ::update
+	 */
+	public function test_future_published_date_becomes_now() {
+		$activity = array(
+			'actor'  => 'https://example.com/users/testuser',
+			'object' => array(
+				'id'           => 'https://example.com/objects/future',
+				'type'         => 'Note',
+				'content'      => '<p>Test content</p>',
+				'attributedTo' => 'https://example.com/users/testuser',
+				'published'    => '2099-01-01T00:00:00Z',
+			),
+		);
+
+		$post = Remote_Posts::add( $activity, 1 );
+		$this->assertInstanceOf( '\WP_Post', $post );
+		$this->assertSame( 'publish', $post->post_status );
+		$this->assertLessThanOrEqual( \time(), \strtotime( $post->post_date_gmt . ' UTC' ) );
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $post->post_date_gmt . ' UTC' ) );
+		$this->assertFalse( \wp_next_scheduled( 'publish_future_post', array( $post->ID ) ) );
+
+		$activity['object']['content'] = '<p>Updated content</p>';
+		$post                          = Remote_Posts::update( $activity, 1 );
+		$this->assertInstanceOf( '\WP_Post', $post );
+		$this->assertSame( 'publish', $post->post_status );
+		$this->assertLessThanOrEqual( \time(), \strtotime( $post->post_date_gmt . ' UTC' ) );
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $post->post_date_gmt . ' UTC' ) );
+		$this->assertFalse( \wp_next_scheduled( 'publish_future_post', array( $post->ID ) ) );
+	}
+
+	/**
 	 * Test that hashtag removal works in activity_to_post.
 	 *
 	 * @covers ::activity_to_post
@@ -2087,6 +2217,44 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 					),
 				),
 				'<p>Testing #wordpress #php</p>',
+			),
+			'other_hashtags_stay'             => array(
+				'<p>Testing content #php #other #wordpress</p>',
+				array(
+					array(
+						'type' => 'Hashtag',
+						'name' => 'php',
+					),
+					array(
+						'type' => 'Hashtag',
+						'name' => 'wordpress',
+					),
+				),
+				'<p>Testing content #other</p>',
+			),
+			'hashtags_end_at_a_quote'         => array(
+				'<p>Testing content <a class="tag #php"> #other</a></p>',
+				array(
+					array(
+						'type' => 'Hashtag',
+						'name' => 'php',
+					),
+					array(
+						'type' => 'Hashtag',
+						'name' => 'php">',
+					),
+				),
+				'<p>Testing content <a class="tag #php"> #other</a></p>',
+			),
+			'uppercase_anchor_tags'           => array(
+				'<p>Check out this post <A HREF="https://example.com/tag/php">#php</A></p>',
+				array(
+					array(
+						'type' => 'Hashtag',
+						'name' => 'php',
+					),
+				),
+				'<p>Check out this post</p>',
 			),
 			'case_insensitive_removal'        => array(
 				'<p>Testing content #WordPress #PHP</p>',

@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Posts from other servers store at most 30 hashtags as tags, and posts and replies dated in the future are stored with the current date.
