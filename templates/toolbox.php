@@ -90,6 +90,112 @@ $quote_intent_js = \Activitypub\get_quote_intent_js();
 	<h3><?php esc_html_e( 'Android', 'activitypub' ); ?></h3>
 	<p><?php esc_html_e( 'Install your site as an app with a Progressive Web App plugin (PWA, SuperPWA, PWA for WP or iWorks PWA) and it shows up in the share sheet of your device. This works in Chrome and browsers based on it, and needs pretty permalinks.', 'activitypub' ); ?></p>
 </div>
+<?php
+// What a link of each scheme the endpoint takes is for.
+$protocols = array(
+	'web+activitypub' => __( 'For any profile or post.', 'activitypub' ),
+	'web+follow'      => __( 'For a profile you want to follow.', 'activitypub' ),
+	'web+reply'       => __( 'For a post you want to reply to.', 'activitypub' ),
+	'web+share'       => __( 'For a post you want to quote.', 'activitypub' ),
+);
+?>
+<div class="card activitypub" id="activitypub-protocol-handler">
+	<h2><?php esc_html_e( 'Fediverse Protocol Handler ⁂', 'activitypub' ); ?></h2>
+	<p><?php esc_html_e( 'An email link opens your mail program, whichever one you use. A website can link to a Fediverse profile or post the same way, and leave it to you where it opens. Register your blog for these links, and a click on one takes you to your own site, where you can follow the profile or reply to the post.', 'activitypub' ); ?></p>
+	<table class="wp-list-table widefat fixed striped table-view-list">
+		<thead>
+			<tr>
+				<th><?php esc_html_e( 'Link', 'activitypub' ); ?></th>
+				<th><?php esc_html_e( 'What it is for', 'activitypub' ); ?></th>
+				<th class="activitypub-protocol-handler-register hidden"><span class="screen-reader-text"><?php esc_html_e( 'Register', 'activitypub' ); ?></span></th>
+			</tr>
+		</thead>
+		<tbody>
+			<?php foreach ( \Activitypub\Rest\Interaction_Controller::get_protocol_handlers() as $protocol => $url ) : ?>
+				<tr>
+					<td><code><?php echo esc_html( $protocol ); ?>:</code></td>
+					<td><?php echo esc_html( $protocols[ $protocol ] ?? '' ); ?></td>
+					<td class="activitypub-protocol-handler-register hidden">
+						<?php // translators: %s: A link scheme, for example "web+follow:". ?>
+						<button type="button" class="button button-small" data-protocol="<?php echo esc_attr( $protocol ); ?>" data-url="<?php echo esc_attr( $url ); ?>" aria-label="<?php echo esc_attr( sprintf( __( 'Register %s', 'activitypub' ), $protocol . ':' ) ); ?>"><?php esc_html_e( 'Register', 'activitypub' ); ?></button>
+					</td>
+				</tr>
+			<?php endforeach; ?>
+		</tbody>
+	</table>
+	<p>
+		<?php
+		printf(
+			// translators: %s: A link scheme.
+			esc_html__( 'Your blog looks at what a link points to: a profile opens the follow screen, a post opens the editor with a reply, or with a quote when it is a %s link.', 'activitypub' ),
+			'<code>web+share:</code>'
+		);
+		?>
+	</p>
+	<?php if ( '1' !== \get_option( 'activitypub_following_ui', '0' ) ) : ?>
+		<p>
+			<?php
+			if ( current_user_can( 'manage_options' ) ) {
+				echo wp_kses(
+					sprintf(
+						// translators: %s: The URL of the advanced settings.
+						__( 'Following is turned off on this site, so a link to a profile has nowhere to go yet. You can turn it on in the <a href="%s">advanced settings</a>.', 'activitypub' ),
+						esc_url( admin_url( 'options-general.php?page=activitypub&tab=advanced' ) )
+					),
+					array( 'a' => array( 'href' => true ) )
+				);
+			} else {
+				esc_html_e( 'Following is turned off on this site, so a link to a profile has nowhere to go yet. An administrator can turn it on.', 'activitypub' );
+			}
+			?>
+		</p>
+	<?php endif; ?>
+	<p>
+		<?php
+		printf(
+			// translators: 1: The scheme of a web address. 2: An example link.
+			esc_html__( 'The address follows without its %1$s, for example %2$s.', 'activitypub' ),
+			'<code>https://</code>',
+			'<code>web+follow:example.social/@alice</code>'
+		);
+		?>
+	</p>
+	<p id="activitypub-protocol-handler-register-desc" hidden><?php esc_html_e( 'Register your blog for each kind of link you want to open with it. Your browser asks you to confirm. To undo it later, remove your blog from the protocol handlers in the settings of your browser.', 'activitypub' ); ?></p>
+	<p id="activitypub-protocol-handler-unsupported"><?php esc_html_e( 'This browser cannot register a website for these links. It works in Chrome, Edge and Firefox on a computer, on a site that uses HTTPS.', 'activitypub' ); ?></p>
+	<p id="activitypub-protocol-handler-status" role="status"></p>
+	<script>
+	( function() {
+		// Only some browsers can do this, and only on a secure page.
+		if ( ! navigator.registerProtocolHandler || ! window.isSecureContext ) {
+			return;
+		}
+
+		var status = document.getElementById( 'activitypub-protocol-handler-status' );
+
+		document.getElementById( 'activitypub-protocol-handler-register-desc' ).hidden = false;
+		document.getElementById( 'activitypub-protocol-handler-unsupported' ).hidden = true;
+
+		// The column with the buttons is hidden with the class core styles; the hidden attribute loses against the button styles.
+		document.querySelectorAll( '.activitypub-protocol-handler-register' ).forEach( function( cell ) {
+			cell.classList.remove( 'hidden' );
+		} );
+
+		// One button per scheme, so every request to the browser has its own click.
+		document.querySelectorAll( '#activitypub-protocol-handler button[data-protocol]' ).forEach( function( button ) {
+			button.addEventListener( 'click', function() {
+				// The browser does not say whether the user confirmed, only whether it took the request.
+				try {
+					navigator.registerProtocolHandler( button.dataset.protocol, button.dataset.url );
+					status.textContent = <?php echo wp_json_encode( __( 'Your browser has the request. Confirm it there if it asks.', 'activitypub' ) ); ?>;
+				} catch ( error ) {
+					window.console.error( error );
+					status.textContent = <?php echo wp_json_encode( __( 'Your browser refused to register this blog. This happens when the dashboard and the site are on different addresses.', 'activitypub' ) ); ?>;
+				}
+			} );
+		} );
+	} )();
+	</script>
+</div>
 <div class="card activitypub" id="activitypub-intents">
 	<h2><?php esc_html_e( 'Fediverse Intents ⁂', 'activitypub' ); ?></h2>
 	<p><?php esc_html_e( 'A Post Intent opens the editor with a Fediverse link already filled in, so you can write about a post from Mastodon, Pixelfed or any other Fediverse server without copying the URL by hand. The bookmarklet above uses it, and you can also link to it yourself.', 'activitypub' ); ?></p>
