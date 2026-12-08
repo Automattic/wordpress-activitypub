@@ -66,6 +66,30 @@ $quote_intent_js = \Activitypub\get_quote_intent_js();
 		</script>
 	</form>
 </div>
+<div class="card activitypub" id="activitypub-share-sheet">
+	<h2><?php esc_html_e( 'Fediverse Share Sheet ⁂', 'activitypub' ); ?></h2>
+	<p><?php esc_html_e( 'On a phone or tablet, share a Fediverse link from any app to your blog to follow the profile or to reply to the post, the way the bookmarklets work in a desktop browser.', 'activitypub' ); ?></p>
+	<h3><?php esc_html_e( 'iPhone, iPad and Mac', 'activitypub' ); ?></h3>
+	<p><?php esc_html_e( 'Create a new shortcut in the Shortcuts app, turn on “Show in Share Sheet” for URLs and text, and add these actions:', 'activitypub' ); ?></p>
+	<ol>
+		<li><?php esc_html_e( '“Get URLs from Input”, with the Shortcut Input.', 'activitypub' ); ?></li>
+		<li><?php esc_html_e( '“URL Encode”, with the URL from the first action.', 'activitypub' ); ?></li>
+		<li><?php esc_html_e( '“Open URLs”, with this address followed by the encoded text:', 'activitypub' ); ?></li>
+	</ol>
+	<?php // add_query_arg() leaves out the "=" of an empty value, and the shared link is appended right after it. ?>
+	<p><input type="url" class="large-text code" readonly="readonly" onfocus="this.select();" aria-label="<?php esc_attr_e( 'Address for the “Open URLs” action', 'activitypub' ); ?>" value="<?php echo esc_url( \add_query_arg( 'uri', '', \Activitypub\get_rest_url_by_path( 'interactions' ) ) ); ?>=" /></p>
+	<p>
+		<?php
+		printf(
+			// translators: %s: A query parameter.
+			esc_html__( 'Add %s to the end of the address to quote a post instead of replying to it.', 'activitypub' ),
+			'<code>&amp;intent=quote</code>'
+		);
+		?>
+	</p>
+	<h3><?php esc_html_e( 'Android', 'activitypub' ); ?></h3>
+	<p><?php esc_html_e( 'Install your site as an app with a Progressive Web App plugin (PWA, SuperPWA, PWA for WP or iWorks PWA) and it shows up in the share sheet of your device. This works in Chrome and browsers based on it, and needs pretty permalinks.', 'activitypub' ); ?></p>
+</div>
 <div class="card activitypub" id="activitypub-intents">
 	<h2><?php esc_html_e( 'Fediverse Intents ⁂', 'activitypub' ); ?></h2>
 	<p><?php esc_html_e( 'A Post Intent opens the editor with a Fediverse link already filled in, so you can write about a post from Mastodon, Pixelfed or any other Fediverse server without copying the URL by hand. The bookmarklet above uses it, and you can also link to it yourself.', 'activitypub' ); ?></p>

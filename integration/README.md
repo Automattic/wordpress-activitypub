@@ -12,7 +12,7 @@ if ( \defined( 'JETPACK__VERSION' ) ) {
 }
 ```
 
-A few integrations are always initialized (`Nodeinfo`, `Opengraph`, `Webfinger`, `Surge`, `Litespeed_Cache`, `Stream`) because they either target an always-available surface or do their own detection inside `init()`. Nothing in `plugin_init()` reads an option: on a multisite host it can run before the request is switched to its site, so a setting-dependent integration (`Opengraph`) defers to the `init` action and checks the setting there.
+A few integrations are always initialized (`Nodeinfo`, `Opengraph`, `Webfinger`, `Surge`, `Litespeed_Cache`, `Stream`, `Pwa`) because they either target an always-available surface or do their own detection inside `init()`. Nothing in `plugin_init()` reads an option: on a multisite host it can run before the request is switched to its site, so a setting-dependent integration (`Opengraph`) defers to the `init` action and checks the setting there.
 
 ## Two patterns
 
@@ -37,6 +37,7 @@ A few integrations are always initialized (`Nodeinfo`, `Opengraph`, `Webfinger`,
 | **Jetpack** | Syncs ActivityPub options and follower/following meta to WordPress.com, adds a Reader link on the Following screen, enables the Following UI, adapts the "share to reply" flow, and federates podcast episodes from both Posts to Podcast and Jetpack Podcast with their audio and cover art. |
 | **Enable Mastodon Apps** | Feeds ActivityPub account, follower, post, and notification data to [Enable Mastodon Apps](https://wordpress.org/plugins/enable-mastodon-apps/) so native Mastodon client apps work against the site. |
 | **BuddyPress** | Maps BuddyPress member profiles into ActivityPub actors and adapts the Followers/Following blocks. |
+| **PWA** | Adds the interaction endpoint as share target to the web app manifest of [PWA](https://wordpress.org/plugins/pwa/), [SuperPWA](https://wordpress.org/plugins/super-progressive-web-apps/), [PWA for WP](https://wordpress.org/plugins/pwa-for-wp/) and [iWorks PWA](https://wordpress.org/plugins/iworks-pwa/), so the installed site takes shared Fediverse links. |
 
 ### Content & publishing
 

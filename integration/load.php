@@ -147,6 +147,15 @@ function plugin_init() {
 	}
 
 	/**
+	 * Adds Progressive Web App support.
+	 *
+	 * The filters only run when one of the supported PWA plugins builds its manifest.
+	 *
+	 * @see https://wordpress.org/plugins/pwa/
+	 */
+	Pwa::init();
+
+	/**
 	 * Adds Seriously Simple Podcasting support.
 	 *
 	 * This class handles the compatibility with Seriously Simple Podcasting.
