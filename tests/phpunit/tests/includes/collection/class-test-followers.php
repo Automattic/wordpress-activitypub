@@ -783,4 +783,44 @@ class Test_Followers extends \WP_UnitTestCase {
 		$this->assertSame( $other_id, Followers::get_by_uri( 1, $requested )->ID );
 		$this->assertSame( $post_id, Followers::get_by_uri( 1, $stored )->ID );
 	}
+
+	/**
+	 * Test that get_by_authority() only returns followers whose inbox is on the host of the authority.
+	 *
+	 * @covers ::get_by_authority
+	 */
+	public function test_get_by_authority_matches_the_host_of_the_inbox() {
+		// Inbox of the actor, and whether it is on `foo.example`.
+		$inboxes = array(
+			'https://foo.example/inbox'                   => true,
+			'https://FOO.example/users/b/inbox'           => true,
+			'https://foo.example:8443/inbox'              => true,
+			'https://foo.examples.example/inbox'          => false,
+			'https://foo.example.other.example/inbox'     => false,
+			'https://other.example/https://foo.example/c' => false,
+			'https://foo.example@other.example/inbox'     => false,
+			'https://foó.example/inbox'                   => false,
+		);
+
+		$expected = array();
+		foreach ( $inboxes as $inbox => $matches ) {
+			$post_id = self::factory()->post->create(
+				array(
+					'post_type'   => Remote_Actors::POST_TYPE,
+					'post_status' => 'publish',
+				)
+			);
+			\add_post_meta( $post_id, '_activitypub_inbox', $inbox );
+			\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, 1 );
+
+			if ( $matches ) {
+				$expected[] = $post_id;
+			}
+		}
+
+		$found = \wp_list_pluck( Followers::get_by_authority( 1, 'https://foo.example' ), 'ID' );
+		\sort( $found );
+
+		$this->assertSame( $expected, $found );
+	}
 }

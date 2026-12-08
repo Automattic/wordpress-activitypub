@@ -12,6 +12,7 @@ use Activitypub\Activity\Activity;
 use function Activitypub\add_to_outbox;
 use function Activitypub\get_stored_id_forms;
 use function Activitypub\is_ap_actor;
+use function Activitypub\is_same_host;
 use function Activitypub\unescape_guid;
 
 /**
@@ -411,14 +412,14 @@ class Following {
 	/**
 	 * Get partial followers collection for a specific instance.
 	 *
-	 * Returns only followers whose ID shares the specified URI authority.
+	 * Returns only followers whose inbox is on the host of the specified URI authority.
 	 * Used for FEP-8fcf synchronization.
 	 *
 	 * @param int    $user_id   The user ID whose followers to get.
 	 * @param string $authority The URI authority (scheme + host) to filter by.
 	 * @param string $state     The following state to filter by (accepted or pending). Default is accepted.
 	 *
-	 * @return array Array of follower URLs.
+	 * @return \WP_Post[] Array of WP_Post objects.
 	 */
 	public static function get_by_authority( $user_id, $authority, $state = self::FOLLOWING_META_KEY ) {
 		$posts = new \WP_Query(
@@ -443,7 +444,15 @@ class Following {
 			)
 		);
 
-		return $posts->posts ?? array();
+		// Only actors whose inbox is on the host of the authority are kept.
+		return \array_values(
+			\array_filter(
+				$posts->posts ?? array(),
+				static function ( $post ) use ( $authority ) {
+					return is_same_host( $authority, \get_post_meta( $post->ID, '_activitypub_inbox', true ) );
+				}
+			)
+		);
 	}
 
 	/**
