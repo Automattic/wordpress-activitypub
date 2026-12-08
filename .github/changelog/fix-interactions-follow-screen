@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Following someone from another site now opens a Following screen your site has, instead of a "not allowed" page when only the blog profile is enabled.

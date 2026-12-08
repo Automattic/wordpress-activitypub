@@ -11,6 +11,7 @@ use Activitypub\Activity\Activity;
 use Activitypub\Collection\Actors;
 use Activitypub\Proxy;
 
+use function Activitypub\is_user_type_disabled;
 use function Activitypub\user_can_activitypub;
 
 /**
@@ -151,11 +152,7 @@ class Interaction_Controller extends \WP_REST_Controller {
 			case 'Application':
 			case 'Organization':
 				if ( \get_option( 'activitypub_following_ui', '0' ) ) {
-					if ( user_can_activitypub( \get_current_user_id() ) ) {
-						$redirect_url = \admin_url( 'users.php?page=activitypub-following-list&resource=' . $url_param );
-					} elseif ( user_can_activitypub( Actors::BLOG_USER_ID ) ) {
-						$redirect_url = \admin_url( 'options-general.php?page=activitypub&tab=following&resource=' . $url_param );
-					}
+					$redirect_url = $this->get_following_screen_url( $url_param );
 				}
 
 				/**
@@ -246,5 +243,40 @@ class Interaction_Controller extends \WP_REST_Controller {
 		}
 
 		return new \WP_REST_Response( null, 302, array( 'Location' => $redirect_url ) );
+	}
+
+	/**
+	 * Returns the admin screen where the visitor can follow an actor.
+	 *
+	 * A browser that follows the interaction link sends no REST nonce, so core treats the request as
+	 * logged out and the current user ID is 0, which is also `Actors::BLOG_USER_ID`. The visitor is
+	 * then only known once they reach wp-admin, so for such a request the screen is chosen by which
+	 * actors the site has: the Users screen exists for every user who can use ActivityPub, the
+	 * settings tab only for the blog actor.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string $url_param The URL-encoded ID of the actor to follow.
+	 *
+	 * @return string The admin URL, or an empty string if no actor on this site can follow.
+	 */
+	private function get_following_screen_url( $url_param ) {
+		$user_id = \get_current_user_id();
+
+		if ( $user_id ) {
+			$per_user_screen = user_can_activitypub( $user_id );
+		} else {
+			$per_user_screen = ! is_user_type_disabled( 'user' );
+		}
+
+		if ( $per_user_screen ) {
+			return \admin_url( 'users.php?page=activitypub-following-list&resource=' . $url_param );
+		}
+
+		if ( user_can_activitypub( Actors::BLOG_USER_ID ) ) {
+			return \admin_url( 'options-general.php?page=activitypub&tab=following&resource=' . $url_param );
+		}
+
+		return '';
 	}
 }
