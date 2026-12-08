@@ -31,6 +31,12 @@ use function Activitypub\resolve_public_host;
  * @since 8.1.0
  */
 trait Event_Stream {
+	/**
+	 * How many seconds a stream runs before it ends and the client connects again.
+	 *
+	 * @var int
+	 */
+	private static $stream_lifetime = 300;
 
 	/**
 	 * Map of ActivityPub activity types to SSE event types.
@@ -55,6 +61,7 @@ trait Event_Stream {
 	 *
 	 * Requires OAuth authentication with the read scope. The stream delivers the same
 	 * activities as the paged collection, only as they happen, so it asks for the same scope.
+	 * An account can have only a few streams open at once.
 	 *
 	 * Falls back to `access_token` query parameter for EventSource clients,
 	 * since the browser EventSource API cannot send custom headers.
@@ -77,13 +84,60 @@ trait Event_Stream {
 			return $oauth_result;
 		}
 
-		$user_id = $request->get_param( 'user_id' );
+		$allowed = null === $request->get_param( 'user_id' ) ? true : $this->verify_owner( $request );
 
-		if ( null === $user_id ) {
+		// A caller who may open the stream needs a free place for it.
+		return true === $allowed ? $this->claim_stream() : $allowed;
+	}
+
+	/**
+	 * Take one of the caller's places for an open stream.
+	 *
+	 * The open streams are counted, not how often one is opened: a place is given back when
+	 * the request ends, so a client that connects again is not held up by the stream it just
+	 * lost. Every place is stored on its own, so giving one back never touches another stream's
+	 * place, and a place that was never given back is free again once its stream would have
+	 * ended. The count is not atomic, like every allowance here: two streams opened at the same
+	 * moment can both get the last place.
+	 *
+	 * @since unreleased
+	 *
+	 * @return true|\WP_Error True when the caller has a place left, WP_Error otherwise.
+	 */
+	protected function claim_stream() {
+		/** This filter is documented in includes/class-throttle.php */
+		$limit = (int) \apply_filters( 'activitypub_rate_limit', 10, 'stream' );
+
+		for ( $place = 0; $place < $limit; $place++ ) {
+			$key = \sprintf( 'activitypub_stream_%d_%d', \get_current_user_id(), $place );
+
+			if ( false !== \get_transient( $key ) ) {
+				continue;
+			}
+
+			// Finding and reaching another server and its last read come on top of the time a stream runs.
+			\set_transient( $key, 1, self::$stream_lifetime + 2 * MINUTE_IN_SECONDS );
+
+			// The request ends when the stream does, whichever way that happens.
+			\add_action(
+				'shutdown',
+				static function () use ( $key ) {
+					\delete_transient( $key );
+				}
+			);
+
 			return true;
 		}
 
-		return $this->verify_owner( $request );
+		return new \WP_Error(
+			'activitypub_rate_limited',
+			\__( 'Too many requests. Please try again later.', 'activitypub' ),
+			array(
+				'status' => 429,
+				'type'   => 'https://w3id.org/fep/c180#rate-limit-exceeded',
+				'title'  => 'Rate limit exceeded',
+			)
+		);
 	}
 
 	/**
@@ -160,7 +214,7 @@ trait Event_Stream {
 
 		$this->send_sse_comment( 'connected' );
 
-		while ( ( \time() - $start ) < 300 ) {
+		while ( ( \time() - $start ) < self::$stream_lifetime ) {
 			if ( \connection_aborted() ) {
 				break;
 			}
@@ -300,29 +354,8 @@ trait Event_Stream {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Raw stream operation.
 		\fwrite( $stream, $request_headers );
 
-		// Read and skip the HTTP response headers.
-		$header_complete = false;
-		$status_code     = 0;
-
-		while ( ! \feof( $stream ) ) {
-			$line = \fgets( $stream, 8192 );
-
-			if ( false === $line ) {
-				break;
-			}
-
-			if ( ! $status_code && \preg_match( '/^HTTP\/\d\.\d (\d{3})/', $line, $matches ) ) {
-				$status_code = (int) $matches[1];
-			}
-
-			// Empty line signals end of headers.
-			if ( "\r\n" === $line || "\n" === $line ) {
-				$header_complete = true;
-				break;
-			}
-		}
-
-		if ( ! $header_complete || 200 !== $status_code ) {
+		// The response head has 15 seconds to arrive; the stream itself runs for minutes only once it did.
+		if ( 200 !== $this->read_response_status( $stream, 15 ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Raw stream operation.
 			\fclose( $stream );
 			\status_header( 502 );
@@ -343,21 +376,33 @@ trait Event_Stream {
 
 		$start = \time();
 
+		/*
+		 * The relay only writes lines of its own between two events of the remote stream, so the
+		 * empty line that ends its own line never ends an event that is still arriving.
+		 */
+		$tail        = '';
+		$event_ended = true;
+
 		\stream_set_timeout( $stream, 10 );
 
-		while ( ! \feof( $stream ) && ( \time() - $start ) < 300 ) {
+		while ( ! \feof( $stream ) && ( \time() - $start ) < self::$stream_lifetime ) {
 			if ( \connection_aborted() ) {
 				break;
 			}
 
-			$line = \fgets( $stream, 8192 );
+			// Read what has arrived, so the lifetime of the stream is checked between two reads.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Raw stream operation.
+			$chunk = \fread( $stream, 8192 );
 
-			if ( false === $line ) {
+			if ( false === $chunk || '' === $chunk ) {
 				$meta = \stream_get_meta_data( $stream );
 
 				if ( ! empty( $meta['timed_out'] ) ) {
-					$this->send_sse_comment( 'keepalive ' . \gmdate( 'c' ) );
-					$this->flush_output();
+					if ( $event_ended ) {
+						$this->send_sse_comment( 'keepalive ' . \gmdate( 'c' ) );
+						$this->flush_output();
+					}
+
 					continue;
 				}
 
@@ -365,17 +410,83 @@ trait Event_Stream {
 			}
 
 			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Relaying raw SSE protocol data.
-			echo $line;
+			echo $chunk;
 			$this->flush_output();
+
+			// Two line ends take at most four bytes, and a chunk can end between them.
+			$tail        = \substr( $tail . $chunk, -4 );
+			$event_ended = $this->ends_event( $tail );
 		}
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Raw stream operation.
 		\fclose( $stream );
 
-		$this->send_sse_comment( 'proxy timeout' );
-		$this->flush_output();
+		if ( $event_ended ) {
+			$this->send_sse_comment( 'proxy timeout' );
+			$this->flush_output();
+		}
 
 		exit;
+	}
+
+	/**
+	 * Check whether the bytes of a stream end between two events.
+	 *
+	 * An event ends with an empty line, whichever of the three line ends the remote uses.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string $bytes The last bytes of the stream; four are enough.
+	 *
+	 * @return bool True when the bytes end with an empty line.
+	 */
+	protected function ends_event( $bytes ) {
+		return "\n\n" === \substr( \str_replace( array( "\r\n", "\r" ), "\n", $bytes ), -2 );
+	}
+
+	/**
+	 * Read the head of a remote response and return its status code.
+	 *
+	 * The whole head has to arrive within the given time and stay below 16 KB. It is read byte by
+	 * byte, so the time is checked for all of it and no byte of the body is taken from the caller.
+	 *
+	 * @since unreleased
+	 *
+	 * @param resource $stream  The stream the request was sent on.
+	 * @param int      $timeout How many seconds the whole head may take.
+	 *
+	 * @return int The status code, or 0 when no complete head arrived in time.
+	 */
+	protected function read_response_status( $stream, $timeout ) {
+		$deadline = \time() + $timeout;
+		$head     = '';
+
+		// One byte per round, so the rounds count the size of the head.
+		for ( $read = 0; $read < 16384; $read++ ) {
+			$remaining = $deadline - \time();
+
+			if ( $remaining <= 0 ) {
+				return 0;
+			}
+
+			\stream_set_timeout( $stream, $remaining );
+
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Raw stream operation.
+			$byte = \fread( $stream, 1 );
+
+			if ( false === $byte || '' === $byte ) {
+				return 0;
+			}
+
+			$head .= $byte;
+
+			// An empty line ends the head.
+			if ( "\n\n" === \substr( $head, -2 ) || "\n\r\n" === \substr( $head, -3 ) ) {
+				return \preg_match( '/^HTTP\/\d\.\d (\d{3})/', $head, $matches ) ? (int) $matches[1] : 0;
+			}
+		}
+
+		return 0;
 	}
 
 	/**
