@@ -472,7 +472,7 @@ class Followers {
 	/**
 	 * Get partial followers collection for a specific instance.
 	 *
-	 * Returns only followers whose ID shares the specified URI authority.
+	 * Returns only followers whose inbox is on the host of the specified URI authority.
 	 * Used for FEP-8fcf synchronization.
 	 *
 	 * @param int    $user_id   The user ID whose followers to get.
@@ -503,7 +503,15 @@ class Followers {
 			)
 		);
 
-		return $posts->posts ?? array();
+		// Only followers whose inbox is on the host of the authority are kept.
+		return \array_values(
+			\array_filter(
+				$posts->posts ?? array(),
+				static function ( $post ) use ( $authority ) {
+					return is_same_host( $authority, \get_post_meta( $post->ID, '_activitypub_inbox', true ) );
+				}
+			)
+		);
 	}
 
 	/**

@@ -19,6 +19,7 @@ use Activitypub\Collection\Following;
 use Activitypub\Collection\Inbox;
 use Activitypub\Collection\Outbox;
 use Activitypub\Collection\Remote_Actors;
+use Activitypub\Handler\Feature_Request;
 use Activitypub\OAuth\Client;
 use Activitypub\OAuth\Token;
 use Activitypub\Transformer\Factory;
@@ -258,6 +259,10 @@ class Migration {
 
 			// Older handles were cached without verification and cannot be trusted for lookups.
 			\delete_post_meta_by_key( '_activitypub_acct' );
+		}
+
+		if ( \version_compare( $version_from_db, 'unreleased', '<' ) ) {
+			self::migrate_feature_stamp_keys();
 		}
 
 		/*
@@ -1565,6 +1570,45 @@ class Migration {
 					$token_like,
 					$refresh_like
 				)
+			);
+		}
+
+		\wp_cache_delete_multiple( $user_ids, 'user_meta' );
+	}
+
+	/**
+	 * Move the feature stamps of user actors to the key that carries the site's table prefix.
+	 *
+	 * On a single site the stamps move and keep their IDs, so their URLs stay valid. On a
+	 * multisite network, or when sites share the user tables, the user meta is shared by all
+	 * sites and a stamp does not name the site it was issued on, so the stamps are deleted and
+	 * have to be requested again.
+	 *
+	 * @since unreleased
+	 *
+	 * @return void
+	 */
+	public static function migrate_feature_stamp_keys() {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$user_ids = $wpdb->get_col(
+			$wpdb->prepare( "SELECT DISTINCT user_id FROM {$wpdb->usermeta} WHERE meta_key = %s", Feature_Request::STAMP_META_KEY )
+		);
+
+		if ( empty( $user_ids ) ) {
+			return;
+		}
+
+		if ( \is_multisite() || \defined( 'CUSTOM_USER_META_TABLE' ) ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->query(
+				$wpdb->prepare( "DELETE FROM {$wpdb->usermeta} WHERE meta_key = %s", Feature_Request::STAMP_META_KEY )
+			);
+		} else {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->query(
+				$wpdb->prepare( "UPDATE {$wpdb->usermeta} SET meta_key = %s WHERE meta_key = %s", Feature_Request::get_stamp_key(), Feature_Request::STAMP_META_KEY )
 			);
 		}
 

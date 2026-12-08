@@ -210,6 +210,11 @@ class Activity extends Base_Object {
 	/**
 	 * Fills the Activity with the specified activity object.
 	 *
+	 * A response (`Accept`, `Reject`, `TentativeAccept`, `TentativeReject`) takes nothing over
+	 * from the activity it answers, and embeds that activity without its audience.
+	 *
+	 * @since unreleased A response takes nothing over from the activity it answers.
+	 *
 	 * @return void
 	 */
 	public function pre_fill_activity_from_object() {
@@ -224,6 +229,24 @@ class Activity extends Base_Object {
 
 		// Check if `$object` is an object and copy some properties otherwise do nothing.
 		if ( ! \is_object( $object ) ) {
+			return;
+		}
+
+		/*
+		 * A response answers the activity it embeds, it does not repeat it.
+		 * Its sender addresses it, so nothing (audience, reply target, dates)
+		 * is taken over from the answered activity, and the answered activity
+		 * is embedded without an audience, which readers would fall back to.
+		 */
+		if ( \in_array( $this->get_type(), array( 'Accept', 'Reject', 'TentativeAccept', 'TentativeReject' ), true ) ) {
+			$object = clone $object;
+			foreach ( array( 'to', 'bto', 'cc', 'bcc', 'audience', 'in_reply_to' ) as $i ) {
+				if ( null !== $object->get( $i ) ) {
+					$object->set( $i, null );
+				}
+			}
+			$this->set( 'object', $object );
+
 			return;
 		}
 

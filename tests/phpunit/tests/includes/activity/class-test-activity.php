@@ -13,6 +13,8 @@ use Activitypub\Collection\Actors;
 use Activitypub\Transformer\Post;
 use DMS\PHPUnitExtensions\ArraySubset\Assert;
 
+use function Activitypub\is_activity_public;
+
 /**
  * Test class for Activity.
  *
@@ -250,11 +252,98 @@ class Test_Activity extends \WP_UnitTestCase {
 		$activity->set_actor( Actors::get_by_id( $user_id )->get_id() );
 		$activity->set_object( $activity_object );
 
-		$this->assertContains( 'https://example.com/author/123', $activity->get_to() );
+		$this->assertEmpty( $activity->get_to(), 'A response is not addressed by the activity it answers.' );
 
 		$activity->set_to( array( 'https://example.com/author/456' ) );
 		$activity->set_object( $activity_object );
 
 		$this->assertContains( 'https://example.com/author/456', $activity->get_to() );
+	}
+
+	/**
+	 * Test that a response takes nothing over from the activity it answers.
+	 *
+	 * @dataProvider response_types
+	 * @covers ::pre_fill_activity_from_object
+	 *
+	 * @param string $type The response type.
+	 */
+	public function test_response_does_not_inherit_from_answered_activity( $type ) {
+		$follower = 'https://remote.example/users/alice';
+
+		$activity = new Activity();
+		$activity->set_type( $type );
+		$activity->set_actor( 'https://local.example/users/bob' );
+		$activity->set_object(
+			array(
+				'id'     => 'https://remote.example/activities/1',
+				'type'   => 'Follow',
+				'actor'  => $follower,
+				'object' => array(
+					'id'        => 'https://local.example/users/bob',
+					'type'      => 'Person',
+					'to'        => array( 'https://one.example/users/a' ),
+					'cc'        => array( 'https://www.w3.org/ns/activitystreams#Public', 'https://two.example/users/b' ),
+					'bto'       => array( 'https://three.example/users/c' ),
+					'bcc'       => array( 'https://four.example/users/d' ),
+					'audience'  => array( 'https://five.example/groups/e' ),
+					'inReplyTo' => 'https://six.example/notes/f',
+					'published' => '2020-01-01T00:00:00Z',
+				),
+			)
+		);
+		$activity->set_to( array( $follower ) );
+
+		$this->assertSame( array( $follower ), $activity->get_to() );
+		foreach ( array( 'cc', 'bto', 'bcc', 'audience', 'in_reply_to', 'published', 'id' ) as $property ) {
+			$this->assertEmpty( $activity->get( $property ), \sprintf( 'The %s of the answered activity must not be taken over.', $property ) );
+		}
+
+		// The answered activity stays embedded with its id, actor and object, but without an audience.
+		$json = $activity->to_array();
+		foreach ( array( 'to', 'cc', 'audience', 'inReplyTo' ) as $property ) {
+			$this->assertArrayNotHasKey( $property, $json['object'], \sprintf( 'The answered activity must not carry a %s.', $property ) );
+		}
+		$this->assertFalse( is_activity_public( $json ), 'A response is never public.' );
+		$this->assertSame( 'https://remote.example/activities/1', $json['object']['id'] );
+		$this->assertSame( $follower, $json['object']['actor'] );
+		$this->assertSame( 'https://local.example/users/bob', $json['object']['object']['id'] );
+	}
+
+	/**
+	 * Every response type an Activity can have.
+	 *
+	 * @return array[]
+	 */
+	public function response_types() {
+		return array(
+			'Accept'          => array( 'Accept' ),
+			'Reject'          => array( 'Reject' ),
+			'TentativeAccept' => array( 'TentativeAccept' ),
+			'TentativeReject' => array( 'TentativeReject' ),
+		);
+	}
+
+	/**
+	 * Test that a Create still takes the audience of its object.
+	 *
+	 * @covers ::pre_fill_activity_from_object
+	 */
+	public function test_create_inherits_audience_from_object() {
+		$activity = new Activity();
+		$activity->set_type( 'Create' );
+		$activity->set_object(
+			array(
+				'id'           => 'https://local.example/notes/1',
+				'type'         => 'Note',
+				'attributedTo' => 'https://local.example/users/bob',
+				'to'           => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'cc'           => array( 'https://remote.example/users/alice' ),
+			)
+		);
+
+		$this->assertSame( array( 'https://www.w3.org/ns/activitystreams#Public' ), $activity->get_to() );
+		$this->assertSame( array( 'https://remote.example/users/alice' ), $activity->get_cc() );
+		$this->assertSame( 'https://local.example/users/bob', $activity->get_actor() );
 	}
 }

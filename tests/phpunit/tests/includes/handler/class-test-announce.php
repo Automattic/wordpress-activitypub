@@ -8,6 +8,9 @@
 namespace Activitypub\Tests\Handler;
 
 use Activitypub\Activity\Activity;
+use Activitypub\Collection\Actors;
+use Activitypub\Collection\Followers;
+use Activitypub\Collection\Outbox;
 use Activitypub\Handler\Announce;
 use Activitypub\Model\Blog;
 use Activitypub\Moderation;
@@ -195,9 +198,9 @@ class Test_Announce extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * An announced activity is relayed on the hook the inbox uses for its type, a request is not relayed.
+	 * An announced activity is relayed on the hook the inbox uses for its type, and only the types groups relay are.
 	 *
-	 * Loops over every activity type, so a new type is checked as well.
+	 * Loops over every activity type. A new type is not relayed until it is added to the list in the handler.
 	 *
 	 * @covers ::handle_announce
 	 */
@@ -242,7 +245,7 @@ class Test_Announce extends \WP_UnitTestCase {
 			\remove_action( 'activitypub_inbox', array( $global, 'action' ), 10 );
 			\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
 
-			$expected = \str_ends_with( $type, 'Request' ) ? 0 : 1;
+			$expected = \in_array( $type, array( 'Create', 'Update', 'Delete', 'Like', 'Dislike' ), true ) ? 1 : 0;
 			$this->assertSame( $expected, $typed->get_call_count(), \sprintf( 'Announced %s on %s.', $type, $hook ) );
 			$this->assertSame( $expected, $global->get_call_count(), \sprintf( 'Announced %s on activitypub_inbox.', $type ) );
 
@@ -250,6 +253,118 @@ class Test_Announce extends \WP_UnitTestCase {
 				$this->assertSame( camel_to_snake_case( $type ), $global->get_args()[0][2], \sprintf( 'The type passed for an announced %s.', $type ) );
 			}
 		}
+	}
+
+	/**
+	 * An announced Undo is not relayed, whatever it undoes.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_does_not_relay_an_undo() {
+		foreach ( array( 'Like', 'Dislike', 'Follow', 'Block' ) as $type ) {
+			$activity_url = \sprintf( 'https://example.com/activities/undo-%s', $type );
+			$fetch        = function ( $pre, $url_or_object ) use ( $activity_url, $type ) {
+				if ( $activity_url !== $url_or_object ) {
+					return $pre;
+				}
+
+				return array(
+					'id'     => $activity_url,
+					'type'   => 'Undo',
+					'actor'  => 'https://example.com/user',
+					'object' => array(
+						'id'     => \sprintf( 'https://example.com/activities/%s', $type ),
+						'type'   => $type,
+						'actor'  => 'https://example.com/user',
+						'object' => $this->post_permalink,
+					),
+				);
+			};
+			\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+
+			$inbox = new \MockAction();
+			\add_action( 'activitypub_inbox_undo', array( $inbox, 'action' ), 0 );
+
+			$announce = array(
+				'actor'  => 'https://booster.example/user',
+				'type'   => 'Announce',
+				'id'     => \sprintf( 'https://booster.example/a/undo-%s', $type ),
+				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'object' => $activity_url,
+			);
+			Announce::handle_announce( $announce, $this->user_id );
+
+			\remove_action( 'activitypub_inbox_undo', array( $inbox, 'action' ), 0 );
+			\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+
+			$this->assertSame( 0, $inbox->get_call_count(), \sprintf( 'Announced Undo of a %s.', $type ) );
+		}
+	}
+
+	/**
+	 * An announced Follow, served by its actor's own server, neither adds a follower nor answers it.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_of_a_follow_changes_nothing() {
+		$follower     = 'https://example.com/users/follower';
+		$activity_url = 'https://example.com/activities/follow-1';
+		$profile      = array(
+			'id'                => $follower,
+			'type'              => 'Person',
+			'preferredUsername' => 'follower',
+			'inbox'             => 'https://example.com/users/follower/inbox',
+		);
+		$metadata     = static function ( $pre, $actor ) use ( $follower, $profile ) {
+			return $follower === $actor ? $profile : $pre;
+		};
+		$fetch        = function ( $pre, $url_or_object ) use ( $follower, $profile, $activity_url ) {
+			if ( $follower === $url_or_object ) {
+				return $profile;
+			}
+
+			if ( $activity_url !== $url_or_object ) {
+				return $pre;
+			}
+
+			return array(
+				'id'     => $activity_url,
+				'type'   => 'Follow',
+				'actor'  => $follower,
+				'object' => Actors::get_by_id( $this->user_id )->get_id(),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata, 10, 2 );
+
+		$outbox = static function () {
+			return \get_posts(
+				array(
+					'post_type'   => Outbox::POST_TYPE,
+					'post_status' => 'any',
+					'fields'      => 'ids',
+					'numberposts' => -1,
+				)
+			);
+		};
+
+		$followers_before = Followers::count( $this->user_id );
+		$outbox_before    = $outbox();
+
+		$announce = array(
+			'actor'  => 'https://booster.example/user',
+			'type'   => 'Announce',
+			'id'     => 'https://booster.example/a/follow-1',
+			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'object' => $activity_url,
+		);
+		Announce::handle_announce( $announce, $this->user_id );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata, 10 );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+
+		$this->assertSame( $followers_before, Followers::count( $this->user_id ), 'An announced Follow must not add a follower.' );
+		$this->assertSame( $outbox_before, $outbox(), 'An announced Follow must not be answered.' );
 	}
 
 	/**
@@ -490,7 +605,7 @@ class Test_Announce extends \WP_UnitTestCase {
 			// Served by attacker.test but claims a victim actor on another host.
 			return array(
 				'id'     => $activity_url,
-				'type'   => 'Undo',
+				'type'   => 'Like',
 				'actor'  => 'https://victim.test/users/carol',
 				'object' => 'https://victim.test/acts/reply-1',
 			);
@@ -623,26 +738,26 @@ class Test_Announce extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * The reported PoC shape: an Undo naming a victim actor, embedded inline in the
+	 * A Like naming an actor on another host, embedded inline in the
 	 * Announce, must never be dispatched from that inline copy. It is resolved from
 	 * its id, and an unfetchable / unverifiable activity is dropped.
 	 *
 	 * @covers ::handle_announce
 	 */
 	public function test_handle_announce_does_not_relay_embedded_activity() {
-		$undo_id = 'https://attacker.test/acts/undo-2';
-		$fetch   = function ( $pre, $url_or_object ) use ( $undo_id ) {
-			if ( $undo_id !== $url_or_object ) {
+		$like_id = 'https://attacker.test/acts/like-2';
+		$fetch   = function ( $pre, $url_or_object ) use ( $like_id ) {
+			if ( $like_id !== $url_or_object ) {
 				return $pre;
 			}
 
-			// The inline Undo is not served at its id (transient activity).
+			// The inline Like is not served at its id (transient activity).
 			return new \WP_Error( 'http_request_failed', 'not found' );
 		};
 		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
 
 		$inbox = new \MockAction();
-		\add_action( 'activitypub_inbox_undo', array( $inbox, 'action' ) );
+		\add_action( 'activitypub_inbox_like', array( $inbox, 'action' ) );
 
 		$announce = array(
 			'actor'  => 'https://attacker.test/users/mallory',
@@ -650,8 +765,8 @@ class Test_Announce extends \WP_UnitTestCase {
 			'id'     => 'https://attacker.test/a/2',
 			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			'object' => array(
-				'type'   => 'Undo',
-				'id'     => $undo_id,
+				'type'   => 'Like',
+				'id'     => $like_id,
 				'actor'  => 'https://victim.test/users/carol',
 				'object' => 'https://victim.test/acts/reply-2',
 			),

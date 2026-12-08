@@ -19,6 +19,7 @@ use Activitypub\Collection\Following;
 use Activitypub\Collection\Outbox;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Comment;
+use Activitypub\Handler\Feature_Request;
 use Activitypub\Migration;
 use Activitypub\OAuth\Client;
 use Activitypub\OAuth\Scope;
@@ -1839,5 +1840,58 @@ class Test_Migration extends \WP_UnitTestCase {
 		$token['user_id']   = $user_id;
 
 		return $token;
+	}
+
+	/**
+	 * Tests that the migration moves feature stamps to the site's key on a single site.
+	 *
+	 * @covers ::migrate_feature_stamp_keys
+	 */
+	public function test_migrate_feature_stamp_keys() {
+		if ( \is_multisite() ) {
+			$this->markTestSkipped( 'Single site only.' );
+		}
+
+		$user_id    = self::factory()->user->create( array( 'role' => 'author' ) );
+		$instrument = 'https://remote.example/collections/1';
+		$stamp_id   = \add_user_meta( $user_id, Feature_Request::STAMP_META_KEY, $instrument );
+
+		$this->assertNull( Feature_Request::get_stamp( $user_id, $stamp_id ), 'A stamp without the site prefix is not valid.' );
+
+		Migration::migrate_feature_stamp_keys();
+		$this->assertSame( $instrument, Feature_Request::get_stamp( $user_id, $stamp_id ), 'The stamp keeps its ID.' );
+
+		// A second run leaves the moved stamp alone.
+		Migration::migrate_feature_stamp_keys();
+		$this->assertSame( $instrument, Feature_Request::get_stamp( $user_id, $stamp_id ) );
+	}
+
+	/**
+	 * Tests that the migration deletes feature stamps without a site on a multisite network.
+	 *
+	 * @covers ::migrate_feature_stamp_keys
+	 */
+	public function test_migrate_feature_stamp_keys_multisite() {
+		if ( ! \is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+
+		$other_site = self::factory()->blog->create();
+
+		// Creating a site sets up the rewrite rules for it; go back to those of this site.
+		$GLOBALS['wp_rewrite']->init();
+
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$legacy  = \add_user_meta( $user_id, Feature_Request::STAMP_META_KEY, 'https://remote.example/collections/1' );
+		$current = Feature_Request::add_stamp( $user_id, 'https://remote.example/collections/2' );
+
+		Migration::migrate_feature_stamp_keys();
+
+		$this->assertFalse( \get_metadata_by_mid( 'user', $legacy ), 'A stamp without the site prefix is deleted.' );
+		$this->assertSame( 'https://remote.example/collections/2', Feature_Request::get_stamp( $user_id, $current ), 'A stamp with the site prefix is kept.' );
+
+		\switch_to_blog( $other_site );
+		$this->assertNull( Feature_Request::get_stamp( $user_id, $current ), 'Another site of the network does not have the stamp.' );
+		\restore_current_blog();
 	}
 }

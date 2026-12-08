@@ -102,6 +102,11 @@ class Interaction_Controller extends \WP_REST_Controller {
 			return \sanitize_text_field( $uri );
 		}
 
+		// A share sheet sends text around the link ("Title https://…"), so take the first URL from it.
+		if ( \preg_match( '/\s/', $uri ) && ! \preg_match( '#^\s*https?://#i', $uri ) ) {
+			$uri = (string) \current( \preg_grep( '#^https?://#i', \wp_extract_urls( $uri ) ) );
+		}
+
 		return \sanitize_url( $uri );
 	}
 

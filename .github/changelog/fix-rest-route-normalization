@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Requests to the plugin's API are checked the same way, however the address is written.

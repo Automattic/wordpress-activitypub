@@ -699,4 +699,47 @@ class Test_Following extends \WP_UnitTestCase {
 		$this->assertWPError( $result );
 		$this->assertSame( 'activitypub_remote_actor_not_found', $result->get_error_code() );
 	}
+
+	/**
+	 * Test that get_by_authority() only returns actors whose inbox is on the host of the authority.
+	 *
+	 * @covers ::get_by_authority
+	 */
+	public function test_get_by_authority_matches_the_host_of_the_inbox() {
+		// Inbox of the actor, and whether it is on `foo.example`.
+		$inboxes = array(
+			'https://foo.example/inbox'                   => true,
+			'https://FOO.example/users/b/inbox'           => true,
+			'https://foo.example:8443/inbox'              => true,
+			'https://foo.examples.example/inbox'          => false,
+			'https://foo.example.other.example/inbox'     => false,
+			'https://other.example/https://foo.example/c' => false,
+			'https://foo.example@other.example/inbox'     => false,
+			'https://foó.example/inbox'                   => false,
+		);
+
+		$expected = array();
+		foreach ( $inboxes as $inbox => $matches ) {
+			$post_id = self::factory()->post->create(
+				array(
+					'post_type'   => Remote_Actors::POST_TYPE,
+					'post_status' => 'publish',
+				)
+			);
+			\add_post_meta( $post_id, '_activitypub_inbox', $inbox );
+			\add_post_meta( $post_id, Following::FOLLOWING_META_KEY, 1 );
+			\add_post_meta( $post_id, Following::PENDING_META_KEY, 2 );
+
+			if ( $matches ) {
+				$expected[] = $post_id;
+			}
+		}
+
+		foreach ( array( array( 1, Following::FOLLOWING_META_KEY ), array( 2, Following::PENDING_META_KEY ) ) as list( $user_id, $state ) ) {
+			$found = \wp_list_pluck( Following::get_by_authority( $user_id, 'https://foo.example', $state ), 'ID' );
+			\sort( $found );
+
+			$this->assertSame( $expected, $found, $state );
+		}
+	}
 }

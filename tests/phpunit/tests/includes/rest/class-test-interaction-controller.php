@@ -7,6 +7,7 @@
 
 namespace Activitypub\Tests\Rest;
 
+use Activitypub\Rest\Interaction_Controller;
 use Activitypub\Tests\Test_REST_Controller_Testcase;
 
 /**
@@ -322,5 +323,43 @@ class Test_Interaction_Controller extends Test_REST_Controller_Testcase {
 		$response = \rest_get_server()->dispatch( $request );
 
 		$this->assertEquals( 400, $response->get_status() );
+	}
+
+	/**
+	 * The URI is taken from text shared with it, and every other form stays as it was.
+	 *
+	 * @covers ::sanitize_uri
+	 *
+	 * @dataProvider sanitize_uri_provider
+	 *
+	 * @param string $uri      The value of the `uri` parameter.
+	 * @param string $expected The sanitized value.
+	 */
+	public function test_sanitize_uri( $uri, $expected ) {
+		$controller = new Interaction_Controller();
+
+		$this->assertSame( $expected, $controller->sanitize_uri( $uri ) );
+	}
+
+	/**
+	 * Data provider for test_sanitize_uri.
+	 *
+	 * @return array[]
+	 */
+	public function sanitize_uri_provider() {
+		return array(
+			'url'                       => array( 'https://remote.example/note/1', 'https://remote.example/note/1' ),
+			'acct handle'               => array( 'acct:user@remote.example', 'user@remote.example' ),
+			'handle with @'             => array( '@user@remote.example', 'user@remote.example' ),
+			'handle'                    => array( 'user@remote.example', 'user@remote.example' ),
+			'url after a space'         => array( ' https://remote.example/note/1', 'https://remote.example/note/1' ),
+			'url with a space'          => array( 'https://remote.example/a b', 'https://remote.example/a%20b' ),
+			'no url'                    => array( 'invalid-uri', 'http://invalid-uri' ),
+			'text before the url'       => array( 'A post https://remote.example/note/1', 'https://remote.example/note/1' ),
+			'title line before the url' => array( "A post\nhttps://remote.example/note/1?a=1&b=2", 'https://remote.example/note/1?a=1&b=2' ),
+			'text around the url'       => array( 'Read https://remote.example/note/1 now', 'https://remote.example/note/1' ),
+			'slash in the text'         => array( 'Rated 4/5.0 https://remote.example/note/1', 'https://remote.example/note/1' ),
+			'text without a url'        => array( 'A post without a link', '' ),
+		);
 	}
 }

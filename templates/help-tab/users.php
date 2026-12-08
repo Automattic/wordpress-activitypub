@@ -41,7 +41,7 @@
 printf(
 	wp_kses(
 		/* translators: %s: URL to ActivityPub settings */
-		__( 'Note: If <a href="%s">&#8220;Blog profile only&#8221; mode</a> is enabled (where the site acts as a single ActivityPub profile), individual user capabilities do not affect ActivityPub functionality. All content is published under the blog&#8217;s profile.', 'activitypub' ),
+		__( 'Note: If <a href="%s">&#8220;Blog only&#8221; mode</a> is enabled (where the site acts as a single ActivityPub profile), individual user capabilities do not affect ActivityPub functionality. All content is published under the blog&#8217;s profile.', 'activitypub' ),
 		array( 'a' => array( 'href' => true ) )
 	),
 	esc_url( admin_url( 'options-general.php?page=activitypub&tab=settings' ) )

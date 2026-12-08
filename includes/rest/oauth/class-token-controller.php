@@ -339,24 +339,15 @@ class Token_Controller extends \WP_REST_Controller {
 	 * Permission check for token revocation.
 	 *
 	 * Per RFC 7009, the revocation endpoint must be protected.
-	 * Requires either a logged-in user or a valid Bearer token.
+	 * Requires either a logged-in user or a valid Bearer token. A Bearer token is
+	 * checked by `OAuth_Server::authenticate_oauth()`, which sets the user together
+	 * with the token, so the callback can tell which client is asking.
 	 *
 	 * @return bool|\WP_Error True if allowed, error otherwise.
 	 */
 	public function revoke_permissions_check() {
 		if ( \is_user_logged_in() ) {
 			return true;
-		}
-
-		$token = OAuth_Server::get_bearer_token();
-
-		if ( $token ) {
-			$validated = Token::validate( $token );
-
-			if ( ! \is_wp_error( $validated ) ) {
-				\wp_set_current_user( $validated->get_user_id() );
-				return true;
-			}
 		}
 
 		return new \WP_Error(
@@ -369,32 +360,13 @@ class Token_Controller extends \WP_REST_Controller {
 	/**
 	 * Permission check for token introspection.
 	 *
-	 * Per RFC 7662, the introspection endpoint must be protected.
+	 * Per RFC 7662, the introspection endpoint must be protected. Public OAuth
+	 * clients use a Bearer token, see {@see self::revoke_permissions_check()}.
 	 *
 	 * @return bool|\WP_Error True if allowed, error otherwise.
 	 */
 	public function introspect_permissions_check() {
-		if ( \is_user_logged_in() ) {
-			return true;
-		}
-
-		// Support Bearer token auth for public OAuth clients.
-		$token = OAuth_Server::get_bearer_token();
-
-		if ( $token ) {
-			$validated = Token::validate( $token );
-
-			if ( ! \is_wp_error( $validated ) ) {
-				\wp_set_current_user( $validated->get_user_id() );
-				return true;
-			}
-		}
-
-		return new \WP_Error(
-			'activitypub_unauthorized',
-			\__( 'Authentication required.', 'activitypub' ),
-			array( 'status' => 401 )
-		);
+		return $this->revoke_permissions_check();
 	}
 
 	/**
