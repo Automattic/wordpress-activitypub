@@ -36,6 +36,7 @@ class Comment {
 		// First, so it sees core's verdict and leaves approvals from other filters alone.
 		\add_filter( 'pre_comment_approved', array( static::class, 'check_previous_comment_approval' ), PHP_INT_MIN, 2 );
 		\add_filter( 'pre_comment_approved', array( static::class, 'pre_comment_approved' ), 11, 2 );
+		\add_filter( 'comments_open', array( static::class, 'comments_open' ), 10, 2 );
 		\add_filter( 'get_avatar_comment_types', array( static::class, 'get_avatar_comment_types' ), 99 );
 		\add_action( 'update_option_activitypub_allow_likes', array( self::class, 'maybe_update_comment_counts' ), 10, 2 );
 		\add_action( 'update_option_activitypub_allow_reposts', array( self::class, 'maybe_update_comment_counts' ), 10, 2 );
@@ -1157,17 +1158,42 @@ class Comment {
 		}
 
 		/*
-		 * Always auto-approve comments on remote posts (ap_post) since
-		 * they are not visible in the WP admin comment moderation screen.
+		 * Auto-approve replies to remote posts (ap_post), which no moderation screen shows: the ones
+		 * the inbox receives and the ones local users send. Comments are closed on these posts for
+		 * every other route, see comments_open().
 		 */
 		$post_id = $comment_data['comment_post_ID'];
 		$post    = \get_post( $post_id );
 
-		if ( $post && \in_array( $post->post_type, self::hide_for(), true ) ) {
+		if (
+			$post && \in_array( $post->post_type, self::hide_for(), true ) &&
+			( self::is_from_inbox( $comment_data ) || ! empty( $comment_data['user_id'] ) )
+		) {
 			return 1;
 		}
 
 		return $approved;
+	}
+
+	/**
+	 * Close comments on remote posts for the comment form, the REST API and XML-RPC.
+	 *
+	 * Replies to remote posts only come from the inbox and from local users through the outbox,
+	 * which do not ask whether comments are open.
+	 *
+	 * @since unreleased
+	 *
+	 * @param bool $open    Whether comments are open.
+	 * @param int  $post_id The post ID.
+	 *
+	 * @return bool Whether comments are open.
+	 */
+	public static function comments_open( $open, $post_id ) {
+		if ( \in_array( \get_post_type( $post_id ), self::hide_for(), true ) ) {
+			return false;
+		}
+
+		return $open;
 	}
 
 	/**
@@ -1244,10 +1270,11 @@ class Comment {
 	}
 
 	/**
-	 * Get post types to hide comments for in admin.
+	 * Get post types to hide comments for.
 	 *
 	 * These are non-public post types whose comments should not appear
-	 * in the main comments list in the WordPress admin.
+	 * in the main comments list in the WordPress admin, and that only
+	 * take replies from the Fediverse and from local users.
 	 *
 	 * @return string[] Array of post type names to hide comments for.
 	 */
@@ -1256,6 +1283,9 @@ class Comment {
 
 		/**
 		 * Filters the list of post types to hide comments for.
+		 *
+		 * Comments on these post types are also closed, except for replies the inbox receives
+		 * and replies local users send, which are approved without moderation.
 		 *
 		 * @param string[] $post_types Array of post type names to hide comments for.
 		 */
