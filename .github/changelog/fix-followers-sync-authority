@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Follower synchronization with another server now only lists followers that are on that server's host.
