@@ -120,14 +120,21 @@ describe( 'createModalStore copyToClipboard', () => {
 		console.error.mockRestore();
 	} );
 
-	test( 'announces a failed copy when the Clipboard API is missing', () => {
+	test( 'announces a failed copy when the Clipboard API is missing', async () => {
+		jest.spyOn( console, 'error' ).mockImplementation( () => {} );
 		setClipboard( undefined );
 		const select = jest.spyOn( document.querySelector( 'input' ), 'select' );
 
 		expect( () => registered.actions.copyToClipboard() ).not.toThrow();
 
+		// The status is empty first, so a repeated failure is a change and gets announced again.
+		expect( global.__context.copyStatus ).toBe( '' );
+		await Promise.resolve();
+
 		expect( select ).toHaveBeenCalled();
 		expect( global.__context.copyStatus ).toBe( 'Could not copy.' );
+
+		console.error.mockRestore();
 	} );
 } );
 
@@ -154,5 +161,6 @@ describe( 'blocks with a copy button', () => {
 			render.includes( '<span class="screen-reader-text" data-wp-text="context.copyStatus" role="status">' )
 		).toBe( true );
 		expect( /'copyStatus'\]?\s*=>?\s*''/.test( render ) ).toBe( true );
+		expect( render.includes( "'copyFailed'" ) ).toBe( true );
 	} );
 } );
