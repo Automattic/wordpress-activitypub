@@ -12,6 +12,7 @@ use Activitypub\Collection\Actors;
 use Activitypub\Proxy;
 
 use function Activitypub\get_rest_url_by_path;
+use function Activitypub\is_user_type_disabled;
 use function Activitypub\user_can_activitypub;
 
 /**
@@ -212,7 +213,14 @@ class Interaction_Controller extends \WP_REST_Controller {
 			case 'Application':
 			case 'Organization':
 				if ( \get_option( 'activitypub_following_ui', '0' ) ) {
-					if ( user_can_activitypub( \get_current_user_id() ) ) {
+					/*
+					 * A browser that opens this link sends no REST nonce, so the current user ID is 0,
+					 * which is also the ID of the blog actor. Without a known user, the screen is
+					 * chosen by the actors the site has.
+					 */
+					$user_id = \get_current_user_id();
+
+					if ( $user_id ? user_can_activitypub( $user_id ) : ! is_user_type_disabled( 'user' ) ) {
 						$redirect_url = \admin_url( 'users.php?page=activitypub-following-list&resource=' . $url_param );
 					} elseif ( user_can_activitypub( Actors::BLOG_USER_ID ) ) {
 						$redirect_url = \admin_url( 'options-general.php?page=activitypub&tab=following&resource=' . $url_param );

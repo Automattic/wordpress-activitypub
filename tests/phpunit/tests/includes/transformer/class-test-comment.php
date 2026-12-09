@@ -152,6 +152,72 @@ class Test_Comment extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that an ancestor with a stored handle is mentioned without a WebFinger request.
+	 *
+	 * @covers ::extract_reply_context
+	 */
+	public function test_reply_context_uses_the_stored_handle() {
+		$parent_id = self::factory()->comment->create(
+			array(
+				'comment_post_ID'      => self::$post_id,
+				'comment_author_url'   => 'https://stored.example/@author',
+				'comment_author_email' => 'author@stored.example',
+				'comment_meta'         => array( 'protocol' => 'activitypub' ),
+			)
+		);
+		$reply_id  = self::factory()->comment->create(
+			array(
+				'comment_post_ID'    => self::$post_id,
+				'comment_parent'     => $parent_id,
+				'comment_author_url' => 'https://example.com/@test',
+			)
+		);
+
+		$requests = 0;
+		$count    = static function ( $pre, $args, $url ) use ( &$requests ) {
+			if ( \str_contains( $url, 'stored.example' ) ) {
+				++$requests;
+			}
+			return $pre;
+		};
+		\add_filter( 'pre_http_request', $count, 5, 3 );
+
+		$mentions = ( new Comment( \get_comment( $reply_id ) ) )->extract_reply_context();
+
+		\remove_filter( 'pre_http_request', $count, 5 );
+
+		$this->assertSame( array( '@author@stored.example' => 'https://stored.example/@author' ), $mentions );
+		$this->assertSame( 0, $requests, 'No request is made for a stored handle.' );
+	}
+
+	/**
+	 * Test that an ancestor without a stored handle still falls back to WebFinger.
+	 *
+	 * @covers ::extract_reply_context
+	 */
+	public function test_reply_context_falls_back_to_webfinger() {
+		$parent_id = self::factory()->comment->create(
+			array(
+				'comment_post_ID'      => self::$post_id,
+				'comment_author_url'   => 'https://remote.example/@author',
+				'comment_author_email' => '',
+				'comment_meta'         => array( 'protocol' => 'activitypub' ),
+			)
+		);
+		$reply_id  = self::factory()->comment->create(
+			array(
+				'comment_post_ID'    => self::$post_id,
+				'comment_parent'     => $parent_id,
+				'comment_author_url' => 'https://example.com/@test',
+			)
+		);
+
+		$mentions = ( new Comment( \get_comment( $reply_id ) ) )->extract_reply_context();
+
+		$this->assertSame( array( '@author@remote.example' => 'https://remote.example/@author' ), $mentions );
+	}
+
+	/**
 	 * Test that a mention the author already wrote is not prepended a second time.
 	 *
 	 * A reply composed through the ActivityPub API arrives with its own mention, as a link to

@@ -58,9 +58,19 @@ $quote_intent_js = \Activitypub\get_quote_intent_js();
 				field.select();
 				field.setSelectionRange( 0, 99999 ); // For mobile devices.
 
+				var reportFailure = function() {
+					wp.a11y.speak( <?php echo wp_json_encode( __( 'Could not copy. Select the text in the field and copy it.', 'activitypub' ) ); ?> );
+				};
+
+				// Outside a secure context there is no Clipboard API.
+				if ( ! navigator.clipboard ) {
+					reportFailure();
+					return;
+				}
+
 				navigator.clipboard.writeText( field.value ).then( function() {
 					wp.a11y.speak( <?php echo wp_json_encode( __( 'Copied!', 'activitypub' ) ); ?> );
-				} );
+				}, reportFailure );
 			} );
 		} );
 		</script>
