@@ -12,6 +12,7 @@ use Activitypub\Collection\Actors;
 use Activitypub\Collection\Interactions;
 use Activitypub\Collection\Replies;
 use Activitypub\Model\Blog;
+use Activitypub\Proxy;
 use Activitypub\Shortcodes;
 
 use function Activitypub\esc_hashtag;
@@ -25,6 +26,7 @@ use function Activitypub\get_post_url;
 use function Activitypub\get_rest_url_by_path;
 use function Activitypub\is_post_publicly_queryable;
 use function Activitypub\is_single_user;
+use function Activitypub\object_to_id;
 use function Activitypub\site_supports_blocks;
 
 /**
@@ -708,7 +710,7 @@ class Post extends Base {
 
 				// Check if the URL has been validated as ActivityPub. Default to true for backwards compatibility.
 				if ( $block['attrs']['isValidActivityPub'] ?? true ) {
-					$reply_urls[] = $block['attrs']['url'];
+					$reply_urls[] = $this->get_canonical_reply_url( $block['attrs']['url'] );
 				}
 			}
 		}
@@ -728,6 +730,28 @@ class Post extends Base {
 		$this->in_reply_to = \array_values( \array_unique( $reply_urls ) );
 
 		return $this->in_reply_to;
+	}
+
+	/**
+	 * Returns the id of the object a reply URL points at.
+	 *
+	 * A link to a post as seen from another server, like `https://a.example/@user@b.example/123`,
+	 * redirects to the post on its own server. The reply is sent to the id of that post.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string $url The URL from the reply block.
+	 *
+	 * @return string The object id, or the URL if the object cannot be fetched.
+	 */
+	private function get_canonical_reply_url( $url ) {
+		$object = Proxy::get( $url );
+
+		if ( \is_wp_error( $object ) ) {
+			return $url;
+		}
+
+		return object_to_id( $object ) ?? $url;
 	}
 
 	/**

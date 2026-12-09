@@ -1412,6 +1412,52 @@ class Test_Post extends \WP_UnitTestCase {
 		remove_filter( 'activitypub_pre_http_get_remote_object', $filter_remote_object );
 	}
 
+	/**
+	 * Test that a reply to a link from another server is sent to the id of the post.
+	 *
+	 * @covers ::get_in_reply_to
+	 */
+	public function test_in_reply_to_uses_object_id() {
+		$second_order = 'https://a.example/@user@b.example/123';
+		$id           = 'https://b.example/users/user/statuses/456';
+
+		$filter = static function ( $pre, $url ) use ( $second_order, $id ) {
+			if ( $second_order === $url ) {
+				return array(
+					'id'   => $id,
+					'type' => 'Note',
+				);
+			}
+
+			return new \WP_Error( 'test', 'not found' );
+		};
+
+		\add_filter( 'activitypub_pre_http_get_remote_object', $filter, 10, 2 );
+
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content' => '<!-- wp:activitypub/reply {"url":"' . $second_order . '"} /-->',
+				'post_status'  => 'publish',
+			)
+		);
+
+		$object = Post::transform( \get_post( $post_id ) )->to_object();
+		$this->assertSame( $id, $object->get_in_reply_to() );
+
+		// A URL that cannot be fetched is kept as it is.
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content' => '<!-- wp:activitypub/reply {"url":"https://c.example/posts/1"} /-->',
+				'post_status'  => 'publish',
+			)
+		);
+
+		$object = Post::transform( \get_post( $post_id ) )->to_object();
+		$this->assertSame( 'https://c.example/posts/1', $object->get_in_reply_to() );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $filter );
+	}
+
 	/*
 	 * =========================
 	 * get_interaction_policy()
