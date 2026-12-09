@@ -135,7 +135,15 @@ export function createModalStore( namespace ) {
 				// Empty the status first, so a second copy is a change and gets announced again.
 				context.copyStatus = '';
 
-				navigator.clipboard.writeText( field.value ).then(
+				/*
+				 * Outside a secure context there is no Clipboard API. Reject, so it is reported
+				 * like a failed write, after the emptied status had a chance to reach the page.
+				 */
+				const written = navigator.clipboard
+					? navigator.clipboard.writeText( field.value )
+					: Promise.reject( new Error( 'The Clipboard API is not available.' ) );
+
+				written.then(
 					() => {
 						context.copyButtonText = i18n.copied;
 						context.copyStatus = i18n.copied;
@@ -153,6 +161,14 @@ export function createModalStore( namespace ) {
 					( error ) => {
 						// eslint-disable-next-line no-console -- Log error if copying fails.
 						console.error( 'Could not copy text: ', error );
+
+						// Drop a pending reset of an earlier copy, it would wipe this message.
+						clearTimeout( copyTimeouts.get( ref ) );
+						context.copyButtonText = i18n.copy;
+
+						// Select the text, so the user can copy it by hand, and say so.
+						field.select();
+						context.copyStatus = i18n.copyFailed;
 					}
 				);
 			},
