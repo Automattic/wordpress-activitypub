@@ -465,10 +465,15 @@ class Actors_Inbox_Controller extends Actors_Controller {
 			if ( ! $skip ) {
 				$activity_id = object_to_id( $data );
 
+				// A recipient who already has the activity is not handed it again.
+				$known = ! \is_wp_error( Inbox::get_by_guid_and_recipient( $activity_id, $user_id ) );
+
 				Inbox::add( $activity, (array) $user_id );
 
-				\wp_clear_scheduled_hook( 'activitypub_inbox_create_item', array( $activity_id ) );
-				\wp_schedule_single_event( \time() + 15, 'activitypub_inbox_create_item', array( $activity_id ) );
+				if ( ! $known ) {
+					\wp_clear_scheduled_hook( 'activitypub_inbox_create_item', array( $activity_id ) );
+					\wp_schedule_single_event( \time() + 15, 'activitypub_inbox_create_item', array( $activity_id ) );
+				}
 			}
 		}
 

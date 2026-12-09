@@ -10,7 +10,9 @@ namespace Activitypub\Tests\Handler;
 use Activitypub\Activity\Activity;
 use Activitypub\Collection\Actors;
 use Activitypub\Collection\Followers;
+use Activitypub\Collection\Following;
 use Activitypub\Collection\Outbox;
+use Activitypub\Collection\Remote_Actors;
 use Activitypub\Handler\Announce;
 use Activitypub\Model\Blog;
 use Activitypub\Moderation;
@@ -62,6 +64,29 @@ class Test_Announce extends \WP_UnitTestCase {
 		$this->post_permalink = \get_permalink( $this->post_id );
 
 		\add_filter( 'pre_get_remote_metadata_by_actor', array( $this, 'get_remote_metadata_by_actor' ), 0, 2 );
+
+		// An announced activity is only handed on to recipients who follow the announcing actor.
+		foreach ( array( 'https://booster.example/user', 'https://attacker.test/users/mallory', 'https://example.com/users/bob', 'https://chain.example/users/alice' ) as $actor ) {
+			$this->follow( $actor );
+		}
+	}
+
+	/**
+	 * Let the test user follow a remote actor.
+	 *
+	 * @param string $actor The ID of the remote actor.
+	 */
+	private function follow( $actor ) {
+		$actor_id = Remote_Actors::upsert(
+			array(
+				'id'                => $actor,
+				'type'              => 'Group',
+				'inbox'             => \sprintf( '%s/inbox', $actor ),
+				'preferredUsername' => 'group',
+			)
+		);
+
+		\add_post_meta( $actor_id, Following::FOLLOWING_META_KEY, (string) $this->user_id );
 	}
 
 	/**
@@ -190,7 +215,7 @@ class Test_Announce extends \WP_UnitTestCase {
 			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			'object' => $activity_url,
 		);
-		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+		Announce::handle_announce( $announce, $this->user_id );
 
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
 
@@ -217,11 +242,19 @@ class Test_Announce extends \WP_UnitTestCase {
 					return $pre;
 				}
 
+				// The inbox only takes a Create with an object that has an id and content.
+				$note = array(
+					'id'        => 'https://example.com/notes/1',
+					'type'      => 'Note',
+					'content'   => 'Hello',
+					'inReplyTo' => $this->post_permalink,
+				);
+
 				return array(
 					'id'     => $activity_url,
 					'type'   => $type,
 					'actor'  => 'https://example.com/user',
-					'object' => $this->post_permalink,
+					'object' => 'Create' === $type ? $note : $this->post_permalink,
 				);
 			};
 			\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
@@ -239,7 +272,7 @@ class Test_Announce extends \WP_UnitTestCase {
 				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 				'object' => $activity_url,
 			);
-			Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+			Announce::handle_announce( $announce, $this->user_id );
 
 			\remove_action( $hook, array( $typed, 'action' ), 0 );
 			\remove_action( 'activitypub_inbox', array( $global, 'action' ), 10 );
@@ -253,6 +286,99 @@ class Test_Announce extends \WP_UnitTestCase {
 				$this->assertSame( camel_to_snake_case( $type ), $global->get_args()[0][2], \sprintf( 'The type passed for an announced %s.', $type ) );
 			}
 		}
+	}
+
+	/**
+	 * An announced Create is stored and handled like one delivered to the inbox.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_hands_a_create_to_its_handler() {
+		$activity_url = 'https://example.com/activities/create-1';
+		$fetch        = function ( $pre, $url_or_object ) use ( $activity_url ) {
+			if ( $activity_url !== $url_or_object ) {
+				return $pre;
+			}
+
+			return array(
+				'id'     => $activity_url,
+				'type'   => 'Create',
+				'actor'  => 'https://example.com/user',
+				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'object' => array(
+					'id'        => 'https://example.com/notes/2',
+					'type'      => 'Note',
+					'content'   => 'A reply through a group',
+					'inReplyTo' => $this->post_permalink,
+				),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+
+		$handled = new \MockAction();
+		\add_action( 'activitypub_handled_inbox_create', array( $handled, 'action' ) );
+
+		$announce = array(
+			'actor'  => 'https://booster.example/user',
+			'type'   => 'Announce',
+			'id'     => 'https://booster.example/a/create-1',
+			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'object' => $activity_url,
+		);
+		Announce::handle_announce( $announce, $this->user_id );
+
+		// The personal inbox stores the activity and hands it to the handlers from a scheduled event.
+		$this->assertNotFalse( \wp_next_scheduled( 'activitypub_inbox_create_item', array( $activity_url ) ) );
+		\do_action( 'activitypub_inbox_create_item', $activity_url );
+
+		\remove_action( 'activitypub_handled_inbox_create', array( $handled, 'action' ) );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+
+		$this->assertSame( 1, $handled->get_call_count() );
+		$this->assertCount( 1, \get_comments( array( 'post_id' => $this->post_id ) ), 'The reply is stored as a comment.' );
+	}
+
+	/**
+	 * An announced activity is not handed on to a recipient who does not follow the announcing actor.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_only_relays_for_followers_of_the_announcer() {
+		$activity_url = 'https://example.com/activities/like-unfollowed';
+		$fetch        = function ( $pre, $url_or_object ) use ( $activity_url ) {
+			if ( $activity_url !== $url_or_object ) {
+				return $pre;
+			}
+
+			return array(
+				'id'     => $activity_url,
+				'type'   => 'Like',
+				'actor'  => 'https://example.com/user',
+				'object' => $this->post_permalink,
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+
+		$inbox = new \MockAction();
+		\add_action( 'activitypub_inbox', array( $inbox, 'action' ) );
+
+		$announce = array(
+			'actor'  => 'https://unfollowed.example/user',
+			'type'   => 'Announce',
+			'id'     => 'https://unfollowed.example/a/like-1',
+			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'object' => $activity_url,
+		);
+		Announce::handle_announce( $announce, $this->user_id );
+		$this->assertSame( 0, $inbox->get_call_count(), 'Nothing is handed on for an actor the recipient does not follow.' );
+
+		$this->follow( 'https://unfollowed.example/user' );
+		Announce::handle_announce( $announce, $this->user_id );
+
+		\remove_action( 'activitypub_inbox', array( $inbox, 'action' ) );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+
+		$this->assertSame( 1, $inbox->get_call_count(), 'The same activity is handed on once the recipient follows the actor.' );
 	}
 
 	/**
@@ -411,7 +537,7 @@ class Test_Announce extends \WP_UnitTestCase {
 			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			'object' => $activity_url,
 		);
-		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+		Announce::handle_announce( $announce, $this->user_id );
 
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
 
@@ -463,7 +589,7 @@ class Test_Announce extends \WP_UnitTestCase {
 			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			'object' => $activity_url,
 		);
-		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+		Announce::handle_announce( $announce, $this->user_id );
 
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
 
@@ -471,78 +597,48 @@ class Test_Announce extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * An announced activity that declares no id is still relayed.
+	 * An announced activity that declares no id, or an empty one, is not relayed.
 	 *
-	 * `Http::get_remote_object()` returns an id-less document as served, so it was never re-fetched
-	 * and the origin check already covers it. Requiring an id would drop legitimate relayed traffic.
-	 *
-	 * @covers ::handle_announce
-	 */
-	public function test_handle_announce_relays_activity_without_id() {
-		$activity_url = 'https://example.com/activities/idless-1';
-		$fetch        = function ( $pre, $url_or_object ) use ( $activity_url ) {
-			if ( $activity_url !== $url_or_object ) {
-				return $pre;
-			}
-
-			return array(
-				'type'   => 'Like',
-				'actor'  => 'https://example.com/user',
-				'object' => $this->post_permalink,
-			);
-		};
-		$this->assert_announced_activity_is_relayed( $activity_url, $fetch );
-	}
-
-	/**
-	 * An announced activity whose id is an empty string is still relayed.
-	 *
-	 * `Http::get_remote_object()` treats an empty id exactly like a missing one, so it is returned
-	 * as served and was never re-fetched.
+	 * An activity sent between servers has to have an id, and the inbox stores it under that id.
 	 *
 	 * @covers ::handle_announce
 	 */
-	public function test_handle_announce_relays_activity_with_empty_id() {
-		$activity_url = 'https://example.com/activities/emptyid-1';
-		$fetch        = function ( $pre, $url_or_object ) use ( $activity_url ) {
-			if ( $activity_url !== $url_or_object ) {
-				return $pre;
-			}
+	public function test_handle_announce_does_not_relay_activity_without_id() {
+		foreach ( array( array(), array( 'id' => '' ) ) as $index => $id ) {
+			$activity_url = \sprintf( 'https://example.com/activities/idless-%d', $index );
+			$fetch        = function ( $pre, $url_or_object ) use ( $activity_url, $id ) {
+				if ( $activity_url !== $url_or_object ) {
+					return $pre;
+				}
 
-			return array(
-				'id'     => '',
-				'type'   => 'Like',
-				'actor'  => 'https://example.com/user',
-				'object' => $this->post_permalink,
+				return \array_merge(
+					$id,
+					array(
+						'type'   => 'Like',
+						'actor'  => 'https://example.com/user',
+						'object' => $this->post_permalink,
+					)
+				);
+			};
+			\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+
+			$inbox = new \MockAction();
+			\add_action( 'activitypub_inbox', array( $inbox, 'action' ) );
+
+			$announce = array(
+				'actor'  => 'https://booster.example/user',
+				'type'   => 'Announce',
+				'id'     => \sprintf( 'https://booster.example/a/idless-%d', $index ),
+				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'object' => $activity_url,
 			);
-		};
-		$this->assert_announced_activity_is_relayed( $activity_url, $fetch );
-	}
+			Announce::handle_announce( $announce, $this->user_id );
 
-	/**
-	 * Announce the activity at the given URL and assert it reached the inbox handlers.
-	 *
-	 * @param string   $activity_url The URL the announced activity is served from.
-	 * @param callable $fetch        Filter callback returning the fetched document.
-	 */
-	private function assert_announced_activity_is_relayed( $activity_url, $fetch ) {
-		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+			\remove_action( 'activitypub_inbox', array( $inbox, 'action' ) );
+			\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
 
-		$inbox = new \MockAction();
-		\add_action( 'activitypub_inbox', array( $inbox, 'action' ) );
-
-		$announce = array(
-			'actor'  => 'https://booster.example/user',
-			'type'   => 'Announce',
-			'id'     => 'https://booster.example/a/idless',
-			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
-			'object' => $activity_url,
-		);
-		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
-
-		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
-
-		$this->assertSame( 1, $inbox->get_call_count(), 'An announced activity without an id must still be relayed.' );
+			$this->assertSame( 0, $inbox->get_call_count() );
+		}
 	}
 
 	/**
@@ -581,7 +677,7 @@ class Test_Announce extends \WP_UnitTestCase {
 			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			'object' => $activity_url,
 		);
-		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+		Announce::handle_announce( $announce, $this->user_id );
 
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
 
@@ -622,7 +718,7 @@ class Test_Announce extends \WP_UnitTestCase {
 			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			'object' => $activity_url,
 		);
-		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+		Announce::handle_announce( $announce, $this->user_id );
 
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
 
@@ -682,7 +778,7 @@ class Test_Announce extends \WP_UnitTestCase {
 			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			'object' => $object_url,
 		);
-		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+		Announce::handle_announce( $announce, $this->user_id );
 
 		\remove_filter( 'pre_http_request', $serve, 10 );
 		\remove_filter( 'http_request_args', $capture, 99 );
@@ -717,7 +813,7 @@ class Test_Announce extends \WP_UnitTestCase {
 			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			'object' => 'https://anything@example.com/activities/undo-1',
 		);
-		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+		Announce::handle_announce( $announce, $this->user_id );
 
 		\remove_filter( 'pre_http_request', $watch, 10 );
 
@@ -771,7 +867,7 @@ class Test_Announce extends \WP_UnitTestCase {
 				'object' => 'https://victim.test/acts/reply-2',
 			),
 		);
-		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+		Announce::handle_announce( $announce, $this->user_id );
 
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
 

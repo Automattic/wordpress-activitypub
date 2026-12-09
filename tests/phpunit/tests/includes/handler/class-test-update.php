@@ -135,11 +135,13 @@ class Test_Update extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Test that update_actor uses embedded object data instead of stale cached data.
+	 * Test that update_actor stores the actor's own document, not the copy inside the activity.
+	 *
+	 * The copy is whatever the sender put there; the document at the actor's id is the actor's.
 	 *
 	 * @covers ::update_actor
 	 */
-	public function test_update_actor_uses_embedded_object_data() {
+	public function test_update_actor_uses_the_actors_own_document() {
 		$actor_url = 'https://example.com/users/embedded';
 
 		$original_actor = array(
@@ -164,32 +166,25 @@ class Test_Update extends \WP_UnitTestCase {
 		$post = Remote_Actors::get_by_uri( $actor_url );
 		$this->assertNotWPError( $post, 'Actor should be stored locally.' );
 
-		// Build an Update activity with fresh embedded data.
-		$updated_actor = array_merge( $original_actor, array( 'name' => 'Updated Name' ) );
-
+		// The activity carries one copy, the actor's own URL serves another.
 		$activity = array(
 			'type'   => 'Update',
 			'actor'  => $actor_url,
-			'object' => $updated_actor,
+			'object' => \array_merge( $original_actor, array( 'name' => 'Name in the activity' ) ),
 		);
 
-		/*
-		 * Mock HTTP to return stale data — if the handler incorrectly
-		 * fetches remotely, we'll catch it.
-		 */
-		$stale_response = function () use ( $original_actor ) {
-			return $original_actor;
+		$own_document = function () use ( $original_actor ) {
+			return \array_merge( $original_actor, array( 'name' => 'Updated Name' ) );
 		};
-		\add_filter( 'activitypub_pre_http_get_remote_object', $stale_response );
+		\add_filter( 'activitypub_pre_http_get_remote_object', $own_document );
 
 		Update::update_actor( $activity, array( $this->user_id ) );
 
-		\remove_filter( 'activitypub_pre_http_get_remote_object', $stale_response );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $own_document );
 
-		// Verify the embedded (fresh) data was used.
 		$post  = Remote_Actors::get_by_uri( $actor_url );
 		$actor = Remote_Actors::get_actor( $post );
-		$this->assertEquals( 'Updated Name', $actor->get_name(), 'Should use embedded object data, not stale cached data.' );
+		$this->assertEquals( 'Updated Name', $actor->get_name() );
 	}
 
 	/**
@@ -231,7 +226,24 @@ class Test_Update extends \WP_UnitTestCase {
 			'object' => \array_merge( $victim_actor, array( 'name' => 'Hacked' ) ),
 		);
 
+		// The other actor's own document is served, so only the check of the object stops the Update.
+		$fetch = static function () use ( $victim_actor, $attacker_url ) {
+			return \array_merge( $victim_actor, array( 'id' => $attacker_url ) );
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch );
+
+		$state    = null;
+		$listener = static function ( $activity, $user_ids, $result ) use ( &$state ) {
+			$state = $result;
+		};
+		\add_action( 'activitypub_handled_update', $listener, 10, 3 );
+
 		Update::update_actor( $activity, array( $this->user_id ) );
+
+		\remove_action( 'activitypub_handled_update', $listener );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch );
+
+		$this->assertWPError( $state, 'An Update of another actor is not a successful update.' );
 
 		// The victim's cached actor must be unchanged.
 		$post  = Remote_Actors::get_by_uri( $victim_url );
@@ -348,14 +360,21 @@ class Test_Update extends \WP_UnitTestCase {
 		};
 		\add_action( 'activitypub_handled_update', $listener );
 
-		// Test with embedded object (success path).
+		// Test the success path: the actor's own document is fetched and stored.
 		$activity = array(
 			'type'   => 'Update',
 			'actor'  => $actor_url,
 			'object' => $actor_data,
 		);
 
+		$own_document = static function () use ( $actor_data ) {
+			return $actor_data;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $own_document );
+
 		Update::update_actor( $activity, array( $this->user_id ) );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $own_document );
 		$this->assertSame( 1, $fire_count, 'Action should fire exactly once on success.' );
 
 		// Test with failed fetch (error path).
