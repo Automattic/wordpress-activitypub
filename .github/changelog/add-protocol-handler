@@ -1,0 +1,4 @@
+Significance: minor
+Type: added
+
+Let your desktop browser open Fediverse links (web+activitypub:, web+follow:, web+reply: and web+share:) with your blog, to follow a profile or to reply to a post. You can register your blog for them on the Tools page.

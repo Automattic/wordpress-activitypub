@@ -1,0 +1,4 @@
+Significance: patch
+Type: changed
+
+Sending a reply to a comment from the Fediverse no longer asks the other server again for the handle of every person in the thread.
