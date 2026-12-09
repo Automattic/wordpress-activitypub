@@ -11,6 +11,7 @@ use Activitypub\Activity\Activity;
 use Activitypub\Collection\Actors;
 use Activitypub\Proxy;
 
+use function Activitypub\get_rest_url_by_path;
 use function Activitypub\is_user_type_disabled;
 use function Activitypub\user_can_activitypub;
 
@@ -47,6 +48,48 @@ class Interaction_Controller extends \WP_REST_Controller {
 		'reply' => 'create',
 		'quote' => 'quote_request',
 	);
+
+	/**
+	 * The link schemes a browser can open with this endpoint, mapped to the intent they stand for.
+	 *
+	 * `web+activitypub` links to an object without saying what to do with it.
+	 *
+	 * @see https://codeberg.org/fediverse/fep/src/branch/main/fep/07d7/fep-07d7.md
+	 *
+	 * @since unreleased
+	 *
+	 * @var string[]
+	 */
+	const PROTOCOLS = array(
+		'web+activitypub' => '',
+		'web+follow'      => 'follow',
+		'web+reply'       => 'reply',
+		'web+share'       => 'quote',
+	);
+
+	/**
+	 * Get the address a browser opens for a link of each scheme, with `%s` in place of the link.
+	 *
+	 * @since unreleased
+	 *
+	 * @return string[] The addresses, keyed by scheme.
+	 */
+	public static function get_protocol_handlers() {
+		$handlers = array();
+
+		foreach ( self::PROTOCOLS as $protocol => $intent ) {
+			$args = \array_filter(
+				array(
+					'intent' => $intent,
+					'uri'    => '%s',
+				)
+			);
+
+			$handlers[ $protocol ] = \add_query_arg( $args, get_rest_url_by_path( 'interactions' ) );
+		}
+
+		return $handlers;
+	}
 
 	/**
 	 * Register routes.
@@ -86,11 +129,16 @@ class Interaction_Controller extends \WP_REST_Controller {
 	/**
 	 * Sanitize the URI parameter.
 	 *
-	 * @param string $uri The URI or webfinger ID of the object to interact with.
+	 * @param string $uri The URI or webfinger ID of the object to interact with, a link with one of
+	 *                    the schemes in `PROTOCOLS`, or shared text with a URL in it.
 	 *
 	 * @return string Sanitized URI.
 	 */
 	public function sanitize_uri( $uri ) {
+		// A protocol handler passes the whole link, so take its scheme off again.
+		$schemes = \implode( '|', \array_map( 'preg_quote', \array_keys( self::PROTOCOLS ) ) );
+		$uri     = \preg_replace( \sprintf( '#^(%s):(//)?#i', $schemes ), '', $uri, 1, $is_link );
+
 		// Remove "acct:" prefix if present.
 		if ( \str_starts_with( $uri, 'acct:' ) ) {
 			$uri = \substr( $uri, 5 );
@@ -99,8 +147,21 @@ class Interaction_Controller extends \WP_REST_Controller {
 		// Remove "@" prefix if present.
 		$uri = \ltrim( $uri, '@' );
 
-		if ( \is_email( $uri ) ) {
+		// A link with a path is an address, also when a part of it looks like a handle ("host/@user.name").
+		if ( \is_email( $uri ) && ! ( $is_link && \str_contains( $uri, '/' ) ) ) {
 			return \sanitize_text_field( $uri );
+		}
+
+		// Such a link has its own scheme in place of HTTPS, and its intent is not part of the address (FEP-07d7).
+		if ( $is_link ) {
+			// Core builds the whole query again, so only do that to a link that has an intent.
+			if ( \preg_match( '/\?(.*&)?intent=/', $uri ) ) {
+				$uri = \remove_query_arg( 'intent', $uri );
+			}
+
+			if ( ! \preg_match( '#^https?://#i', $uri ) ) {
+				$uri = \sprintf( 'https://%s', $uri );
+			}
 		}
 
 		// A share sheet sends text around the link ("Title https://…"), so take the first URL from it.
