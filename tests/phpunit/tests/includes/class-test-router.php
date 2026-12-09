@@ -595,6 +595,61 @@ class Test_Router extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that an ActivityPub request for a post is served before other code can redirect it.
+	 *
+	 * @covers ::init
+	 * @covers ::get_post_template_before_redirects
+	 */
+	public function test_post_is_served_before_redirects() {
+		Query::get_instance()->__destruct();
+
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+
+		$_SERVER['HTTP_ACCEPT'] = 'application/activity+json';
+		$this->go_to( '/?p=' . $post_id );
+
+		$this->assertStringContainsString( 'activitypub-json.php', Router::get_post_template_before_redirects() );
+		$this->assertSame( 0, \has_action( 'template_redirect', array( Router::class, 'serve_post_before_redirects' ) ), 'Must run before the default priority, where other code redirects.' );
+	}
+
+	/**
+	 * Test that a request that is not an ActivityPub request is left alone.
+	 *
+	 * @covers ::get_post_template_before_redirects
+	 */
+	public function test_non_activitypub_request_is_not_served_before_redirects() {
+		Query::get_instance()->__destruct();
+
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+
+		unset( $_SERVER['HTTP_ACCEPT'] );
+		$this->go_to( '/?p=' . $post_id );
+
+		$this->assertSame( '', Router::get_post_template_before_redirects() );
+	}
+
+	/**
+	 * Test that a post that is not public is not served early.
+	 *
+	 * @covers ::get_post_template_before_redirects
+	 */
+	public function test_private_post_is_not_served_before_redirects() {
+		Query::get_instance()->__destruct();
+
+		$post_id = self::factory()->post->create(
+			array(
+				'post_author' => self::$user_id,
+				'post_status' => 'draft',
+			)
+		);
+
+		$_SERVER['HTTP_ACCEPT'] = 'application/activity+json';
+		$this->go_to( '/?p=' . $post_id );
+
+		$this->assertSame( '', Router::get_post_template_before_redirects() );
+	}
+
+	/**
 	 * Request a term URL, the way the router is reached in production.
 	 *
 	 * The term branch reads `term_id` off the parsed request, so a bare set_query_var() no
