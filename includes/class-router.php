@@ -319,27 +319,30 @@ class Router {
 			\header( 'Access-Control-Allow-Headers: Accept, Authorization, Content-Type' );
 		}
 
-		$ids = $id ? array( $id ) : array();
+		/*
+		 * The front page and the posts index have no object of their own, so point to the Blog actor.
+		 * A static front page already has its own object, so it keeps that single link.
+		 */
+		$is_blog_link = false;
 
-		// The front page and the posts index have no actor of their own, so point to the Blog actor.
-		if ( ( \is_front_page() || \is_home() ) && ! is_user_type_disabled( 'blog' ) ) {
+		if ( ! $id && ( \is_front_page() || \is_home() ) && ! is_user_type_disabled( 'blog' ) ) {
 			$blog = Actors::get_by_id( Actors::BLOG_USER_ID );
 
-			if ( $blog && ! \is_wp_error( $blog ) && $blog->get_id() !== $id ) {
-				$ids[] = $blog->get_id();
+			if ( $blog && ! \is_wp_error( $blog ) ) {
+				$id           = $blog->get_id();
+				$is_blog_link = true;
 			}
 		}
 
-		if ( ! $ids ) {
+		if ( ! $id ) {
 			return;
 		}
 
 		if ( ! \headers_sent() ) {
-			foreach ( $ids as $link_id ) {
-				\header( 'Link: <' . \esc_url( $link_id ) . '>; title="ActivityPub (JSON)"; rel="alternate"; type="application/activity+json"', false );
-			}
+			\header( 'Link: <' . \esc_url( $id ) . '>; title="ActivityPub (JSON)"; rel="alternate"; type="application/activity+json"', false );
 
-			if ( \get_option( 'activitypub_vary_header', '1' ) ) {
+			// The home page never returns JSON, so it must not vary by the Accept header.
+			if ( ! $is_blog_link && \get_option( 'activitypub_vary_header', '1' ) ) {
 				// Send Vary header for Accept header.
 				\header( 'Vary: Accept', false );
 			}
@@ -347,10 +350,8 @@ class Router {
 
 		\add_action(
 			'wp_head',
-			static function () use ( $ids ) {
-				foreach ( $ids as $link_id ) {
-					echo PHP_EOL . '<link rel="alternate" title="ActivityPub (JSON)" type="application/activity+json" href="' . \esc_url( $link_id ) . '" />' . PHP_EOL;
-				}
+			static function () use ( $id ) {
+				echo PHP_EOL . '<link rel="alternate" title="ActivityPub (JSON)" type="application/activity+json" href="' . \esc_url( $id ) . '" />' . PHP_EOL;
 			}
 		);
 	}
