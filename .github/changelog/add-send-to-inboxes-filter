@@ -1,0 +1,4 @@
+Significance: minor
+Type: added
+
+Developers can stop an activity right before it is sent, retries included, with the new `activitypub_send_to_inboxes` filter.
