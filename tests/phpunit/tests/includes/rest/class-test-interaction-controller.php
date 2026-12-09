@@ -167,7 +167,6 @@ class Test_Interaction_Controller extends Test_REST_Controller_Testcase {
 	 * even when the visitor is logged in to wp-admin.
 	 *
 	 * @covers ::get_item
-	 * @covers ::get_following_screen_url
 	 *
 	 * @dataProvider follow_screen_provider
 	 *
