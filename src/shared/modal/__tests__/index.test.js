@@ -13,7 +13,7 @@ jest.mock( '@wordpress/interactivity', () => ( {
 		return definition;
 	},
 	getContext: () => global.__context,
-	getConfig: () => ( { i18n: { copy: 'Copy', copied: 'Copied!' } } ),
+	getConfig: () => ( { i18n: { copy: 'Copy', copied: 'Copied!', copyFailed: 'Could not copy.' } } ),
 	getElement: () => ( { ref: global.__button } ),
 } ) );
 
@@ -84,6 +84,50 @@ describe( 'createModalStore copyToClipboard', () => {
 
 		jest.advanceTimersByTime( 100 );
 		expect( global.__context ).toEqual( { copyButtonText: 'Copy', copyStatus: '' } );
+	} );
+
+	test( 'announces a failed copy and selects the field', async () => {
+		jest.spyOn( console, 'error' ).mockImplementation( () => {} );
+		setClipboard( { writeText: jest.fn().mockRejectedValue( new Error( 'denied' ) ) } );
+		const field = document.querySelector( 'input' );
+		const select = jest.spyOn( field, 'select' );
+
+		registered.actions.copyToClipboard();
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect( select ).toHaveBeenCalled();
+		expect( global.__context ).toEqual( { copyButtonText: 'Copy', copyStatus: 'Could not copy.' } );
+
+		console.error.mockRestore();
+	} );
+
+	test( 'a failed copy cancels the reset of an earlier copy', async () => {
+		jest.spyOn( console, 'error' ).mockImplementation( () => {} );
+		setClipboard( { writeText: jest.fn().mockResolvedValue() } );
+		registered.actions.copyToClipboard();
+		await Promise.resolve();
+
+		jest.advanceTimersByTime( 900 );
+		setClipboard( { writeText: jest.fn().mockRejectedValue( new Error( 'denied' ) ) } );
+		registered.actions.copyToClipboard();
+		await Promise.resolve();
+		await Promise.resolve();
+		jest.advanceTimersByTime( 200 );
+
+		expect( global.__context ).toEqual( { copyButtonText: 'Copy', copyStatus: 'Could not copy.' } );
+
+		console.error.mockRestore();
+	} );
+
+	test( 'announces a failed copy when the Clipboard API is missing', () => {
+		setClipboard( undefined );
+		const select = jest.spyOn( document.querySelector( 'input' ), 'select' );
+
+		expect( () => registered.actions.copyToClipboard() ).not.toThrow();
+
+		expect( select ).toHaveBeenCalled();
+		expect( global.__context.copyStatus ).toBe( 'Could not copy.' );
 	} );
 } );
 

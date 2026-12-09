@@ -84,11 +84,20 @@ export default function Edit( { attributes, setAttributes } ) {
 	}, [ fetchImageUrl ] );
 
 	const handleCopy = () => {
+		const reportFailure = () =>
+			speak( __( 'Could not copy. Select the text in the field and copy it.', 'activitypub' ) );
+
+		// Outside a secure context there is no Clipboard API.
+		if ( ! navigator.clipboard ) {
+			reportFailure();
+			return;
+		}
+
 		navigator.clipboard.writeText( imageUrl ).then( () => {
 			setCopied( true );
 			speak( __( 'Copied!', 'activitypub' ) );
 			setTimeout( () => setCopied( false ), 2000 );
-		} );
+		}, reportFailure );
 	};
 
 	return (

@@ -135,6 +135,21 @@ export function createModalStore( namespace ) {
 				// Empty the status first, so a second copy is a change and gets announced again.
 				context.copyStatus = '';
 
+				// Select the text, so the user can copy it by hand, and say so.
+				const reportFailure = () => {
+					// Drop a pending reset of an earlier copy, it would wipe this message.
+					clearTimeout( copyTimeouts.get( ref ) );
+					context.copyButtonText = i18n.copy;
+					field.select();
+					context.copyStatus = i18n.copyFailed;
+				};
+
+				// Outside a secure context there is no Clipboard API.
+				if ( ! navigator.clipboard ) {
+					reportFailure();
+					return;
+				}
+
 				navigator.clipboard.writeText( field.value ).then(
 					() => {
 						context.copyButtonText = i18n.copied;
@@ -153,6 +168,7 @@ export function createModalStore( namespace ) {
 					( error ) => {
 						// eslint-disable-next-line no-console -- Log error if copying fails.
 						console.error( 'Could not copy text: ', error );
+						reportFailure();
 					}
 				);
 			},
