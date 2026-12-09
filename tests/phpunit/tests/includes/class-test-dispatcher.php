@@ -250,10 +250,11 @@ class Test_Dispatcher extends ActivityPub_Outbox_TestCase {
 	 *
 	 * @covers ::retry_send_to_followers
 	 */
-	public function test_retry_respects_send_to_inboxes_filter() {
-		$post_id     = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
-		$outbox_item = $this->get_latest_outbox_item( \add_query_arg( 'p', $post_id, \home_url( '/' ) ) );
-		\set_transient( 'activitypub_test_retry', array( 'https://example.com/inbox' ) );
+	public function test_retry_respects_delivery_inboxes_filter() {
+		$post_id       = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$outbox_item   = $this->get_latest_outbox_item( \add_query_arg( 'p', $post_id, \home_url( '/' ) ) );
+		$transient_key = 'activitypub_retry_' . \wp_generate_password( 12, false );
+		\set_transient( $transient_key, array( 'https://example.com/inbox' ), WEEK_IN_SECONDS );
 
 		$requests      = 0;
 		$count_request = function () use ( &$requests ) {
@@ -261,11 +262,11 @@ class Test_Dispatcher extends ActivityPub_Outbox_TestCase {
 			return new \WP_Error( 'test', 'test' );
 		};
 		\add_filter( 'pre_http_request', $count_request );
-		\add_filter( 'activitypub_send_to_inboxes', '__return_empty_array' );
+		\add_filter( 'activitypub_delivery_inboxes', '__return_empty_array' );
 
-		Dispatcher::retry_send_to_followers( 'activitypub_test_retry', $outbox_item->ID );
+		Dispatcher::retry_send_to_followers( $transient_key, $outbox_item->ID );
 
-		\remove_filter( 'activitypub_send_to_inboxes', '__return_empty_array' );
+		\remove_filter( 'activitypub_delivery_inboxes', '__return_empty_array' );
 		\remove_filter( 'pre_http_request', $count_request );
 
 		$this->assertSame( 0, $requests );
