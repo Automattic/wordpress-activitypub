@@ -639,7 +639,7 @@ class Test_Router extends \WP_UnitTestCase {
 		$post_id = self::factory()->post->create(
 			array(
 				'post_author' => self::$user_id,
-				'post_status' => 'draft',
+				'post_status' => 'private',
 			)
 		);
 
