@@ -403,6 +403,38 @@ class Test_Interaction_Controller extends Test_REST_Controller_Testcase {
 	}
 
 	/**
+	 * Every scheme has an address that takes its link, and the link comes out as the HTTPS address.
+	 *
+	 * @covers ::get_protocol_handlers
+	 * @covers ::sanitize_uri
+	 */
+	public function test_every_protocol_is_handled() {
+		$this->set_permalink_structure( '/%postname%/' );
+
+		$controller = new Interaction_Controller();
+		$handlers   = Interaction_Controller::get_protocol_handlers();
+
+		$this->assertSame( \array_keys( Interaction_Controller::PROTOCOLS ), \array_keys( $handlers ) );
+
+		foreach ( Interaction_Controller::PROTOCOLS as $protocol => $intent ) {
+			$query = array();
+			\wp_parse_str( (string) \wp_parse_url( $handlers[ $protocol ], PHP_URL_QUERY ), $query );
+
+			$this->assertStringStartsWith( \get_rest_url( null, '/' . ACTIVITYPUB_REST_NAMESPACE . '/interactions' ), $handlers[ $protocol ], $protocol );
+			$this->assertStringEndsWith( 'uri=%s', $handlers[ $protocol ], $protocol );
+			$this->assertSame( $intent, $query['intent'] ?? '', $protocol );
+			$this->assertSame( 'https://remote.example/note/1', $controller->sanitize_uri( $protocol . ':remote.example/note/1' ), $protocol );
+
+			// The intent of a scheme has to be one the route accepts.
+			if ( $intent ) {
+				$routes = \rest_get_server()->get_routes();
+
+				$this->assertContains( $intent, $routes[ '/' . ACTIVITYPUB_REST_NAMESPACE . '/interactions' ][0]['args']['intent']['enum'], $protocol );
+			}
+		}
+	}
+
+	/**
 	 * Data provider for test_sanitize_uri.
 	 *
 	 * @return array[]
@@ -419,6 +451,14 @@ class Test_Interaction_Controller extends Test_REST_Controller_Testcase {
 			'text before the url'       => array( 'A post https://remote.example/note/1', 'https://remote.example/note/1' ),
 			'title line before the url' => array( "A post\nhttps://remote.example/note/1?a=1&b=2", 'https://remote.example/note/1?a=1&b=2' ),
 			'text around the url'       => array( 'Read https://remote.example/note/1 now', 'https://remote.example/note/1' ),
+			'link without a scheme'     => array( 'web+activitypub:remote.example/note/1', 'https://remote.example/note/1' ),
+			'link with slashes'         => array( 'web+share://remote.example/note/1', 'https://remote.example/note/1' ),
+			'link with an intent'       => array( 'web+activitypub:remote.example/note/1?a=1&intent=follow', 'https://remote.example/note/1?a=1' ),
+			'link with the same key'    => array( 'web+reply:remote.example/note/1?tag=a&tag=b', 'https://remote.example/note/1?tag=a&tag=b' ),
+			'link to a dotted handle'   => array( 'web+follow:remote.example/@user.name', 'https://remote.example/@user.name' ),
+			'link of another scheme'    => array( 'web+other:remote.example/note/1', '' ),
+			'link with a url'           => array( 'web+reply:https://remote.example/note/1', 'https://remote.example/note/1' ),
+			'link with a handle'        => array( 'web+follow:@user@remote.example', 'user@remote.example' ),
 			'slash in the text'         => array( 'Rated 4/5.0 https://remote.example/note/1', 'https://remote.example/note/1' ),
 			'text without a url'        => array( 'A post without a link', '' ),
 		);
