@@ -319,12 +319,25 @@ class Router {
 			\header( 'Access-Control-Allow-Headers: Accept, Authorization, Content-Type' );
 		}
 
-		if ( ! $id ) {
+		$ids = $id ? array( $id ) : array();
+
+		// The front page and the posts index have no actor of their own, so point to the Blog actor.
+		if ( ( \is_front_page() || \is_home() ) && ! is_user_type_disabled( 'blog' ) ) {
+			$blog = Actors::get_by_id( Actors::BLOG_USER_ID );
+
+			if ( $blog && ! \is_wp_error( $blog ) && $blog->get_id() !== $id ) {
+				$ids[] = $blog->get_id();
+			}
+		}
+
+		if ( ! $ids ) {
 			return;
 		}
 
 		if ( ! \headers_sent() ) {
-			\header( 'Link: <' . \esc_url( $id ) . '>; title="ActivityPub (JSON)"; rel="alternate"; type="application/activity+json"', false );
+			foreach ( $ids as $link_id ) {
+				\header( 'Link: <' . \esc_url( $link_id ) . '>; title="ActivityPub (JSON)"; rel="alternate"; type="application/activity+json"', false );
+			}
 
 			if ( \get_option( 'activitypub_vary_header', '1' ) ) {
 				// Send Vary header for Accept header.
@@ -334,8 +347,10 @@ class Router {
 
 		\add_action(
 			'wp_head',
-			static function () use ( $id ) {
-				echo PHP_EOL . '<link rel="alternate" title="ActivityPub (JSON)" type="application/activity+json" href="' . \esc_url( $id ) . '" />' . PHP_EOL;
+			static function () use ( $ids ) {
+				foreach ( $ids as $link_id ) {
+					echo PHP_EOL . '<link rel="alternate" title="ActivityPub (JSON)" type="application/activity+json" href="' . \esc_url( $link_id ) . '" />' . PHP_EOL;
+				}
 			}
 		);
 	}
