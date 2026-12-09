@@ -616,10 +616,23 @@ class Scheduler {
 	 * @return void
 	 */
 	public static function async_batch() {
-		$args     = \func_get_args(); // phpcs:ignore PHPCompatibility.FunctionUse.ArgumentFunctionsReportCurrentValue
-		$callback = self::$batch_callbacks[ \current_action() ] ?? $args[0] ?? null;
-		if ( ! \is_callable( $callback ) ) {
-			\_doing_it_wrong( __METHOD__, 'There must be a valid callback associated with the current action.', '5.2.0' );
+		$args = \func_get_args(); // phpcs:ignore PHPCompatibility.FunctionUse.ArgumentFunctionsReportCurrentValue
+		$hook = \current_action();
+
+		if ( isset( self::$batch_callbacks[ $hook ] ) ) {
+			$callback = self::$batch_callbacks[ $hook ];
+		} else {
+			/*
+			 * Events from versions before 5.9.0 run on `activitypub_async_batch` and name their
+			 * callback in the first argument. Only a registered callback runs, and from then on
+			 * on its own hook.
+			 */
+			$callback = \array_shift( $args );
+			$hook     = \array_search( $callback, self::$batch_callbacks, true );
+		}
+
+		if ( false === $hook || ! \is_callable( $callback ) ) {
+			\_doing_it_wrong( __METHOD__, 'There must be a registered callback associated with the current action.', '5.2.0' );
 			return;
 		}
 
@@ -627,22 +640,19 @@ class Scheduler {
 
 		// Bail if the existing lock is still valid.
 		if ( self::is_locked( $key ) ) {
-			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, \current_action(), $args );
+			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, $hook, $args );
 			return;
 		}
 
 		self::lock( $key );
 
-		if ( \is_callable( $args[0] ?? null ) ) {
-			$callback = \array_shift( $args ); // Remove $callback from arguments.
-		}
 		$next = \call_user_func_array( $callback, $args );
 
 		self::unlock( $key );
 
 		if ( ! empty( $next ) ) {
 			// Schedule the next run, adding the result to the arguments.
-			\wp_schedule_single_event( \time() + self::get_retry_delay( \current_action() ), \current_action(), \array_values( $next ) );
+			\wp_schedule_single_event( \time() + self::get_retry_delay( $hook ), $hook, \array_values( $next ) );
 		}
 	}
 
