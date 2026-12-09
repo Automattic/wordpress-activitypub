@@ -298,7 +298,8 @@ class Inbox {
 				// The comment stores the activity ID as it arrived, so undo the escaping applied to the GUID first.
 				$result = Comment::object_id_to_comment( \esc_url_raw( unescape_guid( $inbox_item->guid ) ) );
 
-				if ( empty( $result ) ) {
+				// A comment that was not received over ActivityPub, such as an imported one, belongs to this site.
+				if ( empty( $result ) || ! Comment::was_received( $result ) ) {
 					return new \WP_Error(
 						'activitypub_inbox_undo_comment_not_found',
 						\__( 'Undo is not possible because the comment was not found.', 'activitypub' ),

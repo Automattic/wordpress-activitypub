@@ -7,6 +7,7 @@
 
 namespace Activitypub\Tests\Rest;
 
+use Activitypub\Activity\Activity;
 use Activitypub\Collection\Actors;
 use Activitypub\Collection\Inbox as Inbox_Collection;
 use Activitypub\Collection\Remote_Posts;
@@ -541,6 +542,135 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		\delete_option( 'activitypub_actor_mode' );
 
 		$this->assertNotEmpty( $fired, 'A block must not keep a retraction from its handler.' );
+	}
+
+	/**
+	 * Activity types that change or remove a comment they find by its ID.
+	 *
+	 * @return array[] Activity type.
+	 */
+	public function data_comment_changing_activities() {
+		return array(
+			'Create' => array( 'Create' ),
+			'Update' => array( 'Update' ),
+			'Delete' => array( 'Delete' ),
+			'Undo'   => array( 'Undo' ),
+		);
+	}
+
+	/**
+	 * An activity only changes or removes a comment that was received over ActivityPub.
+	 *
+	 * A comment of this site can carry the ID it had on another server, for example after an
+	 * import. A new activity type that finds comments by their ID belongs in the data provider.
+	 *
+	 * @dataProvider data_comment_changing_activities
+	 * @covers ::create_item
+	 * @covers \Activitypub\Collection\Interactions::update_comment
+	 * @covers \Activitypub\Collection\Inbox::undo
+	 *
+	 * @param string $type The activity type.
+	 */
+	public function test_activities_only_change_received_comments( $type ) {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+
+		$actor   = 'https://remote.example/@test';
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+
+		$profile = static function ( $response, $url ) use ( $actor ) {
+			return $actor === $url ? array(
+				'id'                => $actor,
+				'type'              => 'Person',
+				'preferredUsername' => 'sender',
+				'inbox'             => $actor . '/inbox',
+			) : $response;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+
+		// The other server reports the object as gone, which is what confirms a Delete.
+		$gone = static function () {
+			return array(
+				'response' => array( 'code' => 410 ),
+				'body'     => '',
+			);
+		};
+		\add_filter( 'pre_http_request', $gone );
+
+		// The received comment shows that the activity reaches the comment, so the other case is not passing by accident.
+		foreach ( array( true, false ) as $received ) {
+			$source_id  = \sprintf( 'https://remote.example/notes/%s-%d', \strtolower( $type ), $received );
+			$comment_id = self::factory()->comment->create(
+				array(
+					'comment_post_ID' => $post_id,
+					'comment_content' => 'Original',
+					'comment_meta'    => \array_filter(
+						array(
+							'source_id' => $source_id,
+							'protocol'  => $received ? 'activitypub' : '',
+						)
+					),
+				)
+			);
+
+			$object = array(
+				'id'           => $source_id,
+				'type'         => 'Note',
+				'attributedTo' => $actor,
+				'content'      => 'Edited',
+				'inReplyTo'    => \get_permalink( $post_id ),
+				'published'    => '2020-01-01T00:00:00Z',
+			);
+
+			if ( 'Delete' === $type ) {
+				$object = array(
+					'id'   => $source_id,
+					'type' => 'Tombstone',
+				);
+			}
+
+			if ( 'Undo' === $type ) {
+				// Here the comment stands for the one a Like is stored as, under the ID of the Like.
+				$like = new Activity();
+				$like->set_id( $source_id );
+				$like->set_type( 'Like' );
+				$like->set_actor( $actor );
+				$like->set_object( \get_permalink( $post_id ) );
+				$this->assertIsInt( Inbox_Collection::add( $like, self::$user_id ) );
+
+				$object = array(
+					'id'     => $source_id,
+					'type'   => 'Like',
+					'actor'  => $actor,
+					'object' => \get_permalink( $post_id ),
+				);
+			}
+
+			$json = array(
+				'id'     => $source_id . '#' . $type,
+				'type'   => $type,
+				'actor'  => $actor,
+				'object' => $object,
+				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public', Actors::get_by_id( self::$user_id )->get_id() ),
+			);
+
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $json ) );
+			$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+
+			$comment = \get_comment( $comment_id );
+			$changed = ! $comment || 'Original' !== $comment->comment_content;
+
+			if ( $received ) {
+				$this->assertTrue( $changed, 'The activity should change a comment that was received.' );
+			} else {
+				$this->assertFalse( $changed, 'No activity may change a comment that was not received.' );
+			}
+		}
+
+		\remove_filter( 'pre_http_request', $gone );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
 	}
 
 	/**
