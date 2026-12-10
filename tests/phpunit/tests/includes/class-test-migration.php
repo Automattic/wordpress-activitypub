@@ -1021,8 +1021,18 @@ class Test_Migration extends \WP_UnitTestCase {
 			\update_option( $option_name, $value, false );
 		}
 
-		$this->assertSame( array( 2 ), Migration::delete_unused_statistics( 2 ), 'More than one batch is left.' );
-		$this->assertNull( Migration::delete_unused_statistics( 2 ) );
+		$next = Migration::delete_unused_statistics( 2 );
+		$runs = 1;
+
+		$this->assertSame( 2, $next[0], 'More than one batch is left.' );
+		$this->assertNotFalse( \get_option( Statistics::get_monthly_option_name( 0, 2024, 3 ) ), 'A run only checks one batch.' );
+
+		while ( $next ) {
+			$next = Migration::delete_unused_statistics( ...$next );
+			++$runs;
+		}
+
+		$this->assertSame( 4, $runs, 'Seven options in batches of two.' );
 
 		foreach ( \array_keys( $deleted ) as $option_name ) {
 			$this->assertFalse( \get_option( $option_name ), $option_name );

@@ -155,6 +155,23 @@ class Test_Statistics extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A run that still carries a year from before the plugin existed continues at the first possible year.
+	 *
+	 * @covers ::backfill_historical_stats
+	 */
+	public function test_backfill_raises_an_earlier_year() {
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+
+		$user_index = \array_search( $user_id, Statistics::get_active_user_ids(), true );
+
+		$result = Statistics::backfill_historical_stats( 1, $user_index, 1941, 5 );
+
+		$this->assertSame( Statistics::FIRST_YEAR, $result['year'] );
+		$this->assertSame( 6, $result['month'] );
+	}
+
+	/**
 	 * Create a user with one follower that was added in 2020.
 	 *
 	 * @return int The user ID.

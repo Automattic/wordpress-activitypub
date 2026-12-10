@@ -1447,47 +1447,45 @@ class Migration {
 	 *
 	 * @since unreleased
 	 *
-	 * @param int $batch_size Optional. The number of options to delete per run. Default 100.
+	 * @param int $batch_size Optional. The number of options to check per run. Default 100.
+	 * @param int $last_id    Optional. The ID of the last option the run before checked. Default 0.
 	 *
 	 * @return array|null The arguments of the next run, or null when nothing is left.
 	 */
-	public static function delete_unused_statistics( $batch_size = 100 ) {
+	public static function delete_unused_statistics( $batch_size = 100, $last_id = 0 ) {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$options = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
-				$wpdb->esc_like( Statistics::OPTION_PREFIX ) . '%'
+				"SELECT option_id, option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s AND option_id > %d ORDER BY option_id ASC LIMIT %d",
+				$wpdb->esc_like( Statistics::OPTION_PREFIX ) . '%',
+				$last_id,
+				$batch_size
 			)
 		);
 
-		$deleted = 0;
-
 		foreach ( $options as $option ) {
-			$option_name = $option->option_name;
+			$last_id = (int) $option->option_id;
 
 			// Only the monthly and annual statistics, other options share the prefix.
-			if ( ! \preg_match( '/^' . Statistics::OPTION_PREFIX . '-?\d+_(-?\d+)_(\d{2}|annual)$/', $option_name, $matches ) ) {
+			if ( ! \preg_match( '/^' . Statistics::OPTION_PREFIX . '-?\d+_(-?\d+)_(\d{2}|annual)$/', $option->option_name, $matches ) ) {
 				continue;
 			}
 
 			$is_early = (int) $matches[1] < Statistics::FIRST_YEAR;
 			$is_empty = 'annual' !== $matches[2] && ! Statistics::has_activity( \maybe_unserialize( $option->option_value ) );
 
-			if ( ! $is_early && ! $is_empty ) {
-				continue;
+			if ( $is_early || $is_empty ) {
+				\delete_option( $option->option_name );
 			}
-
-			if ( $deleted >= $batch_size ) {
-				return array( $batch_size );
-			}
-
-			\delete_option( $option_name );
-			++$deleted;
 		}
 
-		return null;
+		if ( \count( $options ) < $batch_size ) {
+			return null;
+		}
+
+		return array( $batch_size, $last_id );
 	}
 
 	/**

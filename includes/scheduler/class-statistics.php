@@ -350,17 +350,6 @@ class Statistics {
 		}
 
 		// Check that there is meaningful activity.
-		if ( ! empty( $stats['posts_count'] ) || ! empty( $stats['followers_count'] ) ) {
-			return true;
-		}
-
-		$comment_types = \array_keys( Statistics_Collector::get_comment_types_for_stats() );
-		foreach ( $comment_types as $type ) {
-			if ( ! empty( $stats[ $type . '_count' ] ) ) {
-				return true;
-			}
-		}
-
-		return false;
+		return Statistics_Collector::has_activity( $stats );
 	}
 }

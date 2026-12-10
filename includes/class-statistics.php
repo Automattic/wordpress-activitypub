@@ -176,7 +176,7 @@ class Statistics {
 		 */
 		if ( self::has_activity( $stats ) ) {
 			self::save_monthly_stats( $user_id, $year, $month, $stats );
-		} else {
+		} elseif ( self::get_monthly_stats( $user_id, $year, $month ) ) {
 			\delete_option( self::get_monthly_option_name( $user_id, $year, $month ) );
 		}
 
@@ -846,6 +846,9 @@ class Statistics {
 				);
 			}
 		}
+
+		// A run that an earlier version scheduled can still carry an earlier year.
+		$year = \max( $year, self::FIRST_YEAR );
 
 		$months_processed = 0;
 
