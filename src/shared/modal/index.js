@@ -169,6 +169,14 @@ export function createModalStore( namespace ) {
 						// Select the text, so the user can copy it by hand, and say so.
 						field.select();
 						context.copyStatus = i18n.copyFailed;
+
+						// Clear the message like a success, so it does not stay until the next click.
+						copyTimeouts.set(
+							ref,
+							setTimeout( () => {
+								context.copyStatus = '';
+							}, 1000 )
+						);
 					}
 				);
 			},

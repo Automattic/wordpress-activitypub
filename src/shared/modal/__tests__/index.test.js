@@ -102,6 +102,22 @@ describe( 'createModalStore copyToClipboard', () => {
 		console.error.mockRestore();
 	} );
 
+	test( 'clears the failure message after a second', async () => {
+		jest.spyOn( console, 'error' ).mockImplementation( () => {} );
+		setClipboard( { writeText: jest.fn().mockRejectedValue( new Error( 'denied' ) ) } );
+
+		registered.actions.copyToClipboard();
+		await Promise.resolve();
+		await Promise.resolve();
+		jest.advanceTimersByTime( 999 );
+		expect( global.__context.copyStatus ).toBe( 'Could not copy.' );
+
+		jest.advanceTimersByTime( 1 );
+		expect( global.__context.copyStatus ).toBe( '' );
+
+		console.error.mockRestore();
+	} );
+
 	test( 'a failed copy cancels the reset of an earlier copy', async () => {
 		jest.spyOn( console, 'error' ).mockImplementation( () => {} );
 		setClipboard( { writeText: jest.fn().mockResolvedValue() } );
