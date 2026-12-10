@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Fix the post in the direct message and mention emails losing its layout in Gmail, and show the author's address with its leading @.

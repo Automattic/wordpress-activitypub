@@ -104,6 +104,14 @@
 		margin: 0 0 8px;
 	}
 
+	<?php
+	// The post of a direct message or mention.
+	if ( isset( $args['activity']['object'] ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.Security.EscapeOutput.OutputNotEscaped
+		echo file_get_contents( ACTIVITYPUB_PLUGIN_DIR . 'assets/css/activitypub-embed.css' );
+	}
+	?>
+
 	/* Stats report. */
 	.stats-grid {
 		display: flex;
