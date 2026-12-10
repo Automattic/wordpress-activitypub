@@ -174,7 +174,7 @@ class Statistics {
 		$subject = \sprintf(
 			/* translators: 1: Blog name, 2: Year */
 			\__( '[%1$s] Your %2$d Fediverse Year in Review', 'activitypub' ),
-			\esc_html( \get_option( 'blogname' ) ),
+			Mailer::get_blogname(),
 			$year
 		);
 
@@ -281,7 +281,7 @@ class Statistics {
 		$subject = \sprintf(
 			/* translators: 1: Blog name, 2: Month and year */
 			\__( '[%1$s] Your Fediverse Stats for %2$s', 'activitypub' ),
-			\esc_html( \get_option( 'blogname' ) ),
+			Mailer::get_blogname(),
 			$month_name
 		);
 
