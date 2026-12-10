@@ -380,6 +380,48 @@ class Test_Router extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that a static front page without an object of its own links to the Blog actor.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_static_front_page_without_object_links_blog_actor() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+
+		$page_id = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		\update_option( 'show_on_front', 'page' );
+		\update_option( 'page_on_front', $page_id );
+		$this->go_to( \home_url( '/' ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+		$output  = $this->get_head_links();
+
+		$this->assertSame( 1, \substr_count( $output, 'application/activity+json' ) );
+		$this->assertStringContainsString( 'href="' . \esc_url( $blog_id ) . '"', $output );
+	}
+
+	/**
+	 * Test that the posts page links to the Blog actor.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_posts_page_links_blog_actor() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+
+		$front_id = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		$posts_id = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		\update_option( 'show_on_front', 'page' );
+		\update_option( 'page_on_front', $front_id );
+		\update_option( 'page_for_posts', $posts_id );
+		$this->go_to( \get_permalink( $posts_id ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+		$output  = $this->get_head_links();
+
+		$this->assertSame( 1, \substr_count( $output, 'application/activity+json' ) );
+		$this->assertStringContainsString( 'href="' . \esc_url( $blog_id ) . '"', $output );
+	}
+
+	/**
 	 * Test that nothing is added on the front page when the Blog actor is disabled.
 	 *
 	 * @covers ::add_headers

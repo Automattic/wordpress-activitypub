@@ -341,7 +341,7 @@ class Router {
 		if ( ! \headers_sent() ) {
 			\header( 'Link: <' . \esc_url( $id ) . '>; title="ActivityPub (JSON)"; rel="alternate"; type="application/activity+json"', false );
 
-			// The home page never returns JSON, so it must not vary by the Accept header.
+			// These pages have no object of their own, so they never return JSON and must not vary by the Accept header.
 			if ( ! $is_blog_link && \get_option( 'activitypub_vary_header', '1' ) ) {
 				// Send Vary header for Accept header.
 				\header( 'Vary: Accept', false );
