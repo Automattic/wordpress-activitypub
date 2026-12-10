@@ -1,4 +1,4 @@
 Significance: patch
-Type: fix
+Type: fixed
 
 Replies to a link copied from another server are now sent to the original post.
