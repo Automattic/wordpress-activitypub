@@ -49,6 +49,7 @@ class Migration {
 		Scheduler::register_async_batch_callback( 'activitypub_backfill_statistics', array( Statistics::class, 'backfill_historical_stats' ) );
 		Scheduler::register_async_batch_callback( 'activitypub_tombstone_migrate', array( self::class, 'migrate_tombstones_to_cpt' ) );
 		Scheduler::register_async_batch_callback( 'activitypub_remove_duplicate_cache_files', array( self::class, 'remove_duplicate_cache_files' ) );
+		Scheduler::register_async_batch_callback( 'activitypub_delete_early_statistics', array( self::class, 'delete_early_statistics' ) );
 	}
 
 	/**
@@ -263,6 +264,10 @@ class Migration {
 
 		if ( \version_compare( $version_from_db, 'unreleased', '<' ) ) {
 			self::migrate_feature_stamp_keys();
+		}
+
+		if ( \version_compare( $version_from_db, 'unreleased', '<' ) && ! \wp_next_scheduled( 'activitypub_delete_early_statistics' ) ) {
+			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, 'activitypub_delete_early_statistics' );
 		}
 
 		/*
@@ -1431,6 +1436,52 @@ class Migration {
 		foreach ( array( Avatar::class, Media::class, Emoji_Cache::class ) as $cache ) {
 			File::remove_duplicates( $upload_dir['basedir'] . $cache::get_base_dir(), true );
 		}
+	}
+
+	/**
+	 * Delete the stored statistics of years before the plugin existed.
+	 *
+	 * The backfill started at the date of the earliest interaction, which is the date its sender
+	 * gave, so it could store one option per month for years without any ActivityPub data.
+	 *
+	 * @since unreleased
+	 *
+	 * @param int $batch_size Optional. The number of options to delete per run. Default 100.
+	 *
+	 * @return array|null The arguments of the next run, or null when nothing is left.
+	 */
+	public static function delete_early_statistics( $batch_size = 100 ) {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$option_names = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s",
+				$wpdb->esc_like( Statistics::OPTION_PREFIX ) . '%'
+			)
+		);
+
+		$deleted = 0;
+
+		foreach ( $option_names as $option_name ) {
+			// Only the monthly and annual statistics, other options share the prefix.
+			if ( ! \preg_match( '/^' . Statistics::OPTION_PREFIX . '-?\d+_(-?\d+)_(?:\d{2}|annual)$/', $option_name, $matches ) ) {
+				continue;
+			}
+
+			if ( (int) $matches[1] >= Statistics::FIRST_YEAR ) {
+				continue;
+			}
+
+			if ( $deleted >= $batch_size ) {
+				return array( $batch_size );
+			}
+
+			\delete_option( $option_name );
+			++$deleted;
+		}
+
+		return null;
 	}
 
 	/**

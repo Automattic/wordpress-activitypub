@@ -26,6 +26,7 @@ use Activitypub\OAuth\Scope;
 use Activitypub\OAuth\Token;
 use Activitypub\Post_Types;
 use Activitypub\Scheduler;
+use Activitypub\Statistics;
 use Activitypub\Tombstone;
 
 /**
@@ -986,6 +987,41 @@ class Test_Migration extends \WP_UnitTestCase {
 		$this->assertFileDoesNotExist( "{$dir}/{$hash}-2.webp" );
 
 		Avatar::delete_directory( $dir );
+	}
+
+	/**
+	 * The statistics of years before the plugin existed are deleted in batches, everything else stays.
+	 *
+	 * @covers ::delete_early_statistics
+	 */
+	public function test_delete_early_statistics() {
+		$early = array(
+			Statistics::get_monthly_option_name( 0, 1941, 5 ),
+			Statistics::get_monthly_option_name( 3, 2017, 12 ),
+			Statistics::get_annual_option_name( 0, 1941 ),
+		);
+		$kept  = array(
+			Statistics::get_monthly_option_name( 0, Statistics::FIRST_YEAR, 1 ),
+			Statistics::get_annual_option_name( 0, Statistics::FIRST_YEAR ),
+			// Another option with the same prefix.
+			'activitypub_stats_emailed_0_1941_5',
+		);
+
+		foreach ( \array_merge( $early, $kept ) as $option_name ) {
+			\update_option( $option_name, array( 'posts_count' => 0 ), false );
+		}
+
+		$this->assertSame( array( 2 ), Migration::delete_early_statistics( 2 ), 'More than one batch is left.' );
+		$this->assertNull( Migration::delete_early_statistics( 2 ) );
+
+		foreach ( $early as $option_name ) {
+			$this->assertFalse( \get_option( $option_name ), $option_name );
+		}
+
+		foreach ( $kept as $option_name ) {
+			$this->assertNotFalse( \get_option( $option_name ), $option_name );
+			\delete_option( $option_name );
+		}
 	}
 
 	/**

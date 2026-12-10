@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Fix the statistics storing hundreds of empty months when an interaction arrived with a very old date, and remove the entries that were stored this way.
