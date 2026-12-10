@@ -258,6 +258,37 @@ class Test_Embed extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A handle that the author's server supplies is shown with its leading "@", however it is written.
+	 *
+	 * @covers ::get_html_for_object
+	 */
+	public function test_get_html_for_object_shows_supplied_handle_with_at() {
+		foreach ( array( 'testauthor@example.com', '@testauthor@example.com', 'acct:testauthor@example.com' ) as $webfinger ) {
+			$filter = function () use ( $webfinger ) {
+				return array(
+					'id'        => 'https://example.com/author/3',
+					'type'      => 'Person',
+					'name'      => 'Test Author',
+					'webfinger' => $webfinger,
+				);
+			};
+			\add_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
+			$result = Embed::get_html_for_object(
+				array(
+					'id'           => 'https://example.com/post/3',
+					'content'      => 'Test content.',
+					'attributedTo' => 'https://example.com/author/3',
+				)
+			);
+
+			\remove_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
+			$this->assertStringContainsString( '>@testauthor@example.com<', $result, $webfinger );
+		}
+	}
+
+	/**
 	 * Test get_html_for_object with existing avatar URL (no author fetch needed).
 	 *
 	 * When the activity object already has an avatar URL, no author fetch should occur.

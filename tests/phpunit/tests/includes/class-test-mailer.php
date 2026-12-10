@@ -1266,6 +1266,88 @@ class Test_Mailer extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The direct message and mention emails show the post in a card that the email itself styles,
+	 * with no styles in the body.
+	 *
+	 * @covers ::direct_message
+	 * @covers ::mention
+	 */
+	public function test_post_card_is_styled_by_the_email() {
+		$user_id  = self::$user_id;
+		$actor_id = Actors::get_by_id( $user_id )->get_id();
+		\update_user_option( $user_id, 'activitypub_mailer_new_dm', '1' );
+		\update_user_option( $user_id, 'activitypub_mailer_new_mention', '1' );
+
+		$activity = array(
+			'type'   => 'Create',
+			'actor'  => 'https://example.com/author',
+			'to'     => array( $actor_id ),
+			'object' => array(
+				'id'           => 'https://example.com/post/1',
+				'type'         => 'Note',
+				'attributedTo' => 'https://example.com/author',
+				'name'         => 'Test title',
+				'content'      => 'Test content',
+				'attachment'   => array(
+					array(
+						'type'      => 'Image',
+						'mediaType' => 'image/png',
+						'url'       => 'https://example.com/image.png',
+					),
+				),
+				'tag'          => array(
+					array(
+						'type' => 'Mention',
+						'href' => $actor_id,
+						'name' => '@test',
+					),
+				),
+			),
+		);
+
+		$remote_metadata_callback = function () {
+			return array(
+				'type'              => 'Person',
+				'name'              => 'Test Sender',
+				'preferredUsername' => 'sender',
+				'url'               => 'https://example.com/author',
+				'icon'              => array( 'url' => 'https://example.com/avatar.png' ),
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		\add_filter( 'activitypub_pre_http_get_remote_object', $remote_metadata_callback );
+
+		$messages         = array();
+		$wp_mail_callback = function ( $args ) use ( &$messages ) {
+			$messages[] = $args['message'];
+
+			return $args;
+		};
+		\add_filter( 'wp_mail', $wp_mail_callback );
+
+		Mailer::direct_message( $activity, array( $user_id ) );
+		Mailer::mention( $activity, array( $user_id ) );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $remote_metadata_callback );
+		\remove_filter( 'wp_mail', $wp_mail_callback );
+
+		$this->assertCount( 2, $messages );
+
+		foreach ( $messages as $message ) {
+			list( $head, $body ) = \explode( '<body>', $message );
+
+			$this->assertStringNotContainsString( '<style', $body, 'Some mail clients ignore styles in the body.' );
+			$this->assertStringContainsString( '>@sender@example.com<', $body );
+
+			$this->assertStringContainsString( '.activitypub-embed-header {', $head, 'The head has the styles of the post.' );
+			$this->assertStringContainsString( 'class="activitypub-embed-header ', $body );
+			$this->assertLessThan( 8192, \strlen( $head ), 'Gmail ignores a style element that is longer.' );
+			$this->assertDoesNotMatchRegularExpression( '/(?<!-)gap:/', $message, 'Some mail clients only know column-gap.' );
+		}
+	}
+
+	/**
 	 * A recipient gets a limited number of notification mails per hour, whatever causes them, and is told once when more will not be sent.
 	 *
 	 * @covers ::maybe_send_mail

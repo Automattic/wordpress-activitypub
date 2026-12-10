@@ -88,6 +88,9 @@ class Embed {
 			$domain = \wp_parse_url( object_to_uri( $author['url'] ?? '' ) ?? '', PHP_URL_HOST );
 			// Construct webfinger-style identifier from username and domain, or fall back to the URL.
 			$webfinger = $username && $domain ? '@' . $username . '@' . $domain : $author_url;
+		} else {
+			// A server gives the address as `user@host` or `acct:user@host`, the card shows it as `@user@host`.
+			$webfinger = '@' . Sanitize::webfinger( $webfinger );
 		}
 
 		$title = $is_actor ? '' : string_or_empty( $activity_object['name'] ?? '' );
