@@ -497,7 +497,7 @@ class Test_Migration extends \WP_UnitTestCase {
 	public function test_async_upgrade_multiple_args() {
 		// Test that multiple arguments are passed correctly.
 		Scheduler::async_batch( array( Migration::class, 'update_comment_counts' ), 50, 100 );
-		$scheduled = \wp_next_scheduled( 'activitypub_async_batch', array( array( Migration::class, 'update_comment_counts' ), 50, 150 ) );
+		$scheduled = \wp_next_scheduled( 'activitypub_update_comment_counts', array( 50, 150 ) );
 		$this->assertFalse( $scheduled, 'Should not schedule next batch when no comments found' );
 	}
 
