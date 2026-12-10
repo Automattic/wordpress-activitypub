@@ -49,6 +49,7 @@ class Migration {
 		Scheduler::register_async_batch_callback( 'activitypub_backfill_statistics', array( Statistics::class, 'backfill_historical_stats' ) );
 		Scheduler::register_async_batch_callback( 'activitypub_tombstone_migrate', array( self::class, 'migrate_tombstones_to_cpt' ) );
 		Scheduler::register_async_batch_callback( 'activitypub_remove_duplicate_cache_files', array( self::class, 'remove_duplicate_cache_files' ) );
+		Scheduler::register_async_batch_callback( 'activitypub_delete_unused_statistics', array( self::class, 'delete_unused_statistics' ) );
 	}
 
 	/**
@@ -263,6 +264,10 @@ class Migration {
 
 		if ( \version_compare( $version_from_db, 'unreleased', '<' ) ) {
 			self::migrate_feature_stamp_keys();
+		}
+
+		if ( \version_compare( $version_from_db, 'unreleased', '<' ) && ! \wp_next_scheduled( 'activitypub_delete_unused_statistics' ) ) {
+			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, 'activitypub_delete_unused_statistics' );
 		}
 
 		/*
@@ -1431,6 +1436,56 @@ class Migration {
 		foreach ( array( Avatar::class, Media::class, Emoji_Cache::class ) as $cache ) {
 			File::remove_duplicates( $upload_dir['basedir'] . $cache::get_base_dir(), true );
 		}
+	}
+
+	/**
+	 * Delete the stored statistics nothing reads: years before the plugin existed and months without activity.
+	 *
+	 * The backfill started at the date of the earliest interaction, which is the date its sender
+	 * gave, so it could store one option per month for years without any ActivityPub data. A month
+	 * without activity was stored too, and is no longer.
+	 *
+	 * @since unreleased
+	 *
+	 * @param int $batch_size Optional. The number of options to check per run. Default 100.
+	 * @param int $last_id    Optional. The ID of the last option the run before checked. Default 0.
+	 *
+	 * @return array|null The arguments of the next run, or null when nothing is left.
+	 */
+	public static function delete_unused_statistics( $batch_size = 100, $last_id = 0 ) {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$options = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT option_id, option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s AND option_id > %d ORDER BY option_id ASC LIMIT %d",
+				$wpdb->esc_like( Statistics::OPTION_PREFIX ) . '%',
+				$last_id,
+				$batch_size
+			)
+		);
+
+		foreach ( $options as $option ) {
+			$last_id = (int) $option->option_id;
+
+			// Only the monthly and annual statistics, other options share the prefix.
+			if ( ! \preg_match( '/^' . Statistics::OPTION_PREFIX . '-?\d+_(-?\d+)_(\d{2}|annual)$/', $option->option_name, $matches ) ) {
+				continue;
+			}
+
+			$is_early = (int) $matches[1] < Statistics::FIRST_YEAR;
+			$is_empty = 'annual' !== $matches[2] && ! Statistics::has_activity( \maybe_unserialize( $option->option_value ) );
+
+			if ( $is_early || $is_empty ) {
+				\delete_option( $option->option_name );
+			}
+		}
+
+		if ( \count( $options ) < $batch_size ) {
+			return null;
+		}
+
+		return array( $batch_size, $last_id );
 	}
 
 	/**

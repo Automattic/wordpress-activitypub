@@ -29,6 +29,13 @@ class Statistics {
 	const OPTION_PREFIX = 'activitypub_stats_';
 
 	/**
+	 * The year of the first release of the plugin. No site has ActivityPub data from before.
+	 *
+	 * @var int
+	 */
+	const FIRST_YEAR = 2018;
+
+	/**
 	 * Get the start and end date strings for a given month.
 	 *
 	 * @param int $year  The year.
@@ -163,9 +170,38 @@ class Statistics {
 			$stats[ $type . '_count' ] = self::count_engagement_in_range( $user_id, $start, $end, $type );
 		}
 
-		self::save_monthly_stats( $user_id, $year, $month, $stats );
+		/*
+		 * A month without activity is not stored: every reader takes a missing month as one
+		 * without activity, and counts it live where it shows numbers.
+		 */
+		if ( self::has_activity( $stats ) ) {
+			self::save_monthly_stats( $user_id, $year, $month, $stats );
+		} elseif ( self::get_monthly_stats( $user_id, $year, $month ) ) {
+			\delete_option( self::get_monthly_option_name( $user_id, $year, $month ) );
+		}
 
 		return $stats;
+	}
+
+	/**
+	 * Whether monthly stats hold any activity: a post, a new follower or an interaction.
+	 *
+	 * The total number of followers is not activity, it is never zero on an active site.
+	 *
+	 * @since unreleased
+	 *
+	 * @param array $stats The monthly stats.
+	 *
+	 * @return bool True if any of the counts is not zero.
+	 */
+	public static function has_activity( $stats ) {
+		foreach ( (array) $stats as $key => $value ) {
+			if ( '_count' === \substr( $key, -6 ) && $value ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -273,6 +309,11 @@ class Statistics {
 		// Add comment type totals dynamically.
 		foreach ( $comment_types as $type ) {
 			$summary[ $type . '_count' ] = $totals[ $type . '_count' ];
+		}
+
+		// Without a stored month nothing happened that year, so the number of followers did not change.
+		if ( ! $first_month_stats ) {
+			$summary['followers_start'] = $summary['followers_end'];
 		}
 
 		$summary['followers_net_change'] = $summary['followers_end'] - $summary['followers_start'];
@@ -806,6 +847,9 @@ class Statistics {
 			}
 		}
 
+		// A run that an earlier version scheduled can still carry an earlier year.
+		$year = \max( $year, self::FIRST_YEAR );
+
 		$months_processed = 0;
 
 		// Process months for this user.
@@ -904,9 +948,17 @@ class Statistics {
 		// Use a subquery to avoid loading all post IDs into memory.
 		$post_subquery = self::get_post_ids_subquery( $user_id );
 
-		// Find earliest comment with ActivityPub protocol.
-		// The $post_subquery is already prepared via $wpdb->prepare() in get_post_ids_subquery(),
-		// so the outer query is safe despite not using prepare() itself.
+		/*
+		 * Find earliest comment with ActivityPub protocol.
+		 *
+		 * Its date is the one the sender gave, so it only counts when it is possible: not from
+		 * before the plugin existed, and not from before the post it belongs to.
+		 *
+		 * The $post_subquery is already prepared via $wpdb->prepare() in get_post_ids_subquery(),
+		 * so the outer query is safe despite not using prepare() itself.
+		 */
+		$first_date = \sprintf( '%d-01-01 00:00:00', self::FIRST_YEAR );
+
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.NoCaching
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -914,9 +966,12 @@ class Statistics {
 		$earliest_date = $wpdb->get_var(
 			"SELECT MIN(c.comment_date_gmt) FROM {$wpdb->comments} c
 			INNER JOIN {$wpdb->commentmeta} cm ON c.comment_ID = cm.comment_id
+			INNER JOIN {$wpdb->posts} p ON p.ID = c.comment_post_ID
 			WHERE c.comment_post_ID IN ({$post_subquery})
 			AND cm.meta_key = 'protocol'
-			AND cm.meta_value = 'activitypub'"
+			AND cm.meta_value = 'activitypub'
+			AND c.comment_date_gmt >= '{$first_date}'
+			AND c.comment_date_gmt >= COALESCE(NULLIF(p.post_date_gmt, '0000-00-00 00:00:00'), p.post_date)"
 		);
 		// phpcs:enable
 

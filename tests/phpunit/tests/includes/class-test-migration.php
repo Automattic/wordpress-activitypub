@@ -26,6 +26,7 @@ use Activitypub\OAuth\Scope;
 use Activitypub\OAuth\Token;
 use Activitypub\Post_Types;
 use Activitypub\Scheduler;
+use Activitypub\Statistics;
 use Activitypub\Tombstone;
 
 /**
@@ -497,7 +498,7 @@ class Test_Migration extends \WP_UnitTestCase {
 	public function test_async_upgrade_multiple_args() {
 		// Test that multiple arguments are passed correctly.
 		Scheduler::async_batch( array( Migration::class, 'update_comment_counts' ), 50, 100 );
-		$scheduled = \wp_next_scheduled( 'activitypub_async_batch', array( array( Migration::class, 'update_comment_counts' ), 50, 150 ) );
+		$scheduled = \wp_next_scheduled( 'activitypub_update_comment_counts', array( 50, 150 ) );
 		$this->assertFalse( $scheduled, 'Should not schedule next batch when no comments found' );
 	}
 
@@ -986,6 +987,61 @@ class Test_Migration extends \WP_UnitTestCase {
 		$this->assertFileDoesNotExist( "{$dir}/{$hash}-2.webp" );
 
 		Avatar::delete_directory( $dir );
+	}
+
+	/**
+	 * The statistics of years before the plugin existed and of months without activity are deleted
+	 * in batches, everything else stays.
+	 *
+	 * @covers ::delete_unused_statistics
+	 */
+	public function test_delete_unused_statistics() {
+		$empty   = array(
+			'posts_count'     => 0,
+			'followers_count' => 0,
+			'followers_total' => 5,
+			'like_count'      => 0,
+		);
+		$active  = \array_merge( $empty, array( 'like_count' => 3 ) );
+		$deleted = array(
+			Statistics::get_monthly_option_name( 0, 1941, 5 ) => $active,
+			Statistics::get_monthly_option_name( 3, 2017, 12 ) => $empty,
+			Statistics::get_annual_option_name( 0, 1941 ) => $active,
+			Statistics::get_monthly_option_name( 0, 2024, 3 ) => $empty,
+		);
+		$kept    = array(
+			Statistics::get_monthly_option_name( 0, Statistics::FIRST_YEAR, 1 ) => $active,
+			// An annual summary stays, whatever it holds.
+			Statistics::get_annual_option_name( 0, Statistics::FIRST_YEAR ) => $empty,
+			// Another option with the same prefix.
+			'activitypub_stats_emailed_0_1941_5' => \time(),
+		);
+
+		foreach ( \array_merge( $deleted, $kept ) as $option_name => $value ) {
+			\update_option( $option_name, $value, false );
+		}
+
+		$next = Migration::delete_unused_statistics( 2 );
+		$runs = 1;
+
+		$this->assertSame( 2, $next[0], 'More than one batch is left.' );
+		$this->assertNotFalse( \get_option( Statistics::get_monthly_option_name( 0, 2024, 3 ) ), 'A run only checks one batch.' );
+
+		while ( $next ) {
+			$next = Migration::delete_unused_statistics( ...$next );
+			++$runs;
+		}
+
+		$this->assertSame( 4, $runs, 'Seven options in batches of two.' );
+
+		foreach ( \array_keys( $deleted ) as $option_name ) {
+			$this->assertFalse( \get_option( $option_name ), $option_name );
+		}
+
+		foreach ( \array_keys( $kept ) as $option_name ) {
+			$this->assertNotFalse( \get_option( $option_name ), $option_name );
+			\delete_option( $option_name );
+		}
 	}
 
 	/**
