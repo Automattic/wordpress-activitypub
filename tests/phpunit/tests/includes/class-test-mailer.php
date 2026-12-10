@@ -342,6 +342,99 @@ class Test_Mailer extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A subject is plain text, so the site title, a post title and a name show without HTML codes.
+	 *
+	 * @covers ::comment_notification_subject
+	 * @covers ::new_follower
+	 * @covers ::get_blogname
+	 */
+	public function test_subjects_have_no_html_codes() {
+		\update_option( 'blogname', "Rob's Club & Friends" );
+		$this->assertStringContainsString( '&#039;', \get_option( 'blogname' ), 'WordPress stores the title with HTML codes.' );
+
+		$post_id    = self::factory()->post->create(
+			array(
+				'post_author' => self::$user_id,
+				'post_title'  => "It's here",
+			)
+		);
+		$comment_id = self::factory()->comment->create(
+			array(
+				'comment_post_ID' => $post_id,
+				'comment_type'    => 'like',
+			)
+		);
+		\update_comment_meta( $comment_id, 'protocol', 'activitypub' );
+
+		$this->assertSame( "[Rob's Club & Friends] Like: It's here", Mailer::comment_notification_subject( 'Default Subject', $comment_id ) );
+
+		$mail = $this->send_new_follower_mail(
+			array(
+				'name'              => "Kim O'Brien",
+				'url'               => 'https://example.com/kim',
+				'preferredUsername' => 'kim',
+			)
+		);
+
+		$this->assertSame( "[Rob's Club & Friends] New Follower: Kim O'Brien", $mail['subject'] );
+	}
+
+	/**
+	 * The new follower email has its styles in the head, the handle with its "@" and the bio
+	 * without extra line breaks.
+	 *
+	 * @covers ::new_follower
+	 */
+	public function test_new_follower_email_markup() {
+		$mail = $this->send_new_follower_mail(
+			array(
+				'name'              => 'Test Follower',
+				'url'               => 'https://example.com/author',
+				'preferredUsername' => 'follower',
+				'webfinger'         => 'follower@example.com',
+				'summary'           => "<p>First paragraph.</p>\n<p>Second paragraph.</p>",
+			)
+		);
+
+		list( $head, $body ) = \explode( '<body>', $mail['message'] );
+
+		$this->assertStringContainsString( '<style>', $head );
+		$this->assertStringNotContainsString( '<style', $body, 'Some mail clients ignore styles in the body.' );
+		$this->assertStringNotContainsString( ' gap:', $mail['message'], 'Some mail clients only know column-gap.' );
+		$this->assertStringContainsString( '>@follower@example.com<', $body );
+		$this->assertStringContainsString( "<p>First paragraph.</p>\n<p>Second paragraph.</p>", $body );
+	}
+
+	/**
+	 * Send the new follower email for a remote actor and return what was handed to wp_mail().
+	 *
+	 * @param array $actor The actor document of the follower.
+	 *
+	 * @return array The wp_mail() arguments.
+	 */
+	private function send_new_follower_mail( $actor ) {
+		$remote_metadata_callback = function () use ( $actor ) {
+			return $actor;
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+
+		$mail             = array();
+		$wp_mail_callback = function ( $args ) use ( &$mail ) {
+			$mail = $args;
+
+			return $args;
+		};
+		\add_filter( 'wp_mail', $wp_mail_callback );
+
+		Mailer::new_follower( array( 'actor' => $actor['url'] ), self::$user_id, true );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		\remove_filter( 'wp_mail', $wp_mail_callback );
+
+		return $mail;
+	}
+
+	/**
 	 * Test that new follower notification is rate-limited within the cooldown period.
 	 *
 	 * Prevents notification spam when a remote actor cycles follow and unfollow (Undo).
