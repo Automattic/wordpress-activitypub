@@ -170,9 +170,38 @@ class Statistics {
 			$stats[ $type . '_count' ] = self::count_engagement_in_range( $user_id, $start, $end, $type );
 		}
 
-		self::save_monthly_stats( $user_id, $year, $month, $stats );
+		/*
+		 * A month without activity is not stored: every reader takes a missing month as one
+		 * without activity, and counts it live where it shows numbers.
+		 */
+		if ( self::has_activity( $stats ) ) {
+			self::save_monthly_stats( $user_id, $year, $month, $stats );
+		} else {
+			\delete_option( self::get_monthly_option_name( $user_id, $year, $month ) );
+		}
 
 		return $stats;
+	}
+
+	/**
+	 * Whether monthly stats hold any activity: a post, a new follower or an interaction.
+	 *
+	 * The total number of followers is not activity, it is never zero on an active site.
+	 *
+	 * @since unreleased
+	 *
+	 * @param array $stats The monthly stats.
+	 *
+	 * @return bool True if any of the counts is not zero.
+	 */
+	public static function has_activity( $stats ) {
+		foreach ( (array) $stats as $key => $value ) {
+			if ( '_count' === \substr( $key, -6 ) && $value ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -280,6 +309,11 @@ class Statistics {
 		// Add comment type totals dynamically.
 		foreach ( $comment_types as $type ) {
 			$summary[ $type . '_count' ] = $totals[ $type . '_count' ];
+		}
+
+		// Without a stored month nothing happened that year, so the number of followers did not change.
+		if ( ! $first_month_stats ) {
+			$summary['followers_start'] = $summary['followers_end'];
 		}
 
 		$summary['followers_net_change'] = $summary['followers_end'] - $summary['followers_start'];

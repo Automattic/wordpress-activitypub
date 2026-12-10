@@ -49,7 +49,7 @@ class Migration {
 		Scheduler::register_async_batch_callback( 'activitypub_backfill_statistics', array( Statistics::class, 'backfill_historical_stats' ) );
 		Scheduler::register_async_batch_callback( 'activitypub_tombstone_migrate', array( self::class, 'migrate_tombstones_to_cpt' ) );
 		Scheduler::register_async_batch_callback( 'activitypub_remove_duplicate_cache_files', array( self::class, 'remove_duplicate_cache_files' ) );
-		Scheduler::register_async_batch_callback( 'activitypub_delete_early_statistics', array( self::class, 'delete_early_statistics' ) );
+		Scheduler::register_async_batch_callback( 'activitypub_delete_unused_statistics', array( self::class, 'delete_unused_statistics' ) );
 	}
 
 	/**
@@ -266,8 +266,8 @@ class Migration {
 			self::migrate_feature_stamp_keys();
 		}
 
-		if ( \version_compare( $version_from_db, 'unreleased', '<' ) && ! \wp_next_scheduled( 'activitypub_delete_early_statistics' ) ) {
-			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, 'activitypub_delete_early_statistics' );
+		if ( \version_compare( $version_from_db, 'unreleased', '<' ) && ! \wp_next_scheduled( 'activitypub_delete_unused_statistics' ) ) {
+			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, 'activitypub_delete_unused_statistics' );
 		}
 
 		/*
@@ -1439,10 +1439,11 @@ class Migration {
 	}
 
 	/**
-	 * Delete the stored statistics of years before the plugin existed.
+	 * Delete the stored statistics nothing reads: years before the plugin existed and months without activity.
 	 *
 	 * The backfill started at the date of the earliest interaction, which is the date its sender
-	 * gave, so it could store one option per month for years without any ActivityPub data.
+	 * gave, so it could store one option per month for years without any ActivityPub data. A month
+	 * without activity was stored too, and is no longer.
 	 *
 	 * @since unreleased
 	 *
@@ -1450,26 +1451,31 @@ class Migration {
 	 *
 	 * @return array|null The arguments of the next run, or null when nothing is left.
 	 */
-	public static function delete_early_statistics( $batch_size = 100 ) {
+	public static function delete_unused_statistics( $batch_size = 100 ) {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$option_names = $wpdb->get_col(
+		$options = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s",
+				"SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
 				$wpdb->esc_like( Statistics::OPTION_PREFIX ) . '%'
 			)
 		);
 
 		$deleted = 0;
 
-		foreach ( $option_names as $option_name ) {
+		foreach ( $options as $option ) {
+			$option_name = $option->option_name;
+
 			// Only the monthly and annual statistics, other options share the prefix.
-			if ( ! \preg_match( '/^' . Statistics::OPTION_PREFIX . '-?\d+_(-?\d+)_(?:\d{2}|annual)$/', $option_name, $matches ) ) {
+			if ( ! \preg_match( '/^' . Statistics::OPTION_PREFIX . '-?\d+_(-?\d+)_(\d{2}|annual)$/', $option_name, $matches ) ) {
 				continue;
 			}
 
-			if ( (int) $matches[1] >= Statistics::FIRST_YEAR ) {
+			$is_early = (int) $matches[1] < Statistics::FIRST_YEAR;
+			$is_empty = 'annual' !== $matches[2] && ! Statistics::has_activity( \maybe_unserialize( $option->option_value ) );
+
+			if ( ! $is_early && ! $is_empty ) {
 				continue;
 			}
 

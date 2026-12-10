@@ -7,7 +7,9 @@
 
 namespace Activitypub\Tests;
 
+use Activitypub\Collection\Followers;
 use Activitypub\Collection\Outbox;
+use Activitypub\Collection\Remote_Actors;
 use Activitypub\Statistics;
 
 /**
@@ -150,5 +152,71 @@ class Test_Statistics extends \WP_UnitTestCase {
 		$this->assertSame( $user_index, $result['user_index'] );
 		$this->assertSame( 2024, $result['year'] );
 		$this->assertSame( 2, $result['month'] );
+	}
+
+	/**
+	 * Create a user with one follower that was added in 2020.
+	 *
+	 * @return int The user ID.
+	 */
+	private function create_user_with_follower() {
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+
+		self::factory()->post->create(
+			array(
+				'post_type'  => Remote_Actors::POST_TYPE,
+				'post_date'  => '2020-02-01 12:00:00',
+				'meta_input' => array( Followers::FOLLOWER_META_KEY => $user_id ),
+			)
+		);
+
+		$this->assertSame( 1, Statistics::get_follower_count( $user_id ) );
+
+		return $user_id;
+	}
+
+	/**
+	 * A month without activity is not stored, also when the user has followers, and a stored
+	 * one is removed. A month with activity is stored.
+	 *
+	 * @covers ::collect_monthly_stats
+	 * @covers ::has_activity
+	 */
+	public function test_collect_monthly_stats_only_stores_months_with_activity() {
+		$user_id = $this->create_user_with_follower();
+
+		self::factory()->post->create(
+			array(
+				'post_author' => $user_id,
+				'post_date'   => '2023-04-10 12:00:00',
+			)
+		);
+
+		Statistics::save_monthly_stats( $user_id, 2023, 3, array( 'posts_count' => 0 ) );
+
+		$stats = Statistics::collect_monthly_stats( $user_id, 2023, 3 );
+
+		$this->assertSame( 1, $stats['followers_total'] );
+		$this->assertFalse( Statistics::get_monthly_stats( $user_id, 2023, 3 ) );
+
+		Statistics::collect_monthly_stats( $user_id, 2023, 4 );
+
+		$this->assertSame( 1, Statistics::get_monthly_stats( $user_id, 2023, 4 )['posts_count'] );
+	}
+
+	/**
+	 * A year without a stored month reports no change in followers.
+	 *
+	 * @covers ::compile_annual_summary
+	 */
+	public function test_compile_annual_summary_without_stored_months() {
+		$user_id = $this->create_user_with_follower();
+
+		$summary = Statistics::compile_annual_summary( $user_id, 2023 );
+
+		$this->assertSame( 1, $summary['followers_start'] );
+		$this->assertSame( 1, $summary['followers_end'] );
+		$this->assertSame( 0, $summary['followers_net_change'] );
 	}
 }

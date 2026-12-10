@@ -990,35 +990,45 @@ class Test_Migration extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * The statistics of years before the plugin existed are deleted in batches, everything else stays.
+	 * The statistics of years before the plugin existed and of months without activity are deleted
+	 * in batches, everything else stays.
 	 *
-	 * @covers ::delete_early_statistics
+	 * @covers ::delete_unused_statistics
 	 */
-	public function test_delete_early_statistics() {
-		$early = array(
-			Statistics::get_monthly_option_name( 0, 1941, 5 ),
-			Statistics::get_monthly_option_name( 3, 2017, 12 ),
-			Statistics::get_annual_option_name( 0, 1941 ),
+	public function test_delete_unused_statistics() {
+		$empty   = array(
+			'posts_count'     => 0,
+			'followers_count' => 0,
+			'followers_total' => 5,
+			'like_count'      => 0,
 		);
-		$kept  = array(
-			Statistics::get_monthly_option_name( 0, Statistics::FIRST_YEAR, 1 ),
-			Statistics::get_annual_option_name( 0, Statistics::FIRST_YEAR ),
+		$active  = \array_merge( $empty, array( 'like_count' => 3 ) );
+		$deleted = array(
+			Statistics::get_monthly_option_name( 0, 1941, 5 ) => $active,
+			Statistics::get_monthly_option_name( 3, 2017, 12 ) => $empty,
+			Statistics::get_annual_option_name( 0, 1941 ) => $active,
+			Statistics::get_monthly_option_name( 0, 2024, 3 ) => $empty,
+		);
+		$kept    = array(
+			Statistics::get_monthly_option_name( 0, Statistics::FIRST_YEAR, 1 ) => $active,
+			// An annual summary stays, whatever it holds.
+			Statistics::get_annual_option_name( 0, Statistics::FIRST_YEAR ) => $empty,
 			// Another option with the same prefix.
-			'activitypub_stats_emailed_0_1941_5',
+			'activitypub_stats_emailed_0_1941_5' => \time(),
 		);
 
-		foreach ( \array_merge( $early, $kept ) as $option_name ) {
-			\update_option( $option_name, array( 'posts_count' => 0 ), false );
+		foreach ( \array_merge( $deleted, $kept ) as $option_name => $value ) {
+			\update_option( $option_name, $value, false );
 		}
 
-		$this->assertSame( array( 2 ), Migration::delete_early_statistics( 2 ), 'More than one batch is left.' );
-		$this->assertNull( Migration::delete_early_statistics( 2 ) );
+		$this->assertSame( array( 2 ), Migration::delete_unused_statistics( 2 ), 'More than one batch is left.' );
+		$this->assertNull( Migration::delete_unused_statistics( 2 ) );
 
-		foreach ( $early as $option_name ) {
+		foreach ( \array_keys( $deleted ) as $option_name ) {
 			$this->assertFalse( \get_option( $option_name ), $option_name );
 		}
 
-		foreach ( $kept as $option_name ) {
+		foreach ( \array_keys( $kept ) as $option_name ) {
 			$this->assertNotFalse( \get_option( $option_name ), $option_name );
 			\delete_option( $option_name );
 		}
