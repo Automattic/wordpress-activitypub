@@ -319,6 +319,21 @@ class Router {
 			\header( 'Access-Control-Allow-Headers: Accept, Authorization, Content-Type' );
 		}
 
+		/*
+		 * The front page and the posts index have no object of their own, so point to the Blog actor.
+		 * A static front page already has its own object, so it keeps that single link.
+		 */
+		$is_blog_link = false;
+
+		if ( ! $id && ( \is_front_page() || \is_home() ) && ! is_user_type_disabled( 'blog' ) ) {
+			$blog = Actors::get_by_id( Actors::BLOG_USER_ID );
+
+			if ( $blog && ! \is_wp_error( $blog ) ) {
+				$id           = $blog->get_id();
+				$is_blog_link = true;
+			}
+		}
+
 		if ( ! $id ) {
 			return;
 		}
@@ -326,7 +341,8 @@ class Router {
 		if ( ! \headers_sent() ) {
 			\header( 'Link: <' . \esc_url( $id ) . '>; title="ActivityPub (JSON)"; rel="alternate"; type="application/activity+json"', false );
 
-			if ( \get_option( 'activitypub_vary_header', '1' ) ) {
+			// These pages have no object of their own, so they never return JSON and must not vary by the Accept header.
+			if ( ! $is_blog_link && \get_option( 'activitypub_vary_header', '1' ) ) {
 				// Send Vary header for Accept header.
 				\header( 'Vary: Accept', false );
 			}
