@@ -73,6 +73,8 @@ RewriteRule ^ - [E=Cache-Control:vary=%{ENV:LSCACHE_VARY_VALUE}+isjson]
 
 			\add_filter( 'site_status_tests', array( self::class, 'add_site_health_test' ) );
 			\add_action( 'template_redirect', array( self::class, 'maybe_disable_cache' ) );
+			// A post served before `template_redirect` runs exits early, so check again when the JSON is built.
+			\add_action( 'activitypub_json_pre', array( self::class, 'maybe_disable_cache' ) );
 
 			// Remove rules if LiteSpeed Cache is not active but rules were previously set.
 		} elseif ( \get_option( self::$option_name ) ) {
