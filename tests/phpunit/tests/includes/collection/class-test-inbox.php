@@ -149,6 +149,7 @@ class Test_Inbox extends \WP_UnitTestCase {
 		$actor       = 'https://remote.example.com/users/testuser';
 
 		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => self::factory()->post->create() ) );
+		\add_comment_meta( $comment_id, 'protocol', 'activitypub' );
 		\add_comment_meta( $comment_id, 'source_id', \esc_url_raw( $activity_id ) );
 
 		$activity = new Activity();
@@ -174,6 +175,7 @@ class Test_Inbox extends \WP_UnitTestCase {
 		$activity_id = 'https://remote.example.com/activities/legacy-like';
 
 		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => self::factory()->post->create() ) );
+		\add_comment_meta( $comment_id, 'protocol', 'activitypub' );
 		\add_comment_meta( $comment_id, 'source_id', $activity_id );
 
 		$activity = new Activity();
@@ -236,6 +238,7 @@ class Test_Inbox extends \WP_UnitTestCase {
 	 */
 	public function test_undo_removes_comment_with_exact_id( $stored, $requested ) {
 		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => self::factory()->post->create() ) );
+		\add_comment_meta( $comment_id, 'protocol', 'activitypub' );
 		\add_comment_meta( $comment_id, 'source_id', \esc_url_raw( $stored ) );
 
 		$actor = \sprintf( 'https://%s/users/testuser', \wp_parse_url( $requested, PHP_URL_HOST ) );
@@ -248,10 +251,31 @@ class Test_Inbox extends \WP_UnitTestCase {
 
 		// The other host's own comment is the one removed.
 		$other_id = self::factory()->comment->create( array( 'comment_post_ID' => self::factory()->post->create() ) );
+		\add_comment_meta( $other_id, 'protocol', 'activitypub' );
 		\add_comment_meta( $other_id, 'source_id', \esc_url_raw( $requested ) );
 
 		$this->assertNotWPError( Inbox::undo( $requested, $actor ) );
 		$this->assertNull( \get_comment( $other_id ) );
+		$this->assertNotNull( \get_comment( $comment_id ) );
+	}
+
+	/**
+	 * Undoing an activity never removes a comment that was not received over ActivityPub.
+	 *
+	 * @covers ::undo
+	 */
+	public function test_undo_ignores_comments_that_were_not_received() {
+		// Stored the way the Mastodon importer stores a self-reply: only the ID it had on the other server.
+		$source_id  = 'https://old.example/users/author/statuses/1';
+		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => self::factory()->post->create() ) );
+		\add_comment_meta( $comment_id, 'source_id', $source_id );
+
+		$actor = 'https://old.example/users/other';
+		$this->assertIsInt( Inbox::add( $this->like_activity( $source_id, $actor ), 1 ) );
+
+		$result = Inbox::undo( $source_id, $actor );
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_inbox_undo_comment_not_found', $result->get_error_code() );
 		$this->assertNotNull( \get_comment( $comment_id ) );
 	}
 
