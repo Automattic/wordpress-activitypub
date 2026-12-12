@@ -23,7 +23,7 @@ class Comment_Reply_Email_Notification {
 	 * @return void
 	 */
 	public static function init() {
-		// Temporarily disabled to verify the regression test in CI.
+		\add_filter( 'get_comment_metadata', array( self::class, 'get_comment_metadata' ), 10, 4 );
 	}
 
 	/**
