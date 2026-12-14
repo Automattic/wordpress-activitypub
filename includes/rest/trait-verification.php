@@ -144,8 +144,8 @@ trait Verification {
 	 * Deliberately runs ahead of `activitypub_defer_signature_verification` rather than beside the
 	 * key binding. It needs nothing from the signature, so there is no reason to pay for one first,
 	 * and the deferred `Delete` path reaches {@see \Activitypub\Tombstone::exists()}, which fetches
-	 * the named object. A body that cannot even name itself consistently should not buy a request
-	 * to another host.
+	 * the named object when the site holds a copy of it. A body that cannot even name itself
+	 * consistently should not buy a request to another host.
 	 *
 	 * Passes when the body carries no id or no actor. Only a read (an authorized-fetch GET) gets here
 	 * without an actor: {@see self::verify_signature()} rejects a delivery without a readable one

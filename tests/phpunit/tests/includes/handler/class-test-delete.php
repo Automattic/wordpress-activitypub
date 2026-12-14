@@ -775,8 +775,71 @@ class Test_Delete extends \WP_UnitTestCase {
 		$this->sign_delete( $delete, 'https://example.com/users/carol' );
 		Delete::handle_delete( $delete, array( self::$user_id ) );
 
-		// Only the tombstone check of the object.
-		$this->assertSame( 1, $this->requests );
+		// Nothing is stored or cached, so neither the key nor the object is fetched.
+		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * Test that a Delete of something the site has no copy of sends no request.
+	 *
+	 * @dataProvider delete_without_a_local_copy_provider
+	 * @covers ::handle_delete
+	 * @covers ::maybe_delete_follower
+	 * @covers ::maybe_delete_post
+	 *
+	 * @param string|array $object_data The object of the Delete.
+	 */
+	public function test_delete_without_a_local_copy_sends_no_request( $object_data ) {
+		$this->stub_remote_requests();
+
+		Delete::handle_delete(
+			array(
+				'id'     => 'https://remote.example/users/dave#delete',
+				'type'   => 'Delete',
+				'actor'  => 'https://remote.example/users/dave',
+				'object' => $object_data,
+			),
+			array( self::$user_id )
+		);
+
+		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * Every kind of object the handler tells apart.
+	 *
+	 * @return array The objects.
+	 */
+	public function delete_without_a_local_copy_provider() {
+		$objects = array(
+			'the actor'              => array( 'https://remote.example/users/dave' ),
+			'an id'                  => array( 'https://remote.example/users/dave/statuses/1' ),
+			'an id on another host'  => array( 'https://other.example/notes/1' ),
+			'an object without type' => array( array( 'id' => 'https://remote.example/users/dave/statuses/1' ) ),
+		);
+
+		$actor_types  = array( 'Person', 'Group', 'Organization', 'Service', 'Application' );
+		$object_types = array( 'Note', 'Article', 'Image', 'Audio', 'Video', 'Event', 'Document', 'Tombstone' );
+
+		foreach ( $actor_types as $type ) {
+			$objects[ $type ] = array(
+				array(
+					'id'   => 'https://remote.example/users/dave',
+					'type' => $type,
+				),
+			);
+		}
+
+		foreach ( $object_types as $type ) {
+			$objects[ $type ] = array(
+				array(
+					'id'   => 'https://remote.example/users/dave/statuses/1',
+					'type' => $type,
+				),
+			);
+		}
+
+		return $objects;
 	}
 
 	/**

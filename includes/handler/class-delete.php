@@ -265,6 +265,8 @@ class Delete {
 	/**
 	 * Delete a Follower if Actor-URL is a Tombstone.
 	 *
+	 * @since unreleased Requires a stored or a cached copy of the actor.
+	 *
 	 * @param array $activity The delete activity.
 	 *
 	 * @return bool True on success, false otherwise.
@@ -272,15 +274,24 @@ class Delete {
 	public static function maybe_delete_follower( $activity ) {
 		$actor = object_to_id( $activity['actor'] ?? '' );
 
+		if ( ! \is_string( $actor ) || ! $actor ) {
+			return false;
+		}
+
+		$follower = Remote_Actors::get_by_uri( $actor );
+
+		// Without a stored or a cached copy there is nothing to delete, so the actor's host is not asked.
+		if ( \is_wp_error( $follower ) && ! Proxy::has( $actor ) ) {
+			return false;
+		}
+
 		// Confirm at the actor's URI; an inline Tombstone is only an untrusted claim.
-		if ( ! \is_string( $actor ) || ! $actor || ! Tombstone::exists( $actor ) ) {
+		if ( ! Tombstone::exists( $actor ) ) {
 			return false;
 		}
 
 		// The actor is gone from its own host, so the cached copy goes with it.
 		Proxy::purge( $actor );
-
-		$follower = Remote_Actors::get_by_uri( $actor );
 
 		// Only the actor stored under exactly the URL that is gone, not one the lookup also matches.
 		if ( ! \is_wp_error( $follower ) && unescape_guid( $follower->guid ) === $actor ) {
@@ -408,6 +419,7 @@ class Delete {
 	 * Delete a post from the Posts collection.
 	 *
 	 * @since 9.5.0 Added the `$post` parameter.
+	 * @since unreleased Requires a stored or a cached copy of the object.
 	 *
 	 * @param array                   $activity The delete activity.
 	 * @param \WP_Post|\WP_Error|null $post     Optional. The reader post of the object, if already looked up. Default null.
@@ -417,6 +429,11 @@ class Delete {
 	public static function maybe_delete_post( $activity, $post = null ) {
 		$id   = object_to_id( $activity['object'] );
 		$post = $post ?? Remote_Posts::get_by_guid( $id );
+
+		// Without a stored or a cached copy there is nothing to delete, so the object's host is not asked.
+		if ( \is_wp_error( $post ) && ! Proxy::has( $id ) ) {
+			return false;
+		}
 
 		$owner_id = \is_wp_error( $post ) ? 0 : (int) \get_post_meta( $post->ID, '_activitypub_remote_actor_id', true );
 		$signed   = self::is_signed_by_owner( $activity, array( $owner_id ) );

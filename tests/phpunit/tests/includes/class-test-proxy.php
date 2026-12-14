@@ -274,6 +274,30 @@ class Test_Proxy extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Asking for an entry reads the cache only, and a remembered failure is an entry too.
+	 *
+	 * @covers ::has
+	 */
+	public function test_has_reads_the_cache_without_fetching() {
+		$id   = $this->note( 'https://example.com/notes/1' );
+		$gone = 'https://example.com/notes/gone';
+
+		$this->assertFalse( Proxy::has( $id ) );
+		$this->assertSame( 0, $this->requests );
+
+		Proxy::get( $id );
+		Proxy::get( $gone );
+
+		$this->assertTrue( Proxy::has( $id ) );
+		$this->assertTrue( Proxy::has( $gone ) );
+
+		Proxy::purge( $id );
+
+		$this->assertFalse( Proxy::has( $id ) );
+		$this->assertSame( 2, $this->requests );
+	}
+
+	/**
 	 * The existing pre filter still answers before any fetch or cache lookup.
 	 *
 	 * @covers ::get
