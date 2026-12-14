@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+Text from other servers in embedded Fediverse posts and in the Stats block is now escaped the same way as the content of their posts.
