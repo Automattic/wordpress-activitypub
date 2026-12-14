@@ -286,6 +286,8 @@ class Http {
 	 * @param \WpOrg\Requests\Response $response The response that redirects.
 	 *
 	 * @throws \WpOrg\Requests\Exception When the redirect leads to this site.
+	 *
+	 * @return void
 	 */
 	public static function refuse_redirect_to_own_host( $location, $headers, $data, $options, $response ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- The redirect response is the fifth Requests argument.
 		if ( ! is_local_url( $response->url ) && is_local_url( $location ) ) {
