@@ -1387,7 +1387,7 @@ class Blocks {
 		} else {
 			// Try to get ActivityPub representation. Is likely already cached.
 			$object     = Proxy::get( $url );
-			$author_url = \is_wp_error( $object ) ? '' : ( $object['attributedTo'] ?? '' );
+			$author_url = \is_wp_error( $object ) ? '' : string_or_empty( $object['attributedTo'] ?? null );
 		}
 
 		if ( ! $author_url ) {

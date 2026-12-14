@@ -589,6 +589,35 @@ class Test_Blocks extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A replied-to post that names its author as an object gets no link, like any author that is no URL.
+	 *
+	 * @covers ::generate_reply_link
+	 */
+	public function test_generate_reply_link_without_a_plain_author_url() {
+		$object = static function ( $pre, $url ) {
+			if ( 'https://example.com/post/embedded' !== $url ) {
+				return $pre;
+			}
+
+			return array(
+				'id'           => 'https://example.com/post/embedded',
+				'type'         => 'Note',
+				'attributedTo' => array(
+					'id'   => 'https://example.com/author/embedded',
+					'type' => 'Person',
+				),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $object, 10, 2 );
+
+		$reply_link = Blocks::generate_reply_link( '', array( 'attrs' => array( 'url' => 'https://example.com/post/embedded' ) ) );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $object );
+
+		$this->assertSame( '', $reply_link );
+	}
+
+	/**
 	 * Feed renders of the reply block should produce the simple mention link
 	 * instead of the embed card, which depends on plugin CSS that feeds don't load.
 	 *
