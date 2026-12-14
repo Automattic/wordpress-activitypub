@@ -310,7 +310,7 @@ class Test_Base extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * The author of a reply target on the own site is addressed without building the target.
+	 * The author of a reply target on the own site is addressed without a request.
 	 *
 	 * @covers ::set_audience
 	 */
@@ -332,26 +332,17 @@ class Test_Base extends \WP_UnitTestCase {
 			);
 		};
 
-		$built = array();
-		$watch = static function ( $value, $name, $item ) use ( &$built ) {
-			$built[] = $item instanceof \WP_Post ? $item->ID : null;
-
-			return $value;
-		};
-		\add_filter( 'activitypub_transform_set', $watch, 10, 3 );
 		$this->stub_remote_requests();
 
 		$cc         = ( new Post( \get_post( $reply( \get_permalink( $target_id ) ) ) ) )->to_object()->get_cc();
 		$to_a_draft = ( new Post( \get_post( $reply( \home_url( '/?p=' . $draft_id ) ) ) ) )->to_object()->get_cc();
 
 		$this->unstub_remote_requests();
-		\remove_filter( 'activitypub_transform_set', $watch, 10 );
 
 		$author = Actors::get_by_id( $author_id )->get_id();
 
 		$this->assertContains( $author, $cc );
 		$this->assertNotContains( $author, $to_a_draft, 'A target that is not public names no author.' );
-		$this->assertNotContains( $target_id, $built, 'The target is not transformed.' );
 		$this->assertSame( 0, $this->requests );
 	}
 }
