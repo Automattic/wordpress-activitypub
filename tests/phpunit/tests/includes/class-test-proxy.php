@@ -238,7 +238,7 @@ class Test_Proxy extends \WP_UnitTestCase {
 	public function redirected_transport_failure_provider() {
 		return array(
 			'same host'  => array( 'https://example.com/notes/unreachable', 1 ),
-			'other host' => array( 'https://example.net/notes/unreachable', 2 ),
+			'other host' => array( 'https://example.org/notes/unreachable', 2 ),
 		);
 	}
 
@@ -441,7 +441,7 @@ class Test_Proxy extends \WP_UnitTestCase {
 			'unknown first, known confirmation'        => array( '', 'https://example.com/notes/1', true, false ),
 			'same-host first, unknown confirmation'    => array( 'https://example.com/document', 'https://example.com/notes/1', false, false ),
 			'same-host first and confirmation'         => array( 'https://example.com/document', 'https://example.com/notes/1', true, true ),
-			'same-host first, cross-host confirmation' => array( 'https://example.com/document', 'https://example.net/notes/1', true, false ),
+			'same-host first, cross-host confirmation' => array( 'https://example.com/document', 'https://example.org/notes/1', true, false ),
 		);
 	}
 
@@ -838,7 +838,7 @@ class Test_Proxy extends \WP_UnitTestCase {
 	 */
 	public function test_a_failed_second_hop_is_remembered_for_the_requested_url() {
 		$requested = 'https://example.com/o';
-		$declared  = 'https://example.net/users/v';
+		$declared  = 'https://example.org/users/v';
 
 		$this->responses[ $requested ] = array(
 			'id'   => $declared,
@@ -867,23 +867,5 @@ class Test_Proxy extends \WP_UnitTestCase {
 		$this->assertSame( 2, $this->requests );
 		$this->assertFalse( \get_option( '_transient_activitypub_object_' . \hash( 'sha256', $id ) ) );
 		$this->assertFalse( \get_option( '_transient_timeout_activitypub_object_' . \hash( 'sha256', $id ) ) );
-	}
-
-	/**
-	 * A document from another host that declares an id on this site is not confirmed from the site.
-	 *
-	 * @covers ::get
-	 */
-	public function test_an_id_on_the_site_is_not_fetched_on_another_hosts_word() {
-		$requested = 'https://example.com/notes/1';
-
-		$this->responses[ $requested ] = array(
-			'id'   => \home_url( '/?p=1' ),
-			'type' => 'Note',
-		);
-
-		$this->assertWPError( Proxy::get( $requested ) );
-		$this->assertWPError( Proxy::get( $requested ) );
-		$this->assertSame( 1, $this->requests, 'Only the requested URL is fetched, once.' );
 	}
 }

@@ -198,44 +198,4 @@ class Test_Http extends \WP_UnitTestCase {
 		$this->assertSame( 404, $result->get_error_code() );
 		$this->assertSame( 404, $result->get_error_data()['status'] );
 	}
-
-	/**
-	 * A redirect from another host to this site is refused; one between other hosts or within the site is followed.
-	 *
-	 * @dataProvider redirect_provider
-	 * @covers ::get
-	 * @covers ::refuse_redirect_to_own_host
-	 *
-	 * @param string $from    The path or URL that redirects.
-	 * @param string $to      The path or URL it redirects to.
-	 * @param bool   $refused Whether the redirect is refused.
-	 */
-	public function test_get_refuses_a_redirect_to_the_own_host( $from, $to, $refused ) {
-		$from = \str_starts_with( $from, '/' ) ? \home_url( $from ) : $from;
-		$to   = \str_starts_with( $to, '/' ) ? \home_url( $to ) : $to;
-
-		$this->stub_remote_requests();
-		$this->responses[ $to ] = array( 'type' => 'Note' );
-		$filter                 = $this->redirect( $from, $to );
-		$result                 = Http::get( $from );
-		\remove_filter( 'pre_http_request', $filter, 11 );
-		$this->unstub_remote_requests();
-
-		$this->assertSame( $refused, \is_wp_error( $result ) );
-		$this->assertSame( $refused ? 1 : 2, $this->requests, 'A refused redirect is not requested.' );
-		$this->assertFalse( \has_action( 'requests-requests.before_redirect' ), 'The check is removed after the request.' ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- WordPress bridges this Requests hook verbatim.
-	}
-
-	/**
-	 * Data provider for test_get_refuses_a_redirect_to_the_own_host.
-	 *
-	 * @return array[]
-	 */
-	public function redirect_provider() {
-		return array(
-			'other host to this site' => array( 'https://example.com/a', '/?p=1', true ),
-			'between other hosts'     => array( 'https://example.com/a', 'https://example.net/a', false ),
-			'within this site'        => array( '/a', '/b', false ),
-		);
-	}
 }

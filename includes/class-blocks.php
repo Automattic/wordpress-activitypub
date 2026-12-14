@@ -14,7 +14,6 @@ use Activitypub\Collection\Actors;
 use Activitypub\Collection\Followers;
 use Activitypub\Collection\Following;
 use Activitypub\Collection\Remote_Actors;
-use Activitypub\Transformer\Base;
 
 /**
  * Block class.
@@ -1381,25 +1380,22 @@ class Blocks {
 
 		$url = $block['attrs']['url'];
 
-		// The site is not requested while its own content is built, so the author of its own post or comment is read from the database.
-		if ( is_local_url( $url ) ) {
-			$author_url = Base::get_local_author( $url );
-		} else {
-			// Try to get ActivityPub representation. Is likely already cached.
-			$object     = Proxy::get( $url );
-			$author_url = \is_wp_error( $object ) ? '' : string_or_empty( $object['attributedTo'] ?? null );
+		// Try to get ActivityPub representation. Is likely already cached.
+		$object = Proxy::get( $url );
+		if ( \is_wp_error( $object ) ) {
+			return '';
 		}
 
+		$author_url = $object['attributedTo'] ?? '';
 		if ( ! $author_url ) {
 			return '';
 		}
 
-		// Fetch author information. An actor of this site is read from the database.
-		$author = is_local_url( $author_url ) ? Actors::get_by_resource( $author_url ) : Proxy::get( $author_url );
+		// Fetch author information.
+		$author = Proxy::get( $author_url );
 		if ( \is_wp_error( $author ) ) {
 			return '';
 		}
-		$author = \is_object( $author ) ? \json_decode( $author->to_json(), true ) : $author;
 
 		// Get webfinger identifier.
 		$webfinger = string_or_empty( $author['webfinger'] ?? null );
