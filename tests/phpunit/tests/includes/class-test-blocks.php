@@ -15,6 +15,7 @@ use Activitypub\Collection\Following;
 use Activitypub\Collection\Interactions;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Collection\Remote_Posts;
+use Activitypub\Statistics;
 use Activitypub\Tests\Remote_Request_Stub;
 use Activitypub\Transformer\Post;
 
@@ -2099,19 +2100,146 @@ class Test_Blocks extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Data provider for the blocks that show content from other servers.
+	 * Data provider for the blocks that show content from other servers or the address of the request.
 	 *
 	 * @return array[]
 	 */
 	public function remote_block_provider() {
 		return array(
-			'reply' => array( 'reply' ),
-			'quote' => array( 'quote' ),
-			'emoji' => array( 'emoji' ),
-			'image' => array( 'image' ),
-			'audio' => array( 'audio' ),
-			'video' => array( 'video' ),
+			'reply'             => array( 'reply' ),
+			'quote'             => array( 'quote' ),
+			'emoji'             => array( 'emoji' ),
+			'image'             => array( 'image' ),
+			'audio'             => array( 'audio' ),
+			'video'             => array( 'video' ),
+			'stats'             => array( 'stats' ),
+			'posts-and-replies' => array( 'posts-and-replies' ),
 		);
+	}
+
+	/**
+	 * Every block of the plugin is decided.
+	 *
+	 * A block is encoded as a whole, encodes what it prints from other servers itself, or prints
+	 * nothing that another server or the request can set. A new block fails until it is on a list.
+	 *
+	 * @covers \Activitypub\Blocks::init
+	 */
+	public function test_every_block_handles_shortcode_brackets() {
+		$encoded = \array_column( $this->remote_block_provider(), 0 );
+		$decided = array(
+			// Encode their items and their context themselves.
+			'followers',
+			'following',
+			'reactions',
+			// Print the profile of an account of this site only.
+			'extra-fields',
+			'follow-me',
+			// Printed into the reply link of a comment, and only registered when one is shown.
+			'remote-reply',
+		);
+		$checked = 0;
+
+		foreach ( \array_keys( \WP_Block_Type_Registry::get_instance()->get_all_registered() ) as $name ) {
+			if ( 0 !== \strpos( $name, 'activitypub/' ) ) {
+				continue;
+			}
+
+			$slug = \substr( $name, 12 );
+			++$checked;
+
+			if ( \in_array( $slug, $encoded, true ) ) {
+				$this->assertSame( 20, \has_filter( 'render_block_' . $name, 'Activitypub\encode_shortcode_brackets' ), $name );
+			} else {
+				$this->assertContains( $slug, $decided, $name );
+			}
+		}
+
+		$this->assertGreaterThanOrEqual( 12, $checked );
+	}
+
+	/**
+	 * The name of the top supporter runs no shortcode in the Stats block.
+	 *
+	 * @covers \Activitypub\Blocks::init
+	 */
+	public function test_stats_block_runs_no_shortcode() {
+		$runs = 0;
+		\add_shortcode(
+			'activitypub_test_tag',
+			static function () use ( &$runs ) {
+				++$runs;
+
+				return '';
+			}
+		);
+		Statistics::save_annual_summary(
+			Actors::BLOG_USER_ID,
+			2025,
+			array(
+				'posts_count'       => 1,
+				'top_multiplicator' => array(
+					'name'  => 'Bob [activitypub_test_tag]',
+					'url'   => 'https://remote.example/users/bob',
+					'count' => 2,
+				),
+			)
+		);
+
+		$output = \apply_filters( 'the_content', '<!-- wp:activitypub/stats {"selectedUser":"blog","year":2025} /-->' );
+
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		$this->assertSame( 0, $runs );
+		$this->assertStringContainsString( 'Bob &#091;activitypub_test_tag]', $output );
+	}
+
+	/**
+	 * Data provider for the places a bracket can have in the address of a request.
+	 *
+	 * @return array[]
+	 */
+	public function request_uri_provider() {
+		return array(
+			'query value' => array( '/?s=[activitypub_test_tag]' ),
+			'query key'   => array( '/?[activitypub_test_tag]=1' ),
+			'bare query'  => array( '/?[activitypub_test_tag]' ),
+			'path'        => array( '/[activitypub_test_tag]/' ),
+			'path, query' => array( '/[activitypub_test_tag]/?s=1' ),
+			'host'        => array( '//[activitypub_test_tag]/' ),
+			'host, query' => array( '//[activitypub_test_tag]/?s=1' ),
+			'full URL'    => array( 'http://[activitypub_test_tag]/?s=1' ),
+		);
+	}
+
+	/**
+	 * A bracket in the address of the request runs no shortcode in the Posts and Replies block.
+	 *
+	 * @covers \Activitypub\Blocks::init
+	 *
+	 * @dataProvider request_uri_provider
+	 *
+	 * @param string $uri The address of the request.
+	 */
+	public function test_posts_and_replies_block_runs_no_shortcode( $uri ) {
+		$runs = 0;
+		\add_shortcode(
+			'activitypub_test_tag',
+			static function () use ( &$runs ) {
+				++$runs;
+
+				return '';
+			}
+		);
+		$request_uri            = $_SERVER['REQUEST_URI'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Kept as it is, to put it back.
+		$_SERVER['REQUEST_URI'] = $uri;
+
+		$output = \apply_filters( 'the_content', '<!-- wp:activitypub/posts-and-replies /-->' );
+
+		$_SERVER['REQUEST_URI'] = $request_uri;
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		$this->assertSame( 0, $runs, $output );
 	}
 
 	/**
@@ -2140,7 +2268,7 @@ class Test_Blocks extends \WP_UnitTestCase {
 		\remove_filter( 'render_block_activitypub/' . $name, $rebuild );
 		\remove_shortcode( 'activitypub_test_tag' );
 
-		$this->assertStringContainsString( '&#91;activitypub_test_tag]', $output, 'The shortcode stays as text.' );
+		$this->assertStringContainsString( '&#091;activitypub_test_tag]', $output, 'The shortcode stays as text.' );
 		$this->assertSame( \html_entity_decode( $html ), \html_entity_decode( $output ), 'The text a browser shows is the same.' );
 	}
 
