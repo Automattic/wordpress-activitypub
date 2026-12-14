@@ -12,9 +12,13 @@ use Activitypub\Activity\Base_Object;
 use Activitypub\Collection\Actors;
 use Activitypub\Proxy;
 
+use function Activitypub\get_target_post_id;
 use function Activitypub\get_upload_baseurl;
+use function Activitypub\is_local_url;
+use function Activitypub\is_post_publicly_queryable;
 use function Activitypub\object_to_id;
 use function Activitypub\object_to_uri;
+use function Activitypub\url_to_commentid;
 
 /**
  * WordPress Base Transformer.
@@ -207,6 +211,16 @@ abstract class Base {
 
 		// The authors of the replied-to and the quoted object are addressed like mentions.
 		foreach ( \array_filter( $referenced ) as $uri ) {
+			if ( is_local_url( $uri ) ) {
+				$author = self::get_local_author( $uri );
+
+				if ( $author ) {
+					$referenced_authors[] = $author;
+				}
+
+				continue;
+			}
+
 			$object = Proxy::get( $uri );
 			if ( $object && ! \is_wp_error( $object ) && isset( $object['attributedTo'] ) ) {
 				$referenced_authors[] = object_to_id( $object['attributedTo'] );
@@ -382,6 +396,31 @@ abstract class Base {
 	 */
 	protected function get_attributed_to() {
 		return null;
+	}
+
+	/**
+	 * Get the author of a public post or approved comment of this site from the database.
+	 *
+	 * A reply to or a quote of the site's own content needs no request: the site has the author.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string $url A URL that {@see is_local_url()} accepts.
+	 *
+	 * @return string|null The ID of the author, or null if the URL names no public post or comment.
+	 */
+	public static function get_local_author( $url ) {
+		$query = array();
+		\wp_parse_str( (string) \wp_parse_url( $url, PHP_URL_QUERY ), $query );
+
+		// Only `?c=` names a comment of this site. Anything else is looked up as a post.
+		$is_comment = ! empty( $query['c'] );
+		$id         = $is_comment ? url_to_commentid( $url ) : get_target_post_id( $url );
+		$item       = $id ? ( $is_comment ? \get_comment( $id ) : \get_post( $id ) ) : null;
+		$is_public  = $item instanceof \WP_Comment ? '1' === $item->comment_approved : ( $item && is_post_publicly_queryable( $item ) );
+		$target     = $is_public ? Factory::get_transformer( $item ) : null;
+
+		return $target instanceof self ? $target->get_attributed_to() : null;
 	}
 
 	/**
