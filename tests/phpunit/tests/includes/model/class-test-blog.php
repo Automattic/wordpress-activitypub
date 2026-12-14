@@ -117,16 +117,18 @@ class Test_Blog extends \WP_UnitTestCase {
 			return 'https://example.com';
 		};
 		\add_filter( 'pre_option_home', $home );
-		$this->assertSame( 'https://example.com/', ( new Blog() )->get_url() );
+		$url = ( new Blog() )->get_url();
 		\remove_filter( 'pre_option_home', $home );
+		$this->assertSame( 'https://example.com/', $url );
 
 		// A path stays as it is, a browser does not add a slash to it.
 		$home = static function () {
 			return 'https://example.com/blog';
 		};
 		\add_filter( 'pre_option_home', $home );
-		$this->assertSame( 'https://example.com/blog', ( new Blog() )->get_url() );
+		$url = ( new Blog() )->get_url();
 		\remove_filter( 'pre_option_home', $home );
+		$this->assertSame( 'https://example.com/blog', $url );
 	}
 
 	/**
