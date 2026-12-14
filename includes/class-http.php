@@ -195,8 +195,10 @@ class Http {
 		$args            = \wp_parse_args( $args, $defaults );
 		$args['headers'] = \wp_parse_args( $args['headers'], $defaults['headers'] );
 
+		\add_action( 'requests-requests.before_redirect', array( self::class, 'refuse_redirect_to_own_host' ), 10, 5 );
 		$response = \wp_safe_remote_get( $url, $args );
-		$code     = \wp_remote_retrieve_response_code( $response );
+		\remove_action( 'requests-requests.before_redirect', array( self::class, 'refuse_redirect_to_own_host' ), 10 );
+		$code = \wp_remote_retrieve_response_code( $response );
 
 		if ( \is_wp_error( $response ) || $code >= 400 ) {
 			// Capture the served-from URL before $response is replaced by the error below.
@@ -265,6 +267,30 @@ class Http {
 		}
 
 		return $response;
+	}
+
+	/**
+	 * Refuse a redirect that leads a request for another host to this site.
+	 *
+	 * Hooked on `requests-requests.before_redirect` while a request of the plugin runs. A request
+	 * for another host is meant for that host: what the site has itself is read from the
+	 * database. A redirect within the site is followed. The exception becomes the request's
+	 * error, the way core refuses an unsafe redirect.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string                   $location The URL the redirect leads to.
+	 * @param array                    $headers  The request headers.
+	 * @param array|null               $data     The request data.
+	 * @param array                    $options  The request options.
+	 * @param \WpOrg\Requests\Response $response The response that redirects.
+	 *
+	 * @throws \WpOrg\Requests\Exception When the redirect leads to this site.
+	 */
+	public static function refuse_redirect_to_own_host( $location, $headers, $data, $options, $response ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- The redirect response is the fifth Requests argument.
+		if ( ! is_local_url( $response->url ) && is_local_url( $location ) ) {
+			throw new \WpOrg\Requests\Exception( \esc_html__( 'A redirect to this site is not followed.', 'activitypub' ), 'activitypub_redirect_to_own_host' );
+		}
 	}
 
 	/**

@@ -347,7 +347,8 @@ class Proxy {
 			return $object;
 		}
 
-		$object = self::fetch( $declared_id, $final_url );
+		// Objects of this site are not fetched from it on another host's word.
+		$object = is_local_url( $declared_id ) ? null : self::fetch( $declared_id, $final_url );
 
 		if ( \is_wp_error( $object ) ) {
 			$final_url = $first_url;
@@ -355,7 +356,7 @@ class Proxy {
 			return $object;
 		}
 
-		if ( ! id_matches_url( $object, '' !== $final_url ? $final_url : $declared_id ) ) {
+		if ( ! $object || ! id_matches_url( $object, '' !== $final_url ? $final_url : $declared_id ) ) {
 			$final_url = $first_url;
 
 			return new \WP_Error(

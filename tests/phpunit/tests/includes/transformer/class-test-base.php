@@ -9,6 +9,8 @@ namespace Activitypub\Tests\Transformer;
 
 use Activitypub\Activity\Base_Object;
 use Activitypub\Activity\Generic_Object;
+use Activitypub\Collection\Actors;
+use Activitypub\Tests\Remote_Request_Stub;
 use Activitypub\Transformer\Base;
 use Activitypub\Transformer\Post;
 /**
@@ -17,6 +19,8 @@ use Activitypub\Transformer\Post;
  * @coversDefaultClass \Activitypub\Transformer\Base
  */
 class Test_Base extends \WP_UnitTestCase {
+	use Remote_Request_Stub;
+
 	/**
 	 * Test that false values are properly set in object properties.
 	 *
@@ -267,5 +271,87 @@ class Test_Base extends \WP_UnitTestCase {
 				),
 			),
 		);
+	}
+
+	/**
+	 * A reply or quote target that leads back to the site is not fetched from it, and other targets still resolve.
+	 *
+	 * @covers ::set_audience
+	 */
+	public function test_set_audience_does_not_fetch_the_site_through_a_reference() {
+		$back   = 'https://example.com/notes/back';
+		$remote = 'https://example.net/notes/1';
+
+		$this->stub_remote_requests();
+		$this->responses[ $remote ] = array(
+			'id'           => $remote,
+			'type'         => 'Note',
+			'attributedTo' => 'https://example.net/users/alice',
+		);
+		$redirect                   = $this->redirect( $back, \home_url( '/' ) );
+
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create(
+			array(
+				'post_author'  => $user_id,
+				'post_content' => \sprintf( '<!-- wp:activitypub/reply {"url":"%1$s"} /--><!-- wp:activitypub/quote {"url":"%2$s"} /-->', $back, $remote ),
+			)
+		);
+
+		( new Post( \get_post( $post_id ) ) )->to_object();
+		$cc = ( new Post( \get_post( $post_id ) ) )->to_object()->get_cc();
+
+		\remove_filter( 'pre_http_request', $redirect, 11 );
+		$this->unstub_remote_requests();
+
+		// Following the redirect to the site would count as a third request.
+		$this->assertSame( 2, $this->requests, 'Each target is requested once, and the site never.' );
+		$this->assertContains( 'https://example.net/users/alice', $cc, 'A target on another host still resolves.' );
+	}
+
+	/**
+	 * The author of a reply target on the own site is addressed without building the target.
+	 *
+	 * @covers ::set_audience
+	 */
+	public function test_set_audience_reads_the_author_of_a_local_reference() {
+		$author_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$target_id = self::factory()->post->create( array( 'post_author' => $author_id ) );
+		$draft_id  = self::factory()->post->create(
+			array(
+				'post_author' => $author_id,
+				'post_status' => 'draft',
+			)
+		);
+		$reply     = static function ( $url ) {
+			return self::factory()->post->create(
+				array(
+					'post_author'  => self::factory()->user->create( array( 'role' => 'author' ) ),
+					'post_content' => \sprintf( '<!-- wp:activitypub/reply {"url":"%s"} /-->', $url ),
+				)
+			);
+		};
+
+		$built = array();
+		$watch = static function ( $value, $name, $item ) use ( &$built ) {
+			$built[] = $item instanceof \WP_Post ? $item->ID : null;
+
+			return $value;
+		};
+		\add_filter( 'activitypub_transform_set', $watch, 10, 3 );
+		$this->stub_remote_requests();
+
+		$cc         = ( new Post( \get_post( $reply( \get_permalink( $target_id ) ) ) ) )->to_object()->get_cc();
+		$to_a_draft = ( new Post( \get_post( $reply( \home_url( '/?p=' . $draft_id ) ) ) ) )->to_object()->get_cc();
+
+		$this->unstub_remote_requests();
+		\remove_filter( 'activitypub_transform_set', $watch, 10 );
+
+		$author = Actors::get_by_id( $author_id )->get_id();
+
+		$this->assertContains( $author, $cc );
+		$this->assertNotContains( $author, $to_a_draft, 'A target that is not public names no author.' );
+		$this->assertNotContains( $target_id, $built, 'The target is not transformed.' );
+		$this->assertSame( 0, $this->requests );
 	}
 }

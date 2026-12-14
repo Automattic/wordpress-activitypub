@@ -868,4 +868,22 @@ class Test_Proxy extends \WP_UnitTestCase {
 		$this->assertFalse( \get_option( '_transient_activitypub_object_' . \hash( 'sha256', $id ) ) );
 		$this->assertFalse( \get_option( '_transient_timeout_activitypub_object_' . \hash( 'sha256', $id ) ) );
 	}
+
+	/**
+	 * A document from another host that declares an id on this site is not confirmed from the site.
+	 *
+	 * @covers ::get
+	 */
+	public function test_an_id_on_the_site_is_not_fetched_on_another_hosts_word() {
+		$requested = 'https://example.com/notes/1';
+
+		$this->responses[ $requested ] = array(
+			'id'   => \home_url( '/?p=1' ),
+			'type' => 'Note',
+		);
+
+		$this->assertWPError( Proxy::get( $requested ) );
+		$this->assertWPError( Proxy::get( $requested ) );
+		$this->assertSame( 1, $this->requests, 'Only the requested URL is fetched, once.' );
+	}
 }

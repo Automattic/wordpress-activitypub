@@ -262,6 +262,39 @@ function is_local_host( $host ) {
 }
 
 /**
+ * Check if a URL leads to this site.
+ *
+ * The host decides, see {@see is_local_host()}. Sites of a network can share a host and differ
+ * by path, so there a URL that core routes to another site is not local. A path that can
+ * reach the server in another form than written (dot segments, doubled slashes, encoded ASCII)
+ * is not looked up and stays local. Two separate installs on one host cannot be told apart.
+ *
+ * @since unreleased
+ *
+ * @param string $url The URL.
+ *
+ * @return bool True if the URL leads to this site, false otherwise.
+ */
+function is_local_url( $url ) {
+	$parts = \wp_parse_url( (string) $url );
+
+	if ( empty( $parts['host'] ) || ! is_local_host( $parts['host'] ) ) {
+		return false;
+	}
+
+	$path = $parts['path'] ?? '/';
+
+	if ( ! \is_multisite() || \preg_match( '#/\.\.?(/|$)|//|[\x00-\x20\\\\]|%[0-7][0-9a-f]#i', $path ) ) {
+		return true;
+	}
+
+	// The lookup core routes a request with. No site for the host means its domain is mapped elsewhere.
+	$site = \get_site_by_path( get_authority( \home_url() ), $path );
+
+	return ! $site || \get_current_blog_id() === (int) $site->id;
+}
+
+/**
  * Check if a URL is from the same domain as the site.
  *
  * @param string $url The URL to check.
