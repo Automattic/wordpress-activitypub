@@ -1,0 +1,4 @@
+Significance: minor
+Type: added
+
+The home page and the blog page now link to the blog profile, so apps and browser extensions can find the actor of the site.
