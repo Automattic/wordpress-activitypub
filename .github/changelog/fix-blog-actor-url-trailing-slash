@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Mentions of the blog profile open the profile again in Mastodon 5, not the website.

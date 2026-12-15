@@ -457,9 +457,10 @@ function get_meta_ids_by_value( $meta_type, $object_id, $meta_key, $meta_value )
 }
 
 /**
- * Encode the opening bracket of shortcodes in HTML from other servers.
+ * Encode the opening bracket of shortcodes in HTML with text from other servers or from the request.
  *
- * Browsers show `&#91;` as `[` again, in text and in attributes.
+ * Browsers show `&#091;` as `[` again, in text and in attributes. Both `[` and `&#91;` are
+ * written in this form, which core keeps as text.
  *
  * @since unreleased
  *
@@ -468,5 +469,5 @@ function get_meta_ids_by_value( $meta_type, $object_id, $meta_key, $meta_value )
  * @return string The HTML with `[` encoded.
  */
 function encode_shortcode_brackets( $html ) {
-	return \str_replace( '[', '&#91;', (string) $html );
+	return \str_replace( array( '[', '&#91;' ), '&#091;', (string) $html );
 }

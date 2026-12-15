@@ -36,10 +36,10 @@
 	"devDependencies": {
 		"@babel/core": "^7.29.7",
 		"@base-ui/react": "^1.9.0",
-		"@playwright/test": "^1.65.2",
+		"@playwright/test": "^1.66.0",
 		"@testing-library/jest-dom": "^8.0.0",
 		"@testing-library/react": "^16.3.3",
-		"@testing-library/user-event": "^14.6.14",
+		"@testing-library/user-event": "^14.6.15",
 		"@types/jest": "^30.0.0",
 		"@types/react": "^18.3.31",
 		"@types/react-dom": "^18.3.7",
