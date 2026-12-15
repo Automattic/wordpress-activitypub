@@ -1,4 +1,4 @@
 Significance: patch
-Type: security
+Type: changed
 
-Pages that show images and emoji from other servers no longer wait long for slow servers to answer.
+Pages with many images and emoji from other servers now load faster on their first view.
