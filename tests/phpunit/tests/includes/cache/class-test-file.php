@@ -59,7 +59,8 @@ class Test_File extends WP_UnitTestCase {
 	/**
 	 * The downloads of a request share one time limit, for every cache type a URL is rendered with.
 	 * A download gets only the time that is left. Files past the limit keep their remote URL without
-	 * being remembered as failed, so a later request downloads them.
+	 * being remembered as failed, so a later request downloads them. So does a file whose download
+	 * ran out of the time that was left.
 	 *
 	 * @covers \Activitypub\Cache\File::get_or_cache
 	 * @covers \Activitypub\Cache\File::download_and_validate
@@ -101,14 +102,14 @@ class Test_File extends WP_UnitTestCase {
 			$this->assertCount( 1, $timeouts, $cache );
 			$this->assertEqualsWithDelta( File::MIN_DOWNLOAD_TIME + 0.05, $timeouts[0], 0.001, $cache );
 
-			// Only the download that was tried is remembered as failed.
+			// The download that ran out of the time left is not remembered as failed either.
 			$delay = 0;
 			$this->set_download_time( 0.0 );
 			$timeouts = array();
 			foreach ( $urls as $url ) {
 				\apply_filters( 'activitypub_remote_media_url', $url, $cache::get_context(), $entity_id, array() );
 			}
-			$this->assertCount( 19, $timeouts, $cache );
+			$this->assertCount( 20, $timeouts, $cache );
 		}
 
 		\remove_filter( 'pre_http_request', $slow );
@@ -236,6 +237,33 @@ class Test_File extends WP_UnitTestCase {
 
 		$this->assertFalse( $cached );
 		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * A cron run renders many pages in one process, so its downloads do not share the time of one page.
+	 *
+	 * @covers \Activitypub\Cache\File::download_and_validate
+	 */
+	public function test_cron_downloads_are_not_limited_by_earlier_ones() {
+		$requests = 0;
+		$count    = static function () use ( &$requests ) {
+			++$requests;
+
+			return new \WP_Error( 'http_request_failed', 'Stopped by the test.' );
+		};
+
+		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'wp_doing_cron', '__return_true' );
+		\add_filter( 'pre_http_request', $count );
+
+		Avatar::cache( 'https://example.com/cron.jpg', 'https://remote.example/users/alice' );
+
+		\remove_filter( 'pre_http_request', $count );
+		\remove_filter( 'wp_doing_cron', '__return_true' );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertSame( 1, $requests );
 	}
 
 	/**

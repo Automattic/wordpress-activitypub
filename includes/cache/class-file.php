@@ -38,7 +38,7 @@ abstract class File {
 	 *
 	 * @var int
 	 */
-	const DOWNLOAD_TIME_LIMIT = 15;
+	const DOWNLOAD_TIME_LIMIT = 3;
 
 	/**
 	 * Seconds a download needs at least, so a file is not given up for less.
@@ -47,7 +47,7 @@ abstract class File {
 	 *
 	 * @var int
 	 */
-	const MIN_DOWNLOAD_TIME = 5;
+	const MIN_DOWNLOAD_TIME = 1;
 
 	/**
 	 * Default allowed MIME types for cached files.
@@ -272,17 +272,35 @@ abstract class File {
 		 * for each of them. A file past the limit has not failed: it keeps its stale copy or its
 		 * remote URL for now, and a later request downloads it.
 		 */
-		if ( self::DOWNLOAD_TIME_LIMIT - self::$download_time < self::MIN_DOWNLOAD_TIME ) {
+		$time_left = self::get_time_left();
+		if ( $time_left < self::MIN_DOWNLOAD_TIME ) {
 			return $cached_url;
 		}
 
-		// Download and cache the file.
+		// Download and cache the file. A download that ran out of the time left by others has not failed either.
 		$local_url = static::cache( $url, $entity_id, $options );
-		if ( ! $local_url ) {
+		$cut_short = $time_left < self::DOWNLOAD_TIME_LIMIT && self::get_time_left() < self::MIN_DOWNLOAD_TIME;
+		if ( ! $local_url && ! $cut_short ) {
 			\set_transient( $failed_key, 1, HOUR_IN_SECONDS );
 		}
 
 		return $local_url;
+	}
+
+	/**
+	 * Get the seconds the downloads of this request have left.
+	 *
+	 * Only a page view waits for its downloads. A cron run or a CLI command renders many pages in
+	 * one process, so each of its downloads gets the whole limit.
+	 *
+	 * @return float The seconds left.
+	 */
+	private static function get_time_left() {
+		if ( \wp_doing_cron() || ( \defined( 'WP_CLI' ) && WP_CLI ) ) {
+			return (float) self::DOWNLOAD_TIME_LIMIT;
+		}
+
+		return self::DOWNLOAD_TIME_LIMIT - self::$download_time;
 	}
 
 	/**
@@ -739,7 +757,7 @@ abstract class File {
 		}
 
 		// A download gets the time left of the request's limit, never less than its minimum.
-		$timeout = self::DOWNLOAD_TIME_LIMIT - self::$download_time;
+		$timeout = self::get_time_left();
 		if ( $timeout < self::MIN_DOWNLOAD_TIME ) {
 			return new \WP_Error( 'download_time_limit', \__( 'The time for downloads in this request is used up.', 'activitypub' ) );
 		}
