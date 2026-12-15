@@ -341,7 +341,7 @@ abstract class File {
 			\set_transient( $failed_key, 1, HOUR_IN_SECONDS );
 		}
 
-		if ( $cut_short || ( $ran_out && ! self::is_background() ) ) {
+		if ( $ran_out ) {
 			self::queue( static::class, $url, $entity_id, $options );
 		}
 
@@ -372,10 +372,12 @@ abstract class File {
 			return;
 		}
 
-		// Without time left in this run, the file waits for a later one and keeps what page views remember of it.
-		if ( self::get_time_left() < self::MIN_DOWNLOAD_TIME ) {
-			self::queue( $cache, $url, $entity_id, (array) $options );
-
+		/*
+		 * A queued file gets the full background time or none. Without it in this run, the file is
+		 * dropped and keeps what page views remember of it. The next page view that tries it queues
+		 * it again.
+		 */
+		if ( self::get_time_left() < self::BACKGROUND_DOWNLOAD_TIME ) {
 			return;
 		}
 
@@ -414,9 +416,10 @@ abstract class File {
 	/**
 	 * Queue a file for a download in the background.
 	 *
-	 * Core does not schedule the same event twice within ten minutes, so a file is queued once.
-	 * A file a cron run had no time for waits for a later run. Each new event writes the cron
-	 * option, so a request queues only a few files; a later request queues the next ones.
+	 * Only a page view queues files. Core does not schedule the same event twice within ten
+	 * minutes, so a file is queued once. Each new event writes the cron option, so a page view
+	 * queues only a few files; a later one queues the next ones. A cron run or a CLI command
+	 * queues nothing: what it had no time for is queued by the next page view that tries it.
 	 *
 	 * @param string     $cache     The cache class of the file.
 	 * @param string     $url       The remote URL.
@@ -426,14 +429,11 @@ abstract class File {
 	 * @return void
 	 */
 	private static function queue( $cache, $url, $entity_id, $options ) {
-		// Only a page view is limited; a cron run keeps every file it had no time for.
-		if ( ! self::is_background() && self::$queued >= self::MAX_QUEUED ) {
+		if ( self::is_background() || self::$queued >= self::MAX_QUEUED ) {
 			return;
 		}
 
-		$delay = self::is_background() ? 5 * MINUTE_IN_SECONDS : 0;
-
-		if ( true === \wp_schedule_single_event( \time() + $delay, self::QUEUE_HOOK, array( $cache, $url, $entity_id, $options ) ) ) {
+		if ( true === \wp_schedule_single_event( \time(), self::QUEUE_HOOK, array( $cache, $url, $entity_id, $options ) ) ) {
 			++self::$queued;
 		}
 	}
@@ -460,18 +460,18 @@ abstract class File {
 	 * Get the seconds the next download of this request may take.
 	 *
 	 * A page view shares its limit between all its downloads. A cron run gives each download the
-	 * background time, and its downloads share their own limit, so other cron jobs still run. A CLI
-	 * command gives each download the background time.
+	 * background time, and its downloads share their own limit, so other cron jobs still run; also
+	 * when cron runs through WP-CLI. Any other CLI command gives each download the background time.
 	 *
 	 * @return float The seconds left.
 	 */
 	private static function get_time_left() {
-		if ( \defined( 'WP_CLI' ) && WP_CLI ) {
-			return (float) self::BACKGROUND_DOWNLOAD_TIME;
-		}
-
 		if ( \wp_doing_cron() ) {
 			return \min( (float) self::BACKGROUND_DOWNLOAD_TIME, self::BACKGROUND_TIME_LIMIT - self::$download_time );
+		}
+
+		if ( \defined( 'WP_CLI' ) && WP_CLI ) {
+			return (float) self::BACKGROUND_DOWNLOAD_TIME;
 		}
 
 		return self::DOWNLOAD_TIME_LIMIT - self::$download_time;

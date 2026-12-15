@@ -374,26 +374,23 @@ class Test_File extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A cron run that used up its time moves the queued file to a later run instead of giving up on it.
+	 * A cron run without the full background time left drops a queued file instead of queueing it again,
+	 * so a queued download is never cut short. The file keeps its failure mark, so page views do not
+	 * wait for it, and the next page view that tries it queues it.
 	 *
 	 * @covers \Activitypub\Cache\File::download_queued
 	 */
-	public function test_a_queued_file_past_the_cron_limit_moves_to_a_later_run() {
-		$url     = 'https://example.com/later.jpg';
-		$post_id = self::factory()->post->create();
-
+	public function test_a_queued_file_without_time_left_is_dropped() {
+		$url        = 'https://example.com/later.jpg';
+		$post_id    = self::factory()->post->create();
 		$failed_key = 'activitypub_failed_download_' . Media::get_type() . '_' . \md5( $url );
 		\set_transient( $failed_key, 1, HOUR_IN_SECONDS );
-
-		// The run has already queued as many files as a page view may.
-		$queued = new \ReflectionProperty( File::class, 'queued' );
-		$queued->setAccessible( true );
-		$queued->setValue( null, File::MAX_QUEUED );
 
 		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
 		\add_filter( 'wp_doing_cron', '__return_true' );
 		$this->stub_remote_requests();
-		$this->set_download_time( File::BACKGROUND_TIME_LIMIT );
+		// Enough time for a short download, not for a full one.
+		$this->set_download_time( File::BACKGROUND_TIME_LIMIT - File::BACKGROUND_DOWNLOAD_TIME + 1 );
 
 		File::download_queued( Media::class, $url, $post_id, array() );
 
@@ -402,8 +399,8 @@ class Test_File extends WP_UnitTestCase {
 		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
 
 		$this->assertSame( 0, $this->requests );
-		$this->assertGreaterThanOrEqual( \time() + 4 * MINUTE_IN_SECONDS, \wp_next_scheduled( File::QUEUE_HOOK, array( Media::class, $url, $post_id, array() ) ) );
-		$this->assertNotFalse( \get_transient( $failed_key ), 'Page views still skip the file until it was tried again.' );
+		$this->assertFalse( \wp_next_scheduled( File::QUEUE_HOOK, array( Media::class, $url, $post_id, array() ) ), 'A cron run queues nothing.' );
+		$this->assertNotFalse( \get_transient( $failed_key ), 'Page views still skip the file.' );
 	}
 
 	/**
