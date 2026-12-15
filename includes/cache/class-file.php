@@ -50,6 +50,42 @@ abstract class File {
 	const MIN_DOWNLOAD_TIME = 1;
 
 	/**
+	 * Seconds a download in the background may take.
+	 *
+	 * @since unreleased
+	 *
+	 * @var int
+	 */
+	const BACKGROUND_DOWNLOAD_TIME = 15;
+
+	/**
+	 * Seconds all downloads of a cron run may take together.
+	 *
+	 * @since unreleased
+	 *
+	 * @var int
+	 */
+	const BACKGROUND_TIME_LIMIT = 30;
+
+	/**
+	 * The cron hook that downloads a queued file.
+	 *
+	 * @since unreleased
+	 *
+	 * @var string
+	 */
+	const QUEUE_HOOK = 'activitypub_cache_download';
+
+	/**
+	 * Files a request queues at most.
+	 *
+	 * @since unreleased
+	 *
+	 * @var int
+	 */
+	const MAX_QUEUED = 5;
+
+	/**
 	 * Default allowed MIME types for cached files.
 	 *
 	 * @var array
@@ -92,6 +128,13 @@ abstract class File {
 	 * @var float
 	 */
 	private static $download_time = 0.0;
+
+	/**
+	 * Files this request has queued for a download in the background.
+	 *
+	 * @var int
+	 */
+	private static $queued = 0;
 
 
 	/**
@@ -262,7 +305,7 @@ abstract class File {
 		 * Files are downloaded while a page renders, so a URL that failed is not tried again for
 		 * a while. Otherwise every page view would wait for the same slow or broken host.
 		 */
-		$failed_key = 'activitypub_failed_download_' . static::get_type() . '_' . static::generate_hash( $url );
+		$failed_key = static::get_failed_key( $url );
 		if ( \get_transient( $failed_key ) ) {
 			return false;
 		}
@@ -270,34 +313,153 @@ abstract class File {
 		/*
 		 * All downloads of a request share one time limit, so a page with many files does not wait
 		 * for each of them. A file past the limit has not failed: it keeps its stale copy or its
-		 * remote URL for now, and a later request downloads it.
+		 * remote URL for now, and is downloaded in the background.
 		 */
 		$time_left = self::get_time_left();
 		if ( $time_left < self::MIN_DOWNLOAD_TIME ) {
+			self::queue( static::class, $url, $entity_id, $options );
+
 			return $cached_url;
 		}
 
-		// Download and cache the file. A download that ran out of the time left by others has not failed either.
+		// Download and cache the file.
 		$local_url = static::cache( $url, $entity_id, $options );
-		$cut_short = $time_left < self::DOWNLOAD_TIME_LIMIT && self::get_time_left() < self::MIN_DOWNLOAD_TIME;
-		if ( ! $local_url && ! $cut_short ) {
+		if ( $local_url ) {
+			return $local_url;
+		}
+
+		/*
+		 * A download that ran out of the time left by others has not failed, it is tried again later.
+		 * A file a page view could not cache is downloaded in the background, with more time.
+		 */
+		$cut_short = $time_left < self::get_download_time() && self::get_time_left() < self::MIN_DOWNLOAD_TIME;
+		if ( ! $cut_short ) {
 			\set_transient( $failed_key, 1, HOUR_IN_SECONDS );
 		}
 
-		return $local_url;
+		if ( $cut_short || ! self::is_background() ) {
+			self::queue( static::class, $url, $entity_id, $options );
+		}
+
+		return false;
 	}
 
 	/**
-	 * Get the seconds the downloads of this request have left.
+	 * Download a file that a request queued, with the time of a background download.
 	 *
-	 * Only a page view waits for its downloads. A cron run or a CLI command renders many pages in
-	 * one process, so each of its downloads gets the whole limit.
+	 * Hooked on {@see self::QUEUE_HOOK}.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string     $cache     The cache class of the file.
+	 * @param string     $url       The remote URL.
+	 * @param string|int $entity_id The entity identifier.
+	 * @param array      $options   Optional. Additional options.
+	 *
+	 * @return void
+	 */
+	public static function download_queued( $cache, $url, $entity_id, $options = array() ) {
+		if ( ! \is_string( $cache ) || ! \is_subclass_of( $cache, self::class ) || ! $cache::is_enabled() ) {
+			return;
+		}
+
+		// The post, comment or actor may have been deleted since, and nothing would remove its file.
+		if ( ! $cache::entity_exists( $entity_id ) ) {
+			return;
+		}
+
+		// The page view that queued the file may have given up on it, the background has more time.
+		\delete_transient( $cache::get_failed_key( $url ) );
+		$cache::get_or_cache( $url, $entity_id, (array) $options );
+	}
+
+	/**
+	 * Whether the entity a file belongs to still exists.
+	 *
+	 * A cache whose files belong to a post, a comment or an actor checks it, so a queued
+	 * download does not store a file that nothing removes.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string|int $entity_id The entity identifier.
+	 *
+	 * @return bool True if the entity exists.
+	 */
+	public static function entity_exists( $entity_id ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found, VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- Caches with an entity override this.
+		return true;
+	}
+
+	/**
+	 * Get the name of the transient that remembers a failed download.
+	 *
+	 * @param string $url The remote URL.
+	 *
+	 * @return string The transient name.
+	 */
+	protected static function get_failed_key( $url ) {
+		return 'activitypub_failed_download_' . static::get_type() . '_' . static::generate_hash( $url );
+	}
+
+	/**
+	 * Queue a file for a download in the background.
+	 *
+	 * Core does not schedule the same event twice within ten minutes, so a file is queued once.
+	 * A file a cron run had no time for waits for a later run. Each new event writes the cron
+	 * option, so a request queues only a few files; a later request queues the next ones.
+	 *
+	 * @param string     $cache     The cache class of the file.
+	 * @param string     $url       The remote URL.
+	 * @param string|int $entity_id The entity identifier.
+	 * @param array      $options   Additional options.
+	 *
+	 * @return void
+	 */
+	private static function queue( $cache, $url, $entity_id, $options ) {
+		if ( self::$queued >= self::MAX_QUEUED ) {
+			return;
+		}
+
+		$delay = self::is_background() ? 5 * MINUTE_IN_SECONDS : 0;
+
+		if ( true === \wp_schedule_single_event( \time() + $delay, self::QUEUE_HOOK, array( $cache, $url, $entity_id, $options ) ) ) {
+			++self::$queued;
+		}
+	}
+
+	/**
+	 * Whether this request runs in the background: a cron run or a CLI command.
+	 *
+	 * @return bool True in the background, false for a page view.
+	 */
+	private static function is_background() {
+		return \wp_doing_cron() || ( \defined( 'WP_CLI' ) && WP_CLI );
+	}
+
+	/**
+	 * Get the seconds a single download may take in this request.
+	 *
+	 * @return int The seconds.
+	 */
+	private static function get_download_time() {
+		return self::is_background() ? self::BACKGROUND_DOWNLOAD_TIME : self::DOWNLOAD_TIME_LIMIT;
+	}
+
+	/**
+	 * Get the seconds the next download of this request may take.
+	 *
+	 * A page view shares its limit between all its downloads. A cron run gives each download the
+	 * background time, and its downloads share their own limit, so other cron jobs still run. A CLI
+	 * command gives each download the background time.
 	 *
 	 * @return float The seconds left.
 	 */
 	private static function get_time_left() {
-		if ( \wp_doing_cron() || ( \defined( 'WP_CLI' ) && WP_CLI ) ) {
-			return (float) self::DOWNLOAD_TIME_LIMIT;
+		if ( \defined( 'WP_CLI' ) && WP_CLI ) {
+			return (float) self::BACKGROUND_DOWNLOAD_TIME;
+		}
+
+		if ( \wp_doing_cron() ) {
+			return \min( (float) self::BACKGROUND_DOWNLOAD_TIME, self::BACKGROUND_TIME_LIMIT - self::$download_time );
 		}
 
 		return self::DOWNLOAD_TIME_LIMIT - self::$download_time;

@@ -73,6 +73,19 @@ class Avatar extends File {
 	}
 
 	/**
+	 * Whether the actor an avatar belongs to is still stored.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string|int $entity_id The id (URI) of the actor.
+	 *
+	 * @return bool True if the actor is stored.
+	 */
+	public static function entity_exists( $entity_id ) {
+		return ! \is_wp_error( Remote_Actors::get_by_uri( (string) $entity_id ) );
+	}
+
+	/**
 	 * Initialize the cache handler.
 	 *
 	 * @return void

@@ -11,6 +11,7 @@ use Activitypub\Cache;
 use Activitypub\Cache\Avatar;
 use Activitypub\Cache\Comment_Media;
 use Activitypub\Cache\Emoji;
+use Activitypub\Cache\File;
 use Activitypub\Cache\Media;
 use WP_UnitTestCase;
 
@@ -113,6 +114,11 @@ class Test_Cache extends WP_UnitTestCase {
 		// Emoji uses the filter for lazy caching.
 		$this->assertNotFalse(
 			has_filter( 'activitypub_remote_media_url', array( Emoji::class, 'maybe_cache' ) )
+		);
+
+		// Files a page view did not cache are downloaded in the background.
+		$this->assertNotFalse(
+			has_action( File::QUEUE_HOOK, array( File::class, 'download_queued' ) )
 		);
 	}
 }

@@ -61,6 +61,19 @@ class Comment_Media extends Media {
 	}
 
 	/**
+	 * Whether the comment an image belongs to still exists.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string|int $entity_id The comment ID.
+	 *
+	 * @return bool True if the comment exists.
+	 */
+	public static function entity_exists( $entity_id ) {
+		return (bool) \get_comment( (int) $entity_id );
+	}
+
+	/**
 	 * Initialize the cache handler.
 	 *
 	 * The cleanup is registered separately by register_cleanup().

@@ -28,21 +28,33 @@ class Test_File extends WP_UnitTestCase {
 	use Remote_Request_Stub;
 
 	/**
-	 * Start every test with the full download time of a request.
+	 * Start every test like a new request: with the full download time and nothing queued.
 	 */
 	public function set_up() {
 		parent::set_up();
 
 		$this->set_download_time( 0.0 );
+		$this->start_request();
 	}
 
 	/**
-	 * Leave the full download time to the tests that follow.
+	 * Leave the full download time and an empty queue to the tests that follow.
 	 */
 	public function tear_down() {
 		$this->set_download_time( 0.0 );
+		$this->start_request();
+		\wp_unschedule_hook( File::QUEUE_HOOK );
 
 		parent::tear_down();
+	}
+
+	/**
+	 * Forget what this request queued, as a new request would.
+	 */
+	private function start_request() {
+		$property = new \ReflectionProperty( File::class, 'queued' );
+		$property->setAccessible( true );
+		$property->setValue( null, 0 );
 	}
 
 	/**
@@ -240,30 +252,219 @@ class Test_File extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A cron run renders many pages in one process, so its downloads do not share the time of one page.
+	 * A cron run gives each download the background time, and its downloads share their own limit.
 	 *
 	 * @covers \Activitypub\Cache\File::download_and_validate
 	 */
-	public function test_cron_downloads_are_not_limited_by_earlier_ones() {
-		$requests = 0;
-		$count    = static function () use ( &$requests ) {
-			++$requests;
+	public function test_cron_downloads_get_the_background_time() {
+		$timeouts = array();
+		$record   = static function ( $pre, $args ) use ( &$timeouts ) {
+			$timeouts[] = $args['timeout'];
 
 			return new \WP_Error( 'http_request_failed', 'Stopped by the test.' );
 		};
 
-		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
 		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
 		\add_filter( 'wp_doing_cron', '__return_true' );
-		\add_filter( 'pre_http_request', $count );
+		\add_filter( 'pre_http_request', $record, 10, 2 );
 
+		// The time of a page view is used up, a cron run still has its own.
+		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
 		Avatar::cache( 'https://example.com/cron.jpg', 'https://remote.example/users/alice' );
 
-		\remove_filter( 'pre_http_request', $count );
+		// Close to the end of its own limit, a download only gets what is left.
+		$this->set_download_time( File::BACKGROUND_TIME_LIMIT - File::MIN_DOWNLOAD_TIME - 0.5 );
+		Avatar::cache( 'https://example.com/cron-late.jpg', 'https://remote.example/users/alice' );
+
+		\remove_filter( 'pre_http_request', $record );
 		\remove_filter( 'wp_doing_cron', '__return_true' );
 		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
 
-		$this->assertSame( 1, $requests );
+		$this->assertCount( 2, $timeouts );
+		$this->assertEqualsWithDelta( File::BACKGROUND_DOWNLOAD_TIME, $timeouts[0], 0.001 );
+		$this->assertEqualsWithDelta( File::MIN_DOWNLOAD_TIME + 0.5, $timeouts[1], 0.001 );
+	}
+
+	/**
+	 * A page view queues the files it does not cache: those past its time limit, and those whose
+	 * download failed. A failed file is still remembered, so the next page views do not wait for it.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_a_page_view_queues_what_it_does_not_cache() {
+		$failed  = 'https://example.com/failed.jpg';
+		$skipped = 'https://example.com/skipped.jpg';
+		$actor   = 'https://remote.example/users/alice';
+		$options = array( 'max_dimension' => Avatar::MAX_DIMENSION );
+
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		$this->stub_remote_requests();
+		$this->responses[ $failed ] = new \WP_Error( 'http_request_failed', 'The remote host timed out.' );
+
+		$this->assertFalse( Avatar::get_or_cache( $failed, $actor, $options ) );
+		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+		$this->assertFalse( Avatar::get_or_cache( $skipped, $actor, $options ) );
+		$this->set_download_time( 0.0 );
+		$this->assertFalse( Avatar::get_or_cache( $failed, $actor, $options ) );
+
+		$this->unstub_remote_requests();
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertSame( 1, $this->requests, 'The failed file is not tried again by the next page view.' );
+		$this->assertNotFalse( \wp_next_scheduled( File::QUEUE_HOOK, array( Avatar::class, $failed, $actor, $options ) ) );
+		$this->assertNotFalse( \wp_next_scheduled( File::QUEUE_HOOK, array( Avatar::class, $skipped, $actor, $options ) ) );
+	}
+
+	/**
+	 * A queued file is downloaded in the background with more time, also after a page view gave up on it.
+	 *
+	 * @covers \Activitypub\Cache\File::download_queued
+	 */
+	public function test_a_queued_file_is_downloaded_with_the_background_time() {
+		$post_id = self::factory()->post->create();
+		$url     = 'https://example.com/queued.jpg';
+		$timeout = null;
+		$respond = static function ( $pre, $args ) use ( &$timeout ) {
+			$timeout = $args['timeout'];
+			\copy( AP_TESTS_DIR . '/data/assets/test.jpg', $args['filename'] );
+
+			return array(
+				'response' => array(
+					'code'    => 200,
+					'message' => 'OK',
+				),
+				'headers'  => array(),
+				'body'     => '',
+			);
+		};
+
+		// Post IDs repeat between runs, so a copy left by an earlier run must not answer for the download.
+		Media::invalidate_entity( $post_id );
+		\set_transient( 'activitypub_failed_download_' . Media::get_type() . '_' . \md5( $url ), 1, HOUR_IN_SECONDS );
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'wp_doing_cron', '__return_true' );
+		\add_filter( 'pre_http_request', $respond, 10, 2 );
+
+		File::download_queued( Media::class, $url, $post_id, array() );
+
+		\remove_filter( 'pre_http_request', $respond );
+		\remove_filter( 'wp_doing_cron', '__return_true' );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		$stored = Media::get( $url, $post_id );
+		Media::invalidate_entity( $post_id );
+
+		$this->assertIsString( $stored );
+		$this->assertEqualsWithDelta( File::BACKGROUND_DOWNLOAD_TIME, $timeout, 0.001 );
+	}
+
+	/**
+	 * A cron run that used up its time moves the queued file to a later run instead of giving up on it.
+	 *
+	 * @covers \Activitypub\Cache\File::download_queued
+	 */
+	public function test_a_queued_file_past_the_cron_limit_moves_to_a_later_run() {
+		$url     = 'https://example.com/later.jpg';
+		$post_id = self::factory()->post->create();
+
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'wp_doing_cron', '__return_true' );
+		$this->stub_remote_requests();
+		$this->set_download_time( File::BACKGROUND_TIME_LIMIT );
+
+		File::download_queued( Media::class, $url, $post_id, array() );
+
+		$this->unstub_remote_requests();
+		\remove_filter( 'wp_doing_cron', '__return_true' );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertSame( 0, $this->requests );
+		$this->assertGreaterThanOrEqual( \time() + 4 * MINUTE_IN_SECONDS, \wp_next_scheduled( File::QUEUE_HOOK, array( Media::class, $url, $post_id, array() ) ) );
+	}
+
+	/**
+	 * A request queues only a few files, so a page with many does not write the cron option for each.
+	 * A later request queues the next ones.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_a_request_queues_only_a_few_files() {
+		$post_id = self::factory()->post->create();
+		$urls    = array();
+		for ( $i = 0; $i < File::MAX_QUEUED + 3; $i++ ) {
+			$urls[] = \sprintf( 'https://example.com/many/%d.jpg', $i );
+		}
+
+		$queued = static function () use ( &$urls, $post_id ) {
+			return \count(
+				\array_filter(
+					$urls,
+					static function ( $url ) use ( $post_id ) {
+						return false !== \wp_next_scheduled( File::QUEUE_HOOK, array( Media::class, $url, $post_id, array() ) );
+					}
+				)
+			);
+		};
+
+		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+		foreach ( $urls as $url ) {
+			Media::get_or_cache( $url, $post_id );
+		}
+		$first = $queued();
+
+		$this->start_request();
+		foreach ( $urls as $url ) {
+			Media::get_or_cache( $url, $post_id );
+		}
+
+		$this->assertSame( File::MAX_QUEUED, $first );
+		$this->assertSame( \count( $urls ), $queued() );
+	}
+
+	/**
+	 * A queued file whose post, comment or actor was deleted since is not downloaded.
+	 *
+	 * @covers \Activitypub\Cache\File::download_queued
+	 * @covers \Activitypub\Cache\Media::entity_exists
+	 * @covers \Activitypub\Cache\Comment_Media::entity_exists
+	 * @covers \Activitypub\Cache\Avatar::entity_exists
+	 */
+	public function test_a_queued_file_of_a_deleted_entity_is_not_downloaded() {
+		$post_id    = self::factory()->post->create();
+		$comment_id = self::factory()->comment->create();
+		\wp_delete_post( $post_id, true );
+		\wp_delete_comment( $comment_id, true );
+
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'wp_doing_cron', '__return_true' );
+		$this->stub_remote_requests();
+
+		File::download_queued( Media::class, 'https://example.com/gone.jpg', $post_id, array() );
+		File::download_queued( Comment_Media::class, 'https://example.com/gone.jpg', $comment_id, array() );
+		File::download_queued( Avatar::class, 'https://example.com/gone.jpg', 'https://remote.example/users/gone', array() );
+
+		$this->unstub_remote_requests();
+		\remove_filter( 'wp_doing_cron', '__return_true' );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * Only a file cache downloads a queued file.
+	 *
+	 * @covers \Activitypub\Cache\File::download_queued
+	 */
+	public function test_download_queued_only_runs_file_caches() {
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		$this->stub_remote_requests();
+
+		File::download_queued( \WP_Post::class, 'https://example.com/not-a-cache.jpg', 1, array() );
+		File::download_queued( array( 'not', 'a', 'class' ), 'https://example.com/not-a-cache.jpg', 1, array() );
+
+		$this->unstub_remote_requests();
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertSame( 0, $this->requests );
 	}
 
 	/**

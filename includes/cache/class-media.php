@@ -97,6 +97,19 @@ class Media extends File {
 	}
 
 	/**
+	 * Whether the post a file belongs to still exists.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string|int $entity_id The post ID.
+	 *
+	 * @return bool True if the post exists.
+	 */
+	public static function entity_exists( $entity_id ) {
+		return (bool) \get_post( (int) $entity_id );
+	}
+
+	/**
 	 * Initialize the cache handler.
 	 *
 	 * @return void

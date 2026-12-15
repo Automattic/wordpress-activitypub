@@ -10,6 +10,7 @@ namespace Activitypub;
 use Activitypub\Cache\Avatar;
 use Activitypub\Cache\Comment_Media;
 use Activitypub\Cache\Emoji;
+use Activitypub\Cache\File;
 use Activitypub\Cache\Media;
 
 /**
@@ -87,6 +88,9 @@ class Cache {
 		Media::init();
 		Comment_Media::init();
 		Emoji::init();
+
+		// Files a page view did not cache are downloaded in the background.
+		\add_action( File::QUEUE_HOOK, array( File::class, 'download_queued' ), 10, 4 );
 
 		/**
 		 * Fires after all built-in cache handlers are registered.
