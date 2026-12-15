@@ -565,6 +565,59 @@ class Test_Blocks extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A reply to a post of the site keeps the link to its author in the federated content.
+	 *
+	 * @covers ::generate_reply_link
+	 */
+	public function test_generate_reply_link_for_a_post_of_the_site() {
+		$author_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$target    = \get_permalink( self::factory()->post->create( array( 'post_author' => $author_id ) ) );
+		$reply_id  = self::factory()->post->create(
+			array(
+				'post_author'  => self::factory()->user->create( array( 'role' => 'author' ) ),
+				'post_content' => \sprintf( '<!-- wp:activitypub/reply {"url":"%s"} /--><!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->', $target ),
+			)
+		);
+
+		$this->stub_remote_requests();
+		$content = ( new Post( \get_post( $reply_id ) ) )->to_object()->get_content();
+		$this->unstub_remote_requests();
+
+		$this->assertStringContainsString( \sprintf( 'class="u-in-reply-to" href="%s"', \esc_url( $target ) ), $content );
+		$this->assertStringContainsString( \sprintf( '>@%s</a>', \get_userdata( $author_id )->user_login ), $content );
+		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * A replied-to post that names its author as an object gets no link, like any author that is no URL.
+	 *
+	 * @covers ::generate_reply_link
+	 */
+	public function test_generate_reply_link_without_a_plain_author_url() {
+		$object = static function ( $pre, $url ) {
+			if ( 'https://example.com/post/embedded' !== $url ) {
+				return $pre;
+			}
+
+			return array(
+				'id'           => 'https://example.com/post/embedded',
+				'type'         => 'Note',
+				'attributedTo' => array(
+					'id'   => 'https://example.com/author/embedded',
+					'type' => 'Person',
+				),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $object, 10, 2 );
+
+		$reply_link = Blocks::generate_reply_link( '', array( 'attrs' => array( 'url' => 'https://example.com/post/embedded' ) ) );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $object );
+
+		$this->assertSame( '', $reply_link );
+	}
+
+	/**
 	 * Feed renders of the reply block should produce the simple mention link
 	 * instead of the embed card, which depends on plugin CSS that feeds don't load.
 	 *
