@@ -286,33 +286,49 @@ class Test_File extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A page view queues the files it does not cache: those past its time limit, and those whose
-	 * download failed. A failed file is still remembered, so the next page views do not wait for it.
+	 * A page view queues the files it ran out of time for: those past its time limit, and those whose
+	 * download timed out. A timed-out file is still remembered, so the next page views do not wait for
+	 * it. A file that failed for another reason is only remembered, more time would not change it.
 	 *
 	 * @covers \Activitypub\Cache\File::get_or_cache
 	 */
-	public function test_a_page_view_queues_what_it_does_not_cache() {
-		$failed  = 'https://example.com/failed.jpg';
-		$skipped = 'https://example.com/skipped.jpg';
-		$actor   = 'https://remote.example/users/alice';
-		$options = array( 'max_dimension' => Avatar::MAX_DIMENSION );
+	public function test_a_page_view_queues_what_it_ran_out_of_time_for() {
+		$timed_out = 'https://example.com/timed-out.jpg';
+		$not_found = 'https://example.com/not-found.jpg';
+		$skipped   = 'https://example.com/skipped.jpg';
+		$actor     = 'https://remote.example/users/alice';
+		$options   = array( 'max_dimension' => Avatar::MAX_DIMENSION );
+		$requests  = array();
+		$transport = function ( $pre, $args, $url ) use ( &$requests, $timed_out ) {
+			$requests[] = $url;
+
+			// A request that times out uses up the time of the page view.
+			if ( $timed_out === $url ) {
+				$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+			}
+
+			return new \WP_Error( 'http_request_failed', 'Stopped by the test.' );
+		};
 
 		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
-		$this->stub_remote_requests();
-		$this->responses[ $failed ] = new \WP_Error( 'http_request_failed', 'The remote host timed out.' );
+		\add_filter( 'pre_http_request', $transport, 10, 3 );
 
-		$this->assertFalse( Avatar::get_or_cache( $failed, $actor, $options ) );
-		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+		$this->assertFalse( Avatar::get_or_cache( $not_found, $actor, $options ) );
+		$this->assertFalse( Avatar::get_or_cache( $timed_out, $actor, $options ) );
 		$this->assertFalse( Avatar::get_or_cache( $skipped, $actor, $options ) );
-		$this->set_download_time( 0.0 );
-		$this->assertFalse( Avatar::get_or_cache( $failed, $actor, $options ) );
 
-		$this->unstub_remote_requests();
+		// The next page view.
+		$this->set_download_time( 0.0 );
+		$this->assertFalse( Avatar::get_or_cache( $timed_out, $actor, $options ) );
+		$this->assertFalse( Avatar::get_or_cache( $not_found, $actor, $options ) );
+
+		\remove_filter( 'pre_http_request', $transport );
 		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
 
-		$this->assertSame( 1, $this->requests, 'The failed file is not tried again by the next page view.' );
-		$this->assertNotFalse( \wp_next_scheduled( File::QUEUE_HOOK, array( Avatar::class, $failed, $actor, $options ) ) );
+		$this->assertSame( array( $not_found, $timed_out ), $requests, 'Failed files are not tried again by the next page view.' );
+		$this->assertNotFalse( \wp_next_scheduled( File::QUEUE_HOOK, array( Avatar::class, $timed_out, $actor, $options ) ) );
 		$this->assertNotFalse( \wp_next_scheduled( File::QUEUE_HOOK, array( Avatar::class, $skipped, $actor, $options ) ) );
+		$this->assertFalse( \wp_next_scheduled( File::QUEUE_HOOK, array( Avatar::class, $not_found, $actor, $options ) ) );
 	}
 
 	/**
@@ -366,6 +382,14 @@ class Test_File extends WP_UnitTestCase {
 		$url     = 'https://example.com/later.jpg';
 		$post_id = self::factory()->post->create();
 
+		$failed_key = 'activitypub_failed_download_' . Media::get_type() . '_' . \md5( $url );
+		\set_transient( $failed_key, 1, HOUR_IN_SECONDS );
+
+		// The run has already queued as many files as a page view may.
+		$queued = new \ReflectionProperty( File::class, 'queued' );
+		$queued->setAccessible( true );
+		$queued->setValue( null, File::MAX_QUEUED );
+
 		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
 		\add_filter( 'wp_doing_cron', '__return_true' );
 		$this->stub_remote_requests();
@@ -379,6 +403,7 @@ class Test_File extends WP_UnitTestCase {
 
 		$this->assertSame( 0, $this->requests );
 		$this->assertGreaterThanOrEqual( \time() + 4 * MINUTE_IN_SECONDS, \wp_next_scheduled( File::QUEUE_HOOK, array( Media::class, $url, $post_id, array() ) ) );
+		$this->assertNotFalse( \get_transient( $failed_key ), 'Page views still skip the file until it was tried again.' );
 	}
 
 	/**

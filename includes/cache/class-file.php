@@ -330,14 +330,18 @@ abstract class File {
 
 		/*
 		 * A download that ran out of the time left by others has not failed, it is tried again later.
-		 * A file a page view could not cache is downloaded in the background, with more time.
+		 * One that had all but the minimum of its time has had its chance, earlier downloads only
+		 * took a moment from it.
+		 * A file a page view ran out of time for is downloaded in the background, with more time. A
+		 * download that failed for another reason (not found, wrong type, too large) would fail there too.
 		 */
-		$cut_short = $time_left < self::get_download_time() && self::get_time_left() < self::MIN_DOWNLOAD_TIME;
+		$ran_out   = self::get_time_left() < self::MIN_DOWNLOAD_TIME;
+		$cut_short = $ran_out && $time_left < self::get_download_time() - self::MIN_DOWNLOAD_TIME;
 		if ( ! $cut_short ) {
 			\set_transient( $failed_key, 1, HOUR_IN_SECONDS );
 		}
 
-		if ( $cut_short || ! self::is_background() ) {
+		if ( $cut_short || ( $ran_out && ! self::is_background() ) ) {
 			self::queue( static::class, $url, $entity_id, $options );
 		}
 
@@ -365,6 +369,13 @@ abstract class File {
 
 		// The post, comment or actor may have been deleted since, and nothing would remove its file.
 		if ( ! $cache::entity_exists( $entity_id ) ) {
+			return;
+		}
+
+		// Without time left in this run, the file waits for a later one and keeps what page views remember of it.
+		if ( self::get_time_left() < self::MIN_DOWNLOAD_TIME ) {
+			self::queue( $cache, $url, $entity_id, (array) $options );
+
 			return;
 		}
 
@@ -415,7 +426,8 @@ abstract class File {
 	 * @return void
 	 */
 	private static function queue( $cache, $url, $entity_id, $options ) {
-		if ( self::$queued >= self::MAX_QUEUED ) {
+		// Only a page view is limited; a cron run keeps every file it had no time for.
+		if ( ! self::is_background() && self::$queued >= self::MAX_QUEUED ) {
 			return;
 		}
 
