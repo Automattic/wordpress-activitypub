@@ -8,6 +8,9 @@
 namespace Activitypub\Tests\Cache;
 
 use Activitypub\Cache\Avatar;
+use Activitypub\Cache\Comment_Media;
+use Activitypub\Cache\Emoji;
+use Activitypub\Cache\File;
 use Activitypub\Cache\Media;
 use Activitypub\Tests\Cache_Directory_Stream;
 use Activitypub\Tests\Image_Download_Stub;
@@ -23,6 +26,245 @@ use WP_UnitTestCase;
 class Test_File extends WP_UnitTestCase {
 	use Image_Download_Stub;
 	use Remote_Request_Stub;
+
+	/**
+	 * Start every test with the full download time of a request.
+	 */
+	public function set_up() {
+		parent::set_up();
+
+		$this->set_download_time( 0.0 );
+	}
+
+	/**
+	 * Leave the full download time to the tests that follow.
+	 */
+	public function tear_down() {
+		$this->set_download_time( 0.0 );
+
+		parent::tear_down();
+	}
+
+	/**
+	 * Set the time the downloads of this request have taken.
+	 *
+	 * @param float $seconds The seconds.
+	 */
+	private function set_download_time( $seconds ) {
+		$property = new \ReflectionProperty( File::class, 'download_time' );
+		$property->setAccessible( true );
+		$property->setValue( null, $seconds );
+	}
+
+	/**
+	 * The downloads of a request share one time limit, for every cache type a URL is rendered with.
+	 * A download gets only the time that is left. Files past the limit keep their remote URL without
+	 * being remembered as failed, so a later request downloads them. So does a file whose download
+	 * ran out of the time that was left.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 * @covers \Activitypub\Cache\File::download_and_validate
+	 */
+	public function test_downloads_share_a_time_limit() {
+		$entities = array(
+			Avatar::class        => 'https://remote.example/users/alice',
+			Media::class         => self::factory()->post->create(),
+			Comment_Media::class => self::factory()->comment->create(),
+			Emoji::class         => null,
+		);
+
+		$timeouts = array();
+		$delay    = 0;
+		$slow     = static function ( $pre, $args ) use ( &$timeouts, &$delay ) {
+			$timeouts[] = $args['timeout'];
+			\usleep( $delay );
+
+			return new \WP_Error( 'http_request_failed', 'The remote host timed out.' );
+		};
+
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'pre_http_request', $slow, 10, 2 );
+
+		foreach ( $entities as $cache => $entity_id ) {
+			$timeouts = array();
+			$urls     = array();
+			for ( $i = 0; $i < 20; $i++ ) {
+				$urls[] = \sprintf( 'https://slow.example/%s/%d.png', $cache::get_type(), $i );
+			}
+
+			// Enough time is left for one download, which takes it.
+			$delay = 100000;
+			$this->set_download_time( File::DOWNLOAD_TIME_LIMIT - File::MIN_DOWNLOAD_TIME - 0.05 );
+			foreach ( $urls as $url ) {
+				$this->assertSame( $url, \apply_filters( 'activitypub_remote_media_url', $url, $cache::get_context(), $entity_id, array() ), $cache );
+			}
+
+			$this->assertCount( 1, $timeouts, $cache );
+			$this->assertEqualsWithDelta( File::MIN_DOWNLOAD_TIME + 0.05, $timeouts[0], 0.001, $cache );
+
+			// The download that ran out of the time left is not remembered as failed either.
+			$delay = 0;
+			$this->set_download_time( 0.0 );
+			$timeouts = array();
+			foreach ( $urls as $url ) {
+				\apply_filters( 'activitypub_remote_media_url', $url, $cache::get_context(), $entity_id, array() );
+			}
+			$this->assertCount( 20, $timeouts, $cache );
+		}
+
+		\remove_filter( 'pre_http_request', $slow );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+	}
+
+	/**
+	 * A request with time left caches its files, and the first download gets the whole limit.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_downloads_within_the_time_limit_are_cached() {
+		$post_id = self::factory()->post->create();
+		$url     = 'https://example.com/within-limit.jpg';
+		$timeout = null;
+		$respond = static function ( $pre, $args ) use ( &$timeout ) {
+			$timeout = $args['timeout'];
+			\copy( AP_TESTS_DIR . '/data/assets/test.jpg', $args['filename'] );
+
+			return array(
+				'response' => array(
+					'code'    => 200,
+					'message' => 'OK',
+				),
+				'headers'  => array(),
+				'body'     => '',
+			);
+		};
+
+		// Post IDs repeat between runs, so a copy left by an earlier run must not answer for the download.
+		Media::invalidate_entity( $post_id );
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'pre_http_request', $respond, 10, 2 );
+		$cached = Media::get_or_cache( $url, $post_id );
+		\remove_filter( 'pre_http_request', $respond );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		$stored = Media::get( $url, $post_id );
+		Media::invalidate_entity( $post_id );
+
+		$this->assertIsString( $cached );
+		$this->assertSame( $cached, $stored );
+		$this->assertGreaterThan( File::DOWNLOAD_TIME_LIMIT - File::MIN_DOWNLOAD_TIME, $timeout );
+		$this->assertLessThanOrEqual( File::DOWNLOAD_TIME_LIMIT, $timeout );
+	}
+
+	/**
+	 * A redirect gets only the time that is left of its download, not the full timeout again.
+	 *
+	 * @covers \Activitypub\Cache\File::download_and_validate
+	 */
+	public function test_redirects_share_the_time_of_their_download() {
+		$timeouts  = array();
+		$transport = static function ( $pre, $args, $url ) use ( &$timeouts ) {
+			// Follow two redirects the way Requests does: it fires its hook, then requests again with the options.
+			$location = $url;
+			$headers  = array();
+			$data     = array();
+			$options  = array( 'timeout' => $args['timeout'] );
+			for ( $i = 0; $i < 2; $i++ ) {
+				\usleep( 100000 );
+				\do_action_ref_array( 'requests-requests.before_redirect', array( &$location, &$headers, &$data, &$options, null ) ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- The core hook for Requests.
+				$timeouts[] = $options['timeout'];
+			}
+
+			return new \WP_Error( 'http_request_failed', 'Stopped by the test.' );
+		};
+
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'pre_http_request', $transport, 10, 3 );
+		Avatar::cache( 'https://redirect.example/avatar.jpg', 'https://remote.example/users/alice' );
+		\remove_filter( 'pre_http_request', $transport );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertCount( 2, $timeouts );
+		$this->assertLessThanOrEqual( File::DOWNLOAD_TIME_LIMIT - 0.1, $timeouts[0] );
+		$this->assertLessThanOrEqual( $timeouts[0] - 0.1, $timeouts[1] );
+		$this->assertFalse( \has_action( 'requests-requests.before_redirect' ) );
+	}
+
+	/**
+	 * A stale copy is still served when the time of the request is used up.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_stale_copy_is_kept_past_the_time_limit() {
+		$post_id  = self::factory()->post->create();
+		$url      = 'https://example.com/stale.jpg';
+		$download = static function () {
+			return self::image_download();
+		};
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$cached = Avatar::get_or_cache( $url, $post_id );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		$file = Avatar::get_storage_paths( $post_id )['basedir'] . '/' . \basename( $cached );
+		\touch( $file, \time() - HOUR_IN_SECONDS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
+		\clearstatcache();
+
+		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+		$this->stub_remote_requests();
+		$result = Avatar::get_or_cache( $url, $post_id, array( 'updated' => \gmdate( 'c', \time() - MINUTE_IN_SECONDS ) ) );
+		$this->unstub_remote_requests();
+
+		Avatar::invalidate_entity( $post_id );
+
+		$this->assertSame( $cached, $result );
+		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * A file cached directly is not downloaded once the time of the request is used up.
+	 *
+	 * @covers \Activitypub\Cache\File::download_and_validate
+	 */
+	public function test_direct_cache_respects_the_time_limit() {
+		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		$this->stub_remote_requests();
+
+		$cached = Avatar::cache( 'https://example.com/late.jpg', 'https://remote.example/users/alice' );
+
+		$this->unstub_remote_requests();
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertFalse( $cached );
+		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * A cron run renders many pages in one process, so its downloads do not share the time of one page.
+	 *
+	 * @covers \Activitypub\Cache\File::download_and_validate
+	 */
+	public function test_cron_downloads_are_not_limited_by_earlier_ones() {
+		$requests = 0;
+		$count    = static function () use ( &$requests ) {
+			++$requests;
+
+			return new \WP_Error( 'http_request_failed', 'Stopped by the test.' );
+		};
+
+		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'wp_doing_cron', '__return_true' );
+		\add_filter( 'pre_http_request', $count );
+
+		Avatar::cache( 'https://example.com/cron.jpg', 'https://remote.example/users/alice' );
+
+		\remove_filter( 'pre_http_request', $count );
+		\remove_filter( 'wp_doing_cron', '__return_true' );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertSame( 1, $requests );
+	}
 
 	/**
 	 * A failed download is not tried again for a while, so page views do not wait for it again.
