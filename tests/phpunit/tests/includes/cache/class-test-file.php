@@ -117,6 +117,35 @@ class Test_File extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A download that times out after earlier downloads took only a moment has had its try, so it is
+	 * remembered as failed. Only a download that got clearly less time is tried again.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_a_timeout_after_a_short_download_is_remembered() {
+		$url       = 'https://example.com/slow.jpg';
+		$actor     = 'https://remote.example/users/alice';
+		$transport = function () {
+			// The request times out and uses up the time of the request.
+			$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+
+			return new \WP_Error( 'http_request_failed', 'The remote host timed out.' );
+		};
+
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'pre_http_request', $transport );
+
+		// An earlier download took a moment.
+		$this->set_download_time( 0.05 );
+		Avatar::get_or_cache( $url, $actor );
+
+		\remove_filter( 'pre_http_request', $transport );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertNotFalse( \get_transient( 'activitypub_failed_download_' . Avatar::get_type() . '_' . \md5( $url ) ) );
+	}
+
+	/**
 	 * A request with time left caches its files, and the first download gets the whole limit.
 	 *
 	 * @covers \Activitypub\Cache\File::get_or_cache

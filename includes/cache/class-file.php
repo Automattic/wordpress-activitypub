@@ -277,9 +277,13 @@ abstract class File {
 			return $cached_url;
 		}
 
-		// Download and cache the file. A download that ran out of the time left by others has not failed either.
+		/*
+		 * Download and cache the file. A download that ran out of the time left by others has not
+		 * failed either. One that had all but the minimum of the limit has had its try: earlier
+		 * downloads only took a moment from it.
+		 */
 		$local_url = static::cache( $url, $entity_id, $options );
-		$cut_short = $time_left < self::DOWNLOAD_TIME_LIMIT && self::get_time_left() < self::MIN_DOWNLOAD_TIME;
+		$cut_short = $time_left < self::DOWNLOAD_TIME_LIMIT - self::MIN_DOWNLOAD_TIME && self::get_time_left() < self::MIN_DOWNLOAD_TIME;
 		if ( ! $local_url && ! $cut_short ) {
 			\set_transient( $failed_key, 1, HOUR_IN_SECONDS );
 		}
