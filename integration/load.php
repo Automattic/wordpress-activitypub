@@ -43,6 +43,15 @@ function plugin_init() {
 	}
 
 	/**
+	 * Adds Comment Reply Email Notification support.
+	 *
+	 * @see https://wordpress.org/plugins/comment-reply-email-notification/
+	 */
+	if ( \class_exists( '\CommentReplyEmailNotification\CommentReplyEmailNotification' ) ) {
+		Comment_Reply_Email_Notification::init();
+	}
+
+	/**
 	 * Adds Enable Mastodon Apps support.
 	 *
 	 * This class handles the compatibility with the Enable Mastodon Apps plugin.
