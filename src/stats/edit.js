@@ -5,7 +5,7 @@ import { InspectorControls, useBlockProps } from '@wordpress/block-editor';
 import { __ } from '@wordpress/i18n';
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { speak } from '@wordpress/a11y';
-import { useState, useEffect, useCallback } from '@wordpress/element';
+import { useState, useEffect, useCallback, useRef } from '@wordpress/element';
 import apiFetch from '@wordpress/api-fetch';
 import { useUserOptions } from '../shared/use-user-options';
 
@@ -53,6 +53,7 @@ export default function Edit( { attributes, setAttributes } ) {
 	const blockProps = useBlockProps();
 	const usersOptions = useUserOptions( {} );
 	const [ copied, setCopied ] = useState( false );
+	const urlField = useRef();
 
 	// Set the selected user to the first available option when no user is selected yet.
 	useEffect( () => {
@@ -84,11 +85,23 @@ export default function Edit( { attributes, setAttributes } ) {
 	}, [ fetchImageUrl ] );
 
 	const handleCopy = () => {
+		// Select the text, so the user can copy it by hand, and say so.
+		const reportFailure = () => {
+			urlField.current?.select();
+			speak( __( 'Could not copy. Select the text in the field and copy it.', 'activitypub' ) );
+		};
+
+		// Outside a secure context there is no Clipboard API.
+		if ( ! navigator.clipboard ) {
+			reportFailure();
+			return;
+		}
+
 		navigator.clipboard.writeText( imageUrl ).then( () => {
 			setCopied( true );
 			speak( __( 'Copied!', 'activitypub' ) );
 			setTimeout( () => setCopied( false ), 2000 );
-		} );
+		}, reportFailure );
 	};
 
 	return (
@@ -119,6 +132,7 @@ export default function Edit( { attributes, setAttributes } ) {
 							label={ __( 'Share image URL', 'activitypub' ) }
 							hideLabelFromVision
 							__nextHasNoMarginBottom
+							ref={ urlField }
 							value={ imageUrl }
 							readOnly
 							onClick={ ( e ) => e.target.select() }

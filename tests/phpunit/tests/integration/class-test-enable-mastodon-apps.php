@@ -293,6 +293,55 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Only a user of the site is mapped to the blog profile.
+	 *
+	 * On a network, core answers a capability check for an unknown user with the capabilities
+	 * of the current user, when that is a super admin. The filter stands in for that.
+	 *
+	 * @covers ::maybe_map_user_to_blog
+	 * @covers ::api_account_internal
+	 *
+	 * @dataProvider unknown_user_provider
+	 *
+	 * @param mixed $user_id An ID that belongs to no user of the site.
+	 */
+	public function test_only_users_are_mapped_to_the_blog( $user_id ) {
+		$grant = static function ( $allcaps ) {
+			$allcaps['activitypub'] = true;
+
+			return $allcaps;
+		};
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_BLOG_MODE );
+		\add_filter( 'user_has_cap', $grant );
+
+		$mapped       = Enable_Mastodon_Apps::maybe_map_user_to_blog( $user_id );
+		$account      = Enable_Mastodon_Apps::api_account_internal( null, $user_id );
+		$mapped_admin = Enable_Mastodon_Apps::maybe_map_user_to_blog( $admin );
+
+		\remove_filter( 'user_has_cap', $grant );
+		\delete_option( 'activitypub_actor_mode' );
+
+		$this->assertSame( $user_id, $mapped );
+		$this->assertNull( $account );
+		$this->assertSame( 0, $mapped_admin );
+	}
+
+	/**
+	 * Data provider for test_only_users_are_mapped_to_the_blog().
+	 *
+	 * @return array[]
+	 */
+	public function unknown_user_provider() {
+		return array(
+			'empty string'    => array( '' ),
+			'URL'             => array( 'https://remote.example/users/alice' ),
+			'handle'          => array( 'alice@remote.example' ),
+			'unknown user ID' => array( 999999 ),
+		);
+	}
+
+	/**
 	 * Test api_status.
 	 *
 	 * @covers ::api_status

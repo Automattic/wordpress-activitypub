@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Prevent Comment Reply Email Notification from sending emails to Fediverse handles when remote comments receive replies.

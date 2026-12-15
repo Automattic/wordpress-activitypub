@@ -161,6 +161,67 @@ class Test_Interaction_Controller extends Test_REST_Controller_Testcase {
 	}
 
 	/**
+	 * A follow link sends the visitor to the Following screen that exists for the site's actor mode.
+	 *
+	 * A browser visit to the route carries no REST nonce, so the current user is 0 (the blog actor's ID)
+	 * even when the visitor is logged in to wp-admin.
+	 *
+	 * @covers ::get_item
+	 *
+	 * @dataProvider follow_screen_provider
+	 *
+	 * @param string $actor_mode The value of the `activitypub_actor_mode` option.
+	 * @param bool   $logged_in  Whether the request is made by a known administrator (with a nonce).
+	 * @param string $expected   The admin path the visitor is sent to.
+	 */
+	public function test_get_item_follow_screen( $actor_mode, $logged_in, $expected ) {
+		$remote_object_filter = function () {
+			return array(
+				'type' => 'Person',
+				'id'   => 'https://example.org/users/person',
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $remote_object_filter, 10, 2 );
+		\update_option( 'activitypub_actor_mode', $actor_mode );
+		\update_option( 'activitypub_following_ui', '1' );
+		\wp_set_current_user( $logged_in ? self::factory()->user->create( array( 'role' => 'administrator' ) ) : 0 );
+
+		$request = new \WP_REST_Request( 'GET', '/' . ACTIVITYPUB_REST_NAMESPACE . '/interactions' );
+		$request->set_param( 'uri', 'https://example.org/users/person' );
+		$request->set_param( 'intent', 'follow' );
+		$response = \rest_get_server()->dispatch( $request );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $remote_object_filter );
+		\delete_option( 'activitypub_actor_mode' );
+		\delete_option( 'activitypub_following_ui' );
+
+		$this->assertSame( 302, $response->get_status() );
+		$this->assertSame(
+			\admin_url( $expected . '&resource=' . \rawurlencode( 'https://example.org/users/person' ) ),
+			$response->get_headers()['Location']
+		);
+	}
+
+	/**
+	 * Data provider for test_get_item_follow_screen().
+	 *
+	 * @return array[]
+	 */
+	public function follow_screen_provider() {
+		$users = 'users.php?page=activitypub-following-list';
+		$blog  = 'options-general.php?page=activitypub&tab=following';
+
+		return array(
+			'blog only, browser visit'      => array( ACTIVITYPUB_BLOG_MODE, false, $blog ),
+			'blog only, known user'         => array( ACTIVITYPUB_BLOG_MODE, true, $blog ),
+			'users only, browser visit'     => array( ACTIVITYPUB_ACTOR_MODE, false, $users ),
+			'users only, known user'        => array( ACTIVITYPUB_ACTOR_MODE, true, $users ),
+			'users and blog, browser visit' => array( ACTIVITYPUB_ACTOR_AND_BLOG_MODE, false, $users ),
+			'users and blog, known user'    => array( ACTIVITYPUB_ACTOR_AND_BLOG_MODE, true, $users ),
+		);
+	}
+
+	/**
 	 * Test get_item with custom reply URL filter.
 	 *
 	 * @covers ::get_item
@@ -342,6 +403,38 @@ class Test_Interaction_Controller extends Test_REST_Controller_Testcase {
 	}
 
 	/**
+	 * Every scheme has an address that takes its link, and the link comes out as the HTTPS address.
+	 *
+	 * @covers ::get_protocol_handlers
+	 * @covers ::sanitize_uri
+	 */
+	public function test_every_protocol_is_handled() {
+		$this->set_permalink_structure( '/%postname%/' );
+
+		$controller = new Interaction_Controller();
+		$handlers   = Interaction_Controller::get_protocol_handlers();
+
+		$this->assertSame( \array_keys( Interaction_Controller::PROTOCOLS ), \array_keys( $handlers ) );
+
+		foreach ( Interaction_Controller::PROTOCOLS as $protocol => $intent ) {
+			$query = array();
+			\wp_parse_str( (string) \wp_parse_url( $handlers[ $protocol ], PHP_URL_QUERY ), $query );
+
+			$this->assertStringStartsWith( \get_rest_url( null, '/' . ACTIVITYPUB_REST_NAMESPACE . '/interactions' ), $handlers[ $protocol ], $protocol );
+			$this->assertStringEndsWith( 'uri=%s', $handlers[ $protocol ], $protocol );
+			$this->assertSame( $intent, $query['intent'] ?? '', $protocol );
+			$this->assertSame( 'https://remote.example/note/1', $controller->sanitize_uri( $protocol . ':remote.example/note/1' ), $protocol );
+
+			// The intent of a scheme has to be one the route accepts.
+			if ( $intent ) {
+				$routes = \rest_get_server()->get_routes();
+
+				$this->assertContains( $intent, $routes[ '/' . ACTIVITYPUB_REST_NAMESPACE . '/interactions' ][0]['args']['intent']['enum'], $protocol );
+			}
+		}
+	}
+
+	/**
 	 * Data provider for test_sanitize_uri.
 	 *
 	 * @return array[]
@@ -358,6 +451,14 @@ class Test_Interaction_Controller extends Test_REST_Controller_Testcase {
 			'text before the url'       => array( 'A post https://remote.example/note/1', 'https://remote.example/note/1' ),
 			'title line before the url' => array( "A post\nhttps://remote.example/note/1?a=1&b=2", 'https://remote.example/note/1?a=1&b=2' ),
 			'text around the url'       => array( 'Read https://remote.example/note/1 now', 'https://remote.example/note/1' ),
+			'link without a scheme'     => array( 'web+activitypub:remote.example/note/1', 'https://remote.example/note/1' ),
+			'link with slashes'         => array( 'web+share://remote.example/note/1', 'https://remote.example/note/1' ),
+			'link with an intent'       => array( 'web+activitypub:remote.example/note/1?a=1&intent=follow', 'https://remote.example/note/1?a=1' ),
+			'link with the same key'    => array( 'web+reply:remote.example/note/1?tag=a&tag=b', 'https://remote.example/note/1?tag=a&tag=b' ),
+			'link to a dotted handle'   => array( 'web+follow:remote.example/@user.name', 'https://remote.example/@user.name' ),
+			'link of another scheme'    => array( 'web+other:remote.example/note/1', '' ),
+			'link with a url'           => array( 'web+reply:https://remote.example/note/1', 'https://remote.example/note/1' ),
+			'link with a handle'        => array( 'web+follow:@user@remote.example', 'user@remote.example' ),
 			'slash in the text'         => array( 'Rated 4/5.0 https://remote.example/note/1', 'https://remote.example/note/1' ),
 			'text without a url'        => array( 'A post without a link', '' ),
 		);

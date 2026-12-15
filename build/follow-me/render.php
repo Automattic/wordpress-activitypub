@@ -48,6 +48,7 @@ wp_interactivity_config(
 		'i18n'      => array(
 			'copy'                => __( 'Copy', 'activitypub' ),
 			'copied'              => __( 'Copied!', 'activitypub' ),
+			'copyFailed'          => __( 'Could not copy. Select the text in the field and copy it.', 'activitypub' ),
 			'emptyProfileError'   => __( 'Please enter a profile URL or handle.', 'activitypub' ),
 			'genericError'        => __( 'An error occurred. Please try again.', 'activitypub' ),
 			'invalidProfileError' => __( 'Please enter a valid profile URL or handle.', 'activitypub' ),

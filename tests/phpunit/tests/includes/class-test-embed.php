@@ -258,6 +258,37 @@ class Test_Embed extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A handle that the author's server supplies is shown with its leading "@", however it is written.
+	 *
+	 * @covers ::get_html_for_object
+	 */
+	public function test_get_html_for_object_shows_supplied_handle_with_at() {
+		foreach ( array( 'testauthor@example.com', '@testauthor@example.com', 'acct:testauthor@example.com' ) as $webfinger ) {
+			$filter = function () use ( $webfinger ) {
+				return array(
+					'id'        => 'https://example.com/author/3',
+					'type'      => 'Person',
+					'name'      => 'Test Author',
+					'webfinger' => $webfinger,
+				);
+			};
+			\add_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
+			$result = Embed::get_html_for_object(
+				array(
+					'id'           => 'https://example.com/post/3',
+					'content'      => 'Test content.',
+					'attributedTo' => 'https://example.com/author/3',
+				)
+			);
+
+			\remove_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
+			$this->assertStringContainsString( '>@testauthor@example.com<', $result, $webfinger );
+		}
+	}
+
+	/**
 	 * Test get_html_for_object with existing avatar URL (no author fetch needed).
 	 *
 	 * When the activity object already has an avatar URL, no author fetch should occur.
@@ -485,5 +516,236 @@ class Test_Embed extends \WP_UnitTestCase {
 
 		$this->assertStringContainsString( 'Text of the post.', $result );
 		$this->assertStringContainsString( 'https://example.com/author/types', $result );
+	}
+
+	/**
+	 * Data provider for the forms a bracket from another server arrives in.
+	 *
+	 * @return array[]
+	 */
+	public function shortcode_text_provider() {
+		return array(
+			'bracket' => array( '[activitypub_test_tag]' ),
+			'entity'  => array( '&#91;activitypub_test_tag&#93;' ),
+		);
+	}
+
+	/**
+	 * Text from other servers in the card does not run local shortcodes.
+	 *
+	 * The text stays text however often the shortcodes of the content run.
+	 *
+	 * @covers ::get_html_for_object
+	 *
+	 * @dataProvider shortcode_text_provider
+	 *
+	 * @param string $text The text from the other server.
+	 */
+	public function test_get_html_for_object_runs_no_shortcode( $text ) {
+		$runs = 0;
+		\add_shortcode(
+			'activitypub_test_tag',
+			static function () use ( &$runs ) {
+				++$runs;
+
+				return '';
+			}
+		);
+		$author = static function () use ( $text ) {
+			return array(
+				'id'   => 'https://remote.example/users/bob',
+				'name' => $text,
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $author );
+
+		$card = Embed::get_html_for_object(
+			array(
+				'id'           => 'https://remote.example/notes/1',
+				'type'         => 'Note',
+				'attributedTo' => 'https://remote.example/users/bob',
+				'name'         => $text,
+				'content'      => $text,
+				'attachment'   => array(
+					array(
+						'type' => 'Image',
+						'url'  => 'https://remote.example/a.png',
+						'name' => $text,
+					),
+				),
+			)
+		);
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $author );
+
+		// The card as the output of a shortcode, with the shortcodes of the content run twice.
+		\add_shortcode(
+			'activitypub_card_tag',
+			static function () use ( $card ) {
+				return $card;
+			}
+		);
+		$output = \do_shortcode( \do_shortcode( '[activitypub_card_tag]' ) );
+
+		\remove_shortcode( 'activitypub_test_tag' );
+		\remove_shortcode( 'activitypub_card_tag' );
+
+		$this->assertSame( 0, $runs );
+		$this->assertSame( 4, \substr_count( \html_entity_decode( $output ), '[activitypub_test_tag]' ), 'The name, the title, the content and the image description show the text.' );
+	}
+
+	/**
+	 * Data provider for the root elements the card had in released versions.
+	 *
+	 * @return array[]
+	 */
+	public function card_root_provider() {
+		return array(
+			'5.7.0 to 9.3.1' => array( '<div class="activitypub-embed u-in-reply-to h-cite">' ),
+			'since 9.4.0'    => array( '<div class="activitypub-embed">' ),
+		);
+	}
+
+	/**
+	 * A card that core stored earlier is encoded when core reads it, other embeds are left alone.
+	 *
+	 * @covers ::encode_embed_html
+	 *
+	 * @dataProvider card_root_provider
+	 *
+	 * @param string $root The root element of the card.
+	 */
+	public function test_encode_embed_html( $root ) {
+		$card  = $root . '<h2 class="p-name">[activitypub_test_tag]</h2></div>';
+		$other = '<iframe class="activitypub-embed-frame" src="https://video.example/activitypub-embed?list[]=1"></iframe>';
+
+		$this->assertSame(
+			$root . '<h2 class="p-name">&#091;activitypub_test_tag]</h2></div>',
+			\apply_filters( 'embed_oembed_html', $card, 'https://remote.example/notes/1', array(), 0 )
+		);
+		$this->assertSame( $other, \apply_filters( 'embed_oembed_html', $other, 'https://video.example/1', array(), 0 ) );
+		$this->assertFalse( Embed::encode_embed_html( false ) );
+	}
+
+	/**
+	 * Data provider for the ways an author embeds a post from another server.
+	 *
+	 * @return array[]
+	 */
+	public function embed_content_provider() {
+		$url = 'https://remote.example/notes/1';
+
+		return array(
+			'embed shortcode'     => array( "[embed]{$url}[/embed]" ),
+			'URL on its own line' => array( "Before\n\n{$url}\n\nAfter" ),
+			'Embed block'         => array( "<!-- wp:embed {\"url\":\"{$url}\"} -->\n<figure class=\"wp-block-embed\"><div class=\"wp-block-embed__wrapper\">\n{$url}\n</div></figure>\n<!-- /wp:embed -->" ),
+		);
+	}
+
+	/**
+	 * An embedded post from another server runs no shortcode, when it is fetched and when core reads it from its cache.
+	 *
+	 * @covers ::get_html_for_object
+	 * @covers ::maybe_use_activitypub_embed
+	 *
+	 * @dataProvider embed_content_provider
+	 *
+	 * @param string $content The content of the local post.
+	 */
+	public function test_embedded_post_runs_no_shortcode( $content ) {
+		$runs = 0;
+		\add_shortcode(
+			'activitypub_test_tag',
+			static function () use ( &$runs ) {
+				++$runs;
+
+				return '';
+			}
+		);
+		$remote  = static function ( $pre, $url ) {
+			if ( 'https://remote.example/users/bob' === $url ) {
+				return array(
+					'id'   => $url,
+					'type' => 'Person',
+					'name' => 'Bob [activitypub_test_tag]',
+				);
+			}
+
+			return array(
+				'id'           => 'https://remote.example/notes/1',
+				'type'         => 'Note',
+				'attributedTo' => 'https://remote.example/users/bob',
+				'name'         => 'Title [activitypub_test_tag]',
+				'content'      => 'Content [activitypub_test_tag]',
+			);
+		};
+		$post_id = self::factory()->post->create( array( 'post_content' => $content ) );
+
+		$GLOBALS['post'] = \get_post( $post_id ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		\setup_postdata( $GLOBALS['post'] );
+
+		\add_filter( 'activitypub_pre_http_get_remote_object', $remote, 10, 2 );
+		$fetched = \apply_filters( 'the_content', \get_post( $post_id )->post_content );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $remote );
+
+		// The other server is not asked again: the card comes from core's cache.
+		$cached = \apply_filters( 'the_content', \get_post( $post_id )->post_content );
+
+		\wp_reset_postdata();
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		$this->assertSame( 0, $runs );
+
+		foreach ( array( $fetched, $cached ) as $output ) {
+			$this->assertStringContainsString( 'Bob &#091;activitypub_test_tag]', $output );
+			$this->assertStringContainsString( 'Title &#091;activitypub_test_tag]', $output );
+			$this->assertStringContainsString( 'Content &#091;activitypub_test_tag]', $output );
+		}
+	}
+
+	/**
+	 * A card that core cached for a post before the update runs no shortcode when the post is shown.
+	 *
+	 * @covers ::encode_embed_html
+	 *
+	 * @dataProvider card_root_provider
+	 *
+	 * @param string $root The root element of the card.
+	 */
+	public function test_cached_card_runs_no_shortcode( $root ) {
+		$runs = 0;
+		\add_shortcode(
+			'activitypub_test_tag',
+			static function () use ( &$runs ) {
+				++$runs;
+
+				return '';
+			}
+		);
+		$post_id = self::factory()->post->create( array( 'post_content' => '[embed]https://remote.example/notes/1[/embed]' ) );
+
+		$GLOBALS['post'] = \get_post( $post_id ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		\setup_postdata( $GLOBALS['post'] );
+
+		// Core stores the card as it was returned at the time.
+		$stored = static function () use ( $root ) {
+			return $root . '<h2 class="p-name">Bob [activitypub_test_tag]</h2><p>&#91;activitypub_test_tag]</p></div>';
+		};
+		\add_filter( 'pre_oembed_result', $stored, 5 );
+		\apply_filters( 'the_content', \get_post( $post_id )->post_content );
+		\remove_filter( 'pre_oembed_result', $stored, 5 );
+
+		$cache = \implode( '', \array_merge( ...\array_values( \get_post_meta( $post_id ) ) ) );
+
+		// Now the card comes from the cache.
+		$output = \apply_filters( 'the_content', \get_post( $post_id )->post_content );
+
+		\wp_reset_postdata();
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		$this->assertStringContainsString( 'Bob [activitypub_test_tag]', $cache, 'Core cached the card with the bracket.' );
+		$this->assertSame( 0, $runs );
+		$this->assertStringContainsString( 'Bob &#091;activitypub_test_tag]', $output );
+		$this->assertStringContainsString( '<p>&#091;activitypub_test_tag]</p>', $output );
 	}
 }

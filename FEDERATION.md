@@ -38,6 +38,7 @@ The WordPress plugin largely follows ActivityPub's server-to-server specificatio
 
 ### Partially supported FEPs
 
+- [FEP-07d7: A Custom URL Scheme and Web-Based Protocol Handlers for Linking to ActivityPub Resources](https://codeberg.org/fediverse/fep/src/branch/main/fep/07d7/fep-07d7.md) (withdrawn; the site can be registered as handler of `web+activitypub:` links, an intent in the link is removed and not acted on, and the plugin does not add such links to its own pages)
 - [FEP-1b12: Group federation](https://codeberg.org/fediverse/fep/src/branch/main/fep/1b12/fep-1b12.md)
 - [FEP-2fa1: Federated Categories](https://codeberg.org/fediverse/fep/src/branch/main/fep/2fa1/fep-2fa1.md) (mapping to remote categories is not yet implemented)
 - [FEP-65ca: Common Client Configuration](https://codeberg.org/fediverse/fep/src/branch/main/fep/65ca/fep-65ca.md)
@@ -248,7 +249,7 @@ All REST API endpoints use the `activitypub/1.0` namespace.
 - `/activitypub/1.0/application` - Application actor
 - `/activitypub/1.0/application/outbox` - Application actor outbox
 - `/activitypub/1.0/collections/moderators` - Moderators collection
-- `/activitypub/1.0/interactions` - Interaction intents (see FEP-3b86)
+- `/activitypub/1.0/interactions` - Interaction intents (see FEP-3b86), also the handler of `web+activitypub:` links (see FEP-07d7)
 - `/activitypub/1.0/seek` - Seek an item in any of the plugin's collections (see Seek Item)
 - `/activitypub/1.0/proxy` - Proxy endpoint for fetching remote objects
 - `/activitypub/1.0/proxy/stream` - Proxy for remote event streams
@@ -263,6 +264,8 @@ All REST API endpoints use the `activitypub/1.0` namespace.
 **Rate limits:**
 
 Endpoints that fetch a resource the caller names, or that create something, answer a limited number of requests per minute from the same caller: `/interactions`, `/actors/{user_id}/remote-follow`, `/proxy` and the OAuth endpoints. Their answers carry the [IETF RateLimit header fields](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-ratelimit-headers) (`RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`), a refusal adds `Retry-After`, and because those numbers describe one caller the answers are not stored by shared caches. A site can change an allowance with the `activitypub_rate_limit` filter.
+
+The event streams are limited by how many an account has open at once (10 by default, the `stream` bucket of the same filter), not by requests per minute. A stream beyond that is refused with `429` and the `rate-limit-exceeded` problem type; a new attempt succeeds once another stream of the account has ended. A callback for `activitypub_rate_limit` that does not check the bucket changes this limit too.
 
 Notification mails for new followers, direct messages and mentions share one allowance per recipient address and hour (30 by default), which the same filter changes for the `mail` bucket. The mails WordPress sends about replies and reactions from the Fediverse have their own allowance, the `comment_mail` bucket. When an allowance is used up, the recipient gets one notice that further mails will not be sent until the next hour. A callback for `activitypub_rate_limit` that does not check the bucket changes these limits too.
 

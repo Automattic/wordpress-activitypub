@@ -112,6 +112,27 @@ class Test_Trait_Event_Stream extends \WP_UnitTestCase {
 			}
 
 			/**
+			 * Expose ends_event for testing.
+			 *
+			 * @param string $bytes The last bytes of the stream.
+			 * @return bool Whether they end between two events.
+			 */
+			public function test_ends_event( $bytes ) {
+				return $this->ends_event( $bytes );
+			}
+
+			/**
+			 * Expose read_response_status for testing.
+			 *
+			 * @param resource $stream  The stream.
+			 * @param int      $timeout The time the head may take.
+			 * @return int The status code.
+			 */
+			public function test_read_response_status( $stream, $timeout ) {
+				return $this->read_response_status( $stream, $timeout );
+			}
+
+			/**
 			 * Expose get_event_type_map for testing.
 			 *
 			 * @return array The event type map.
@@ -615,6 +636,197 @@ class Test_Trait_Event_Stream extends \WP_UnitTestCase {
 			$this->set_oauth_current_token( $this->mock_oauth_token( array( Scope::READ ), $this->user_id ) );
 			$this->assertTrue( $this->instance->get_stream_permissions_check( $request ), "A read token opens the $collection stream." );
 		}
+	}
+
+	/**
+	 * Test that every stream route asks for a place for an open stream.
+	 *
+	 * @covers ::get_stream_permissions_check
+	 */
+	public function test_every_stream_route_is_rate_limited() {
+		\wp_set_current_user( $this->user_id );
+		$this->set_oauth_current_token( $this->mock_oauth_token( array( Scope::READ ), $this->user_id ) );
+
+		$no_streams = function ( $limit, $bucket ) {
+			return 'stream' === $bucket ? 0 : $limit;
+		};
+		\add_filter( 'activitypub_rate_limit', $no_streams, 10, 2 );
+
+		$checked = 0;
+
+		foreach ( \rest_get_server()->get_routes() as $route => $handlers ) {
+			if ( '/stream' !== \substr( $route, -7 ) ) {
+				continue;
+			}
+
+			$request = new \WP_REST_Request( 'GET', $route );
+			$request->set_param( 'user_id', $this->user_id );
+
+			$result = \call_user_func( $handlers[0]['permission_callback'], $request );
+
+			$this->assertWPError( $result, "$route must be rate limited." );
+			$this->assertSame( 'activitypub_rate_limited', $result->get_error_code(), "$route must be rate limited." );
+			++$checked;
+		}
+
+		\remove_filter( 'activitypub_rate_limit', $no_streams, 10 );
+
+		// The outbox, the inbox and the proxy stream.
+		$this->assertGreaterThanOrEqual( 3, $checked );
+	}
+
+	/**
+	 * Test that the streams an account has open are counted, not how often one was opened.
+	 *
+	 * @covers ::get_stream_permissions_check
+	 * @covers ::claim_stream
+	 */
+	public function test_only_open_streams_are_counted() {
+		\wp_set_current_user( $this->user_id );
+		$this->set_oauth_current_token( $this->mock_oauth_token( array( Scope::READ ), $this->user_id ) );
+
+		$request = new \WP_REST_Request( 'GET', \sprintf( '/%s/actors/%d/outbox/stream', ACTIVITYPUB_REST_NAMESPACE, $this->user_id ) );
+		$request->set_param( 'user_id', $this->user_id );
+
+		// Only what the streams hook themselves runs when this test ends their requests below.
+		\remove_all_actions( 'shutdown' );
+
+		for ( $i = 1; $i <= 10; $i++ ) {
+			$this->assertTrue( $this->instance->get_stream_permissions_check( $request ), "Stream $i gets a place." );
+		}
+
+		// A place is kept a little longer than a stream runs, so one that is never given back frees itself.
+		if ( ! \wp_using_ext_object_cache() ) {
+			$kept_until = (int) \get_option( \sprintf( '_transient_timeout_activitypub_stream_%d_0', $this->user_id ) );
+			$this->assertGreaterThan( \time() + 5 * MINUTE_IN_SECONDS, $kept_until );
+			$this->assertLessThanOrEqual( \time() + 7 * MINUTE_IN_SECONDS, $kept_until );
+		}
+
+		$refused = $this->instance->get_stream_permissions_check( $request );
+		$this->assertWPError( $refused, 'The eleventh open stream is refused.' );
+		$this->assertSame( 'activitypub_rate_limited', $refused->get_error_code() );
+		$this->assertSame( 429, $refused->get_error_data()['status'] );
+		$this->assertSame( 'https://w3id.org/fep/c180#rate-limit-exceeded', $refused->get_error_data()['type'] );
+
+		// The requests end, and every stream gives its place back.
+		\do_action( 'shutdown' );
+
+		for ( $place = 0; $place < 10; $place++ ) {
+			$this->assertFalse( \get_transient( \sprintf( 'activitypub_stream_%d_%d', $this->user_id, $place ) ), "Place $place is free again." );
+		}
+
+		// A request that may not open the stream takes no place.
+		$request->set_param( 'user_id', $this->user_id + 1000 );
+		$this->assertNotTrue( $this->instance->get_stream_permissions_check( $request ) );
+		$this->assertFalse( \get_transient( \sprintf( 'activitypub_stream_%d_0', $this->user_id ) ) );
+	}
+
+	/**
+	 * Test that the end of an event is found for every line end, and only there.
+	 *
+	 * The relay keeps the last four bytes it sent, so a line end split across two chunks is
+	 * covered by the cases that start in the middle of one.
+	 *
+	 * @covers ::ends_event
+	 */
+	public function test_ends_event() {
+		$cases = array(
+			"x\n\n"    => true,
+			"\r\n\r\n" => true,
+			"x\r\r"    => true,
+			"\n\r\n"   => true,
+			"\r\n\n"   => true,
+			"dd\n"     => false,
+			"a\r\n"    => false,
+			"{}\r"     => false,
+			"\n\nev"   => false,
+			'data'     => false,
+		);
+
+		foreach ( $cases as $bytes => $expected ) {
+			$this->assertSame( $expected, $this->instance->test_ends_event( $bytes ), \wp_json_encode( $bytes ) );
+		}
+	}
+
+	/**
+	 * Get a stream that holds a response as another server sent it.
+	 *
+	 * @param string $response The bytes of the response.
+	 *
+	 * @return resource The stream, at its start.
+	 */
+	private function response_stream( $response ) {
+		// phpcs:disable WordPress.WP.AlternativeFunctions
+		$stream = \fopen( 'php://memory', 'w+' );
+		\fwrite( $stream, $response );
+		\rewind( $stream );
+		// phpcs:enable WordPress.WP.AlternativeFunctions
+
+		return $stream;
+	}
+
+	/**
+	 * Test that a complete response head gives its status and leaves the body to be relayed.
+	 *
+	 * @covers ::read_response_status
+	 */
+	public function test_read_response_status_leaves_the_body() {
+		$stream = $this->response_stream( "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: Add\ndata: {}\n\n" );
+
+		$this->assertSame( 200, $this->instance->test_read_response_status( $stream, 5 ) );
+		$this->assertSame( "event: Add\n", \fgets( $stream ), 'The body starts right after the head.' );
+
+		$this->assertSame( 404, $this->instance->test_read_response_status( $this->response_stream( "HTTP/1.1 404 Not Found\n\n" ), 5 ) );
+	}
+
+	/**
+	 * Test that a response head over 16 KB, or one that ends early, gives no status.
+	 *
+	 * @covers ::read_response_status
+	 */
+	public function test_read_response_status_rejects_an_oversized_or_cut_head() {
+		$oversized = "HTTP/1.1 200 OK\r\n" . \str_repeat( "X-Filler: 0123456789\r\n", 1000 ) . "\r\n";
+
+		$this->assertSame( 0, $this->instance->test_read_response_status( $this->response_stream( $oversized ), 5 ) );
+		$this->assertSame( 0, $this->instance->test_read_response_status( $this->response_stream( "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" ), 5 ) );
+	}
+
+	/**
+	 * Test that a response head that keeps arriving slowly is given up at the deadline.
+	 *
+	 * @covers ::read_response_status
+	 */
+	public function test_read_response_status_stops_at_the_deadline() {
+		if ( ! \function_exists( 'proc_open' ) || ! \function_exists( 'stream_socket_server' ) ) {
+			$this->markTestSkipped( 'Needs proc_open() and a local socket.' );
+		}
+
+		// phpcs:disable WordPress.WP.AlternativeFunctions, WordPress.PHP.DiscouragedPHPFunctions
+		$server  = \stream_socket_server( 'tcp://127.0.0.1:0' );
+		$address = \stream_socket_get_name( $server, false );
+
+		// A remote that sends one more byte of the head every 0.2 seconds for ten seconds.
+		$remote = \proc_open(
+			array( PHP_BINARY, '-r', \sprintf( '$c = stream_socket_client( "tcp://%s" ); fwrite( $c, "HTTP/1.1 200 OK\r\nX: " ); for ( $i = 0; $i < 50; $i++ ) { usleep( 200000 ); fwrite( $c, "x" ); }', $address ) ),
+			array(),
+			$pipes
+		);
+
+		$connection = \stream_socket_accept( $server, 5 );
+		$this->assertIsResource( $connection, 'The remote connects.' );
+
+		$start  = \microtime( true );
+		$status = $this->instance->test_read_response_status( $connection, 1 );
+
+		\proc_terminate( $remote );
+		\proc_close( $remote );
+		\fclose( $connection );
+		\fclose( $server );
+		// phpcs:enable WordPress.WP.AlternativeFunctions, WordPress.PHP.DiscouragedPHPFunctions
+
+		$this->assertSame( 0, $status );
+		// The remote keeps sending for ten seconds; the read has to end soon after its one second.
+		$this->assertLessThan( 2.5, \microtime( true ) - $start, 'The head is given up at the deadline, not when the remote stops.' );
 	}
 
 	/**

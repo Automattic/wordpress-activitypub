@@ -74,7 +74,7 @@ class Mailer {
 		$post = \get_post( $comment->comment_post_ID );
 
 		/* translators: 1: Blog name, 2: Like or Repost, 3: Post title */
-		return \sprintf( \esc_html__( '[%1$s] %2$s: %3$s', 'activitypub' ), \esc_html( \get_option( 'blogname' ) ), \esc_html( $singular ), \esc_html( $post->post_title ) );
+		return \sprintf( \__( '[%1$s] %2$s: %3$s', 'activitypub' ), self::get_blogname(), $singular, $post->post_title );
 	}
 
 	/**
@@ -223,7 +223,10 @@ class Mailer {
 
 		$actor = self::normalize_actor( $actor );
 
-		// Replace emoji in actor name and summary.
+		/* translators: 1: Blog name, 2: Follower name */
+		$subject = \sprintf( \__( '[%1$s] New Follower: %2$s', 'activitypub' ), self::get_blogname(), $actor['name'] );
+
+		// Replace emoji in actor name and summary. The subject is plain text, so it is built before.
 		if ( ! empty( $actor['name'] ) ) {
 			$actor['name'] = Emoji::replace_for_actor( $actor['name'], $actor['url'] );
 		}
@@ -258,9 +261,6 @@ class Mailer {
 				}
 			}
 		}
-
-		/* translators: 1: Blog name, 2: Follower name */
-		$subject = \sprintf( \__( '[%1$s] New Follower: %2$s', 'activitypub' ), \get_option( 'blogname' ), $actor['name'] );
 
 		\ob_start();
 		\load_template( ACTIVITYPUB_PLUGIN_DIR . 'templates/emails/new-follower.php', false, $template_args );
@@ -349,7 +349,7 @@ class Mailer {
 			);
 
 			/* translators: 1: Blog name, 2 Actor name */
-			$subject = \sprintf( \esc_html__( '[%1$s] Direct Message from: %2$s', 'activitypub' ), \esc_html( \get_option( 'blogname' ) ), \esc_html( $actor['name'] ) );
+			$subject = \sprintf( \__( '[%1$s] Direct Message from: %2$s', 'activitypub' ), self::get_blogname(), $actor['name'] );
 
 			\ob_start();
 			\load_template( ACTIVITYPUB_PLUGIN_DIR . 'templates/emails/new-dm.php', false, $template_args );
@@ -442,7 +442,7 @@ class Mailer {
 			);
 
 			/* translators: 1: Blog name, 2 Actor name */
-			$subject = \sprintf( \esc_html__( '[%1$s] Mention from: %2$s', 'activitypub' ), \esc_html( \get_option( 'blogname' ) ), \esc_html( $actor['name'] ) );
+			$subject = \sprintf( \__( '[%1$s] Mention from: %2$s', 'activitypub' ), self::get_blogname(), $actor['name'] );
 
 			\ob_start();
 			\load_template( ACTIVITYPUB_PLUGIN_DIR . 'templates/emails/new-mention.php', false, $template_args );
@@ -525,6 +525,19 @@ class Mailer {
 	}
 
 	/**
+	 * Get the site title for a subject.
+	 *
+	 * WordPress stores the title with HTML codes, and a subject is plain text.
+	 *
+	 * @since unreleased
+	 *
+	 * @return string The site title as plain text.
+	 */
+	public static function get_blogname() {
+		return \wp_specialchars_decode( \get_option( 'blogname' ), ENT_QUOTES );
+	}
+
+	/**
 	 * Get the address a recipient's mails go to.
 	 *
 	 * @since 9.5.0
@@ -560,7 +573,7 @@ class Mailer {
 		return \wp_mail(
 			$email,
 			/* translators: %s: Blog name */
-			\sprintf( \__( '[%s] Notification emails are paused', 'activitypub' ), \get_option( 'blogname' ) ),
+			\sprintf( \__( '[%s] Notification emails are paused', 'activitypub' ), self::get_blogname() ),
 			\sprintf(
 				/* translators: 1: Number of emails, 2: Time of day, 3: Dashboard URL */
 				\_n(
@@ -667,8 +680,11 @@ class Mailer {
 		$actor['url'] = object_to_uri( $actor['url'] );
 
 		if ( empty( $actor['webfinger'] ) ) {
-			$actor['webfinger'] = '@' . ( $actor['preferredUsername'] ?? $actor['name'] ) . '@' . \wp_parse_url( $actor['url'], PHP_URL_HOST );
+			$actor['webfinger'] = ( $actor['preferredUsername'] ?? $actor['name'] ) . '@' . \wp_parse_url( $actor['url'], PHP_URL_HOST );
 		}
+
+		// A server gives the address as `user@host` or `acct:user@host`, the mails show it as `@user@host`.
+		$actor['webfinger'] = '@' . Sanitize::webfinger( $actor['webfinger'] );
 
 		return $actor;
 	}

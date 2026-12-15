@@ -7,13 +7,16 @@
 
 namespace Activitypub\Integration;
 
+use Activitypub\Rest\Interaction_Controller;
+
 use function Activitypub\get_rest_url_by_path;
 
 /**
  * Progressive Web App integration.
  *
  * Adds the site to the share sheet of a device it is installed on, so a shared
- * Fediverse link opens the interaction endpoint (follow, reply).
+ * Fediverse link opens the interaction endpoint (follow, reply), and makes the
+ * installed site the handler of the Fediverse link schemes.
  *
  * @see https://wordpress.org/plugins/pwa/
  * @see https://wordpress.org/plugins/super-progressive-web-apps/
@@ -46,7 +49,34 @@ class Pwa {
 	public static function init() {
 		foreach ( self::MANIFEST_FILTERS as $filter ) {
 			\add_filter( $filter, array( self::class, 'add_share_target' ) );
+			\add_filter( $filter, array( self::class, 'add_protocol_handlers' ) );
 		}
+	}
+
+	/**
+	 * Add the interaction endpoint as handler of the Fediverse link schemes to a web app manifest.
+	 *
+	 * @since unreleased
+	 *
+	 * @param array $manifest The web app manifest.
+	 *
+	 * @return array The web app manifest.
+	 */
+	public static function add_protocol_handlers( $manifest ) {
+		if ( ! \is_array( $manifest ) ) {
+			return $manifest;
+		}
+
+		$manifest += array( 'protocol_handlers' => array() );
+
+		foreach ( Interaction_Controller::get_protocol_handlers() as $protocol => $url ) {
+			$manifest['protocol_handlers'][] = array(
+				'protocol' => $protocol,
+				'url'      => $url,
+			);
+		}
+
+		return $manifest;
 	}
 
 	/**

@@ -32,8 +32,9 @@ require __DIR__ . '/parts/header.php';
 
 <div class="embed">
 	<?php
+	// The header styles the post: some mail clients, like Gmail, ignore the styles that the embed prints with it.
 	// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-	echo Embed::get_html_for_object( $args['activity']['object'] );
+	echo Embed::get_html_for_object( $args['activity']['object'], false );
 	?>
 </div>
 

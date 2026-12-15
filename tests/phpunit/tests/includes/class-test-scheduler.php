@@ -484,6 +484,69 @@ class Test_Scheduler extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Calls recorded by record_call(), a callable that is not a registered batch callback.
+	 *
+	 * @var int
+	 */
+	public static $calls = 0;
+
+	/**
+	 * Records that it was called.
+	 */
+	public static function record_call() {
+		++self::$calls;
+	}
+
+	/**
+	 * A cron event on the generic hook only runs a registered callback, not any callable in its arguments.
+	 *
+	 * @covers ::async_batch
+	 */
+	public function test_async_batch_ignores_unregistered_callback_on_generic_hook() {
+		$this->setExpectedIncorrectUsage( 'Activitypub\Scheduler::async_batch' );
+		self::$calls = 0;
+
+		\do_action( 'activitypub_async_batch', array( self::class, 'record_call' ) );
+
+		$this->assertSame( 0, self::$calls );
+	}
+
+	/**
+	 * A callable passed as the first argument of a registered hook is data for its callback, not a callback.
+	 *
+	 * @covers ::async_batch
+	 */
+	public function test_async_batch_ignores_callable_argument_on_registered_hook() {
+		self::$calls = 0;
+
+		\do_action( 'activitypub_retry_activity', self::class . '::record_call', 1 );
+
+		$this->assertSame( 0, self::$calls );
+	}
+
+	/**
+	 * An event on the generic hook moves to the hook of its registered callback.
+	 *
+	 * @covers ::async_batch
+	 */
+	public function test_async_batch_moves_generic_hook_event_to_registered_hook() {
+		$callback = array( Migration::class, 'update_comment_counts' );
+		$key      = \md5( \serialize( $callback ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+
+		// A held lock makes the event schedule itself again.
+		Scheduler::lock( $key );
+
+		\do_action( 'activitypub_async_batch', $callback, 10, 0 );
+
+		$this->assertNotFalse( \wp_next_scheduled( 'activitypub_update_comment_counts', array( 10, 0 ) ) );
+		$this->assertFalse( \wp_next_scheduled( 'activitypub_async_batch', array( $callback, 10, 0 ) ) );
+
+		// Clean up.
+		Scheduler::unlock( $key );
+		\wp_clear_scheduled_hook( 'activitypub_update_comment_counts', array( 10, 0 ) );
+	}
+
+	/**
 	 * Test schedule_announce_activity method.
 	 *
 	 * @covers ::schedule_announce_activity

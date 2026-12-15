@@ -103,6 +103,8 @@ class Enable_Mastodon_Apps {
 		if (
 			is_user_type_disabled( 'user' ) &&
 			! is_user_type_disabled( 'blog' ) &&
+			// Only a user of the site: for an unknown one, core checks the current user on a network.
+			\get_userdata( $user_id ) &&
 			// Check if the blog user is permissible for this user.
 			\user_can( $user_id, 'activitypub' )
 		) {

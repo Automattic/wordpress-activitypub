@@ -21,6 +21,25 @@ class Embed {
 		\add_filter( 'pre_oembed_result', array( self::class, 'maybe_use_activitypub_embed' ), 10, 3 );
 		\add_filter( 'oembed_dataparse', array( self::class, 'handle_filtered_oembed_result' ), 11, 3 );
 		\add_filter( 'oembed_request_post_id', array( self::class, 'register_fallback_hook' ) );
+		\add_filter( 'embed_oembed_html', array( self::class, 'encode_embed_html' ) );
+	}
+
+	/**
+	 * Encode the shortcode brackets of a card, also of one that core reads from its cache.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string|false $html The embed HTML, also when core reads it from its cache.
+	 *
+	 * @return string|false The embed HTML, a card with `[` encoded.
+	 */
+	public static function encode_embed_html( $html ) {
+		// Every card starts with this element; before 9.4.0 it had more classes.
+		if ( ! \is_string( $html ) || false === \strpos( $html, '<div class="activitypub-embed' ) ) {
+			return $html;
+		}
+
+		return encode_shortcode_brackets( $html );
 	}
 
 	/**
@@ -88,6 +107,9 @@ class Embed {
 			$domain = \wp_parse_url( object_to_uri( $author['url'] ?? '' ) ?? '', PHP_URL_HOST );
 			// Construct webfinger-style identifier from username and domain, or fall back to the URL.
 			$webfinger = $username && $domain ? '@' . $username . '@' . $domain : $author_url;
+		} else {
+			// A server gives the address as `user@host` or `acct:user@host`, the card shows it as `@user@host`.
+			$webfinger = '@' . Sanitize::webfinger( $webfinger );
 		}
 
 		$title = $is_actor ? '' : string_or_empty( $activity_object['name'] ?? '' );
@@ -165,8 +187,8 @@ class Embed {
 			\printf( '<style>%s</style>', $css ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 		}
 
-		// A little light whitespace cleanup.
-		return \preg_replace( '/\s+/', ' ', \ob_get_clean() );
+		// A little light whitespace cleanup, and no shortcodes on any way the card takes into a post.
+		return encode_shortcode_brackets( \preg_replace( '/\s+/', ' ', \ob_get_clean() ) );
 	}
 
 	/**

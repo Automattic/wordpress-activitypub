@@ -8,6 +8,7 @@
 namespace Activitypub\Tests\Integration;
 
 use Activitypub\Integration\Pwa;
+use Activitypub\Rest\Interaction_Controller;
 
 /**
  * Test the PWA integration.
@@ -49,6 +50,35 @@ class Test_Pwa extends \WP_UnitTestCase {
 				$filter
 			);
 		}
+	}
+
+	/**
+	 * Every supported manifest gets a handler for every link scheme, next to the ones it has.
+	 *
+	 * @covers ::init
+	 * @covers ::add_protocol_handlers
+	 */
+	public function test_every_manifest_gets_the_protocol_handlers() {
+		$existing = array(
+			'protocol' => 'web+test',
+			'url'      => '/test?link=%s',
+		);
+		$expected = array( $existing );
+
+		foreach ( Interaction_Controller::get_protocol_handlers() as $protocol => $url ) {
+			$expected[] = array(
+				'protocol' => $protocol,
+				'url'      => $url,
+			);
+		}
+
+		foreach ( Pwa::MANIFEST_FILTERS as $filter ) {
+			$manifest = \apply_filters( $filter, array( 'protocol_handlers' => array( $existing ) ) );
+
+			$this->assertSame( $expected, $manifest['protocol_handlers'], $filter );
+		}
+
+		$this->assertCount( 4, Pwa::add_protocol_handlers( array() )['protocol_handlers'] );
 	}
 
 	/**

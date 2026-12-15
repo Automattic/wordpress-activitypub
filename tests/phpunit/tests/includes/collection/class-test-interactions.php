@@ -2530,6 +2530,41 @@ class Test_Interactions extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that a comment that was not received over ActivityPub is never updated.
+	 *
+	 * @covers ::update_comment
+	 */
+	public function test_update_comment_ignores_comments_that_were_not_received() {
+		// Stored the way the Mastodon importer stores a self-reply: a comment of a local user with the ID it had on the other server.
+		$comment_id = self::factory()->comment->create(
+			array(
+				'comment_post_ID' => self::$post_id,
+				'comment_author'  => 'Local Author',
+				'comment_content' => 'Original content',
+				'user_id'         => self::$user_id,
+			)
+		);
+		\add_comment_meta( $comment_id, 'source_id', 'https://old.example/users/author/statuses/1' );
+
+		$result = Interactions::update_comment(
+			array(
+				'actor'  => 'https://old.example/users/other',
+				'id'     => 'https://old.example/activities/edit',
+				'object' => array(
+					'id'        => 'https://old.example/users/author/statuses/1',
+					'content'   => 'Edited content',
+					'inReplyTo' => self::$post_permalink,
+				),
+			)
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_update_forbidden', $result->get_error_code() );
+		$this->assertSame( 'Original content', \get_comment( $comment_id )->comment_content );
+		$this->assertSame( 'Local Author', \get_comment( $comment_id )->comment_author );
+	}
+
+	/**
 	 * Test that a comment without a recorded owner is only updated through its exact ID.
 	 *
 	 * @covers ::update_comment

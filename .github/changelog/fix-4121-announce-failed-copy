@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+A failed copy is now announced to screen readers, and the text is selected so it can be copied by hand.

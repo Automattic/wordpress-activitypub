@@ -280,6 +280,22 @@ class Dispatcher {
 			return array();
 		}
 
+		/**
+		 * Filters the inboxes an Activity is about to be sent to.
+		 *
+		 * Runs for every delivery: the first one, each batch of followers and each retry. Return an
+		 * empty array to stop the Activity, for example when the site is no longer public. The
+		 * actions for a finished batch still get the list as it was before this filter.
+		 *
+		 * @since unreleased
+		 *
+		 * @param string[] $inboxes        The inboxes to send to.
+		 * @param Activity $activity       The Activity.
+		 * @param int      $outbox_item_id The Outbox item ID.
+		 */
+		$inboxes = \apply_filters( 'activitypub_delivery_inboxes', $inboxes, $activity, $outbox_item_id );
+		$inboxes = \is_array( $inboxes ) ? $inboxes : array();
+
 		$json = $activity->to_json();
 
 		$retries = array();

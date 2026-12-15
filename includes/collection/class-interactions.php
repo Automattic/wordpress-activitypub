@@ -165,6 +165,18 @@ class Interactions {
 		}
 
 		/*
+		 * A comment that was not received over ActivityPub, such as an imported one, belongs to
+		 * this site and is never updated. Returns a WP_Error, not false, so the Update handler
+		 * does not fall back to Create.
+		 */
+		if ( ! Comment::was_received( $comment ) ) {
+			return new \WP_Error(
+				'activitypub_update_forbidden',
+				\__( 'The target comment was not received over ActivityPub.', 'activitypub' )
+			);
+		}
+
+		/*
 		 * Only the comment's author may update it. The comment maps to the remote actor that
 		 * created it via _activitypub_remote_actor_id; that actor post's guid is the
 		 * (signature-bound) actor URI. The Update's actor must match it, otherwise a remote

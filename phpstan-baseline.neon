@@ -115,13 +115,13 @@ parameters:
 			path: includes/class-comment.php
 
 		-
-			message: '#^@param int \$actor_id does not accept actual type of parameter\: ''''\|numeric\-string\.$#'
+			message: '#^@param int \$actor_id does not accept actual type of parameter\: ''''\|decimal\-int\-string\.$#'
 			identifier: parameter.phpDocType
 			count: 4
 			path: includes/class-dispatcher.php
 
 		-
-			message: '#^@param int \$user_id does not accept actual type of parameter\: ''''\|numeric\-string\.$#'
+			message: '#^@param int \$user_id does not accept actual type of parameter\: ''''\|decimal\-int\-string\.$#'
 			identifier: parameter.phpDocType
 			count: 1
 			path: includes/class-dispatcher.php
@@ -129,6 +129,30 @@ parameters:
 		-
 			message: '#^Expected 1 @param tags, found 4\.$#'
 			identifier: paramTag.count
+			count: 1
+			path: includes/class-migration.php
+
+		-
+			message: '#^Function do_action invoked with unpacked array with possibly string key, but it''s not allowed because of @no\-named\-arguments\.$#'
+			identifier: argument.named
+			count: 1
+			path: includes/class-migration.php
+
+		-
+			message: '#^Parameter \#1 \$user_id of function get_user_meta expects int, string given\.$#'
+			identifier: argument.type
+			count: 1
+			path: includes/class-migration.php
+
+		-
+			message: '#^Parameter \#1 \$user_id of function update_user_option expects int, string given\.$#'
+			identifier: argument.type
+			count: 3
+			path: includes/class-migration.php
+
+		-
+			message: '#^Parameter \#1 \$user_id of static method Activitypub\\Collection\\Followers\:\:add\(\) expects int, string given\.$#'
+			identifier: argument.type
 			count: 1
 			path: includes/class-migration.php
 
@@ -151,13 +175,13 @@ parameters:
 			path: includes/class-options.php
 
 		-
-			message: '#^Parameter \#2 \$args of function register_post_type expects array\{label\?\: string, labels\?\: array\<string\>, description\?\: string, public\?\: bool, hierarchical\?\: bool, exclude_from_search\?\: bool, publicly_queryable\?\: bool, show_ui\?\: bool, \.\.\.\}, array\{labels\: array\{name\: string, singular_name\: string\}, map_meta_cap\: true, public\: false, capabilities\: array\{create_posts\: false\}, show_in_rest\: true, rest_controller_class\: ''Activitypub\\\\Rest\\\\Remote_Posts_Controller'', rewrite\: false, query_var\: false, \.\.\.\} given\.$#'
+			message: '#^Parameter \#2 \$args of function register_post_type expects array\{label\?\: string, labels\?\: array\<string\>, description\?\: string, public\?\: bool, hierarchical\?\: bool, exclude_from_search\?\: bool, publicly_queryable\?\: bool, randomable\?\: bool, \.\.\.\}, array\{labels\: array\{name\: string, singular_name\: string\}, map_meta_cap\: true, public\: false, capabilities\: array\{create_posts\: false\}, show_in_rest\: true, rest_controller_class\: ''Activitypub\\\\Rest\\\\Remote_Posts_Controller'', rewrite\: false, query_var\: false, \.\.\.\} given\.$#'
 			identifier: argument.type
 			count: 1
 			path: includes/class-post-types.php
 
 		-
-			message: '#^Parameter \#2 \$args of function register_post_type expects array\{label\?\: string, labels\?\: array\<string\>, description\?\: string, public\?\: bool, hierarchical\?\: bool, exclude_from_search\?\: bool, publicly_queryable\?\: bool, show_ui\?\: bool, \.\.\.\}, array\{labels\: array\{name\: string, singular_name\: string\}, public\: false, capabilities\: array\{create_posts\: false\}, show_in_rest\: true, rest_controller_class\: ''Activitypub\\\\Rest\\\\Remote_Actors_Controller'', hierarchical\: false, rewrite\: false, query_var\: false, \.\.\.\} given\.$#'
+			message: '#^Parameter \#2 \$args of function register_post_type expects array\{label\?\: string, labels\?\: array\<string\>, description\?\: string, public\?\: bool, hierarchical\?\: bool, exclude_from_search\?\: bool, publicly_queryable\?\: bool, randomable\?\: bool, \.\.\.\}, array\{labels\: array\{name\: string, singular_name\: string\}, public\: false, capabilities\: array\{create_posts\: false\}, show_in_rest\: true, rest_controller_class\: ''Activitypub\\\\Rest\\\\Remote_Actors_Controller'', hierarchical\: false, rewrite\: false, query_var\: false, \.\.\.\} given\.$#'
 			identifier: argument.type
 			count: 1
 			path: includes/class-post-types.php
@@ -385,7 +409,7 @@ parameters:
 			path: includes/oauth/class-token.php
 
 		-
-			message: '#^Call to function is_wp_error\(\) with array\{.+\} will always evaluate to false\.$#'
+			message: '#^Call to function is_wp_error\(\) with array\{''@context''\: mixed, id\: mixed, type\: ''OrderedCollection'', totalItems\: int\<0, max\>, orderedItems\: mixed\} will always evaluate to false\.$#'
 			identifier: function.impossibleType
 			count: 1
 			path: includes/rest/class-moderators-controller.php
@@ -407,6 +431,18 @@ parameters:
 			identifier: method.childReturnType
 			count: 1
 			path: includes/rest/class-outbox-controller.php
+
+		-
+			message: '#^Parameter \#1 \$single of function _n expects literal\-string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: includes/rest/class-post-controller.php
+
+		-
+			message: '#^Parameter \#2 \$plural of function _n expects literal\-string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: includes/rest/class-post-controller.php
 
 		-
 			message: '#^Method Activitypub\\Rest\\OAuth\\Token_Controller\:\:handle_authorization_code_grant\(\) never returns WP_Error so it can be removed from the return type\.$#'
@@ -545,3 +581,9 @@ parameters:
 			identifier: return.void
 			count: 1
 			path: integration/class-multisite-language-switcher.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(decimal\-int\-string\)\: mixed\)\|null, array\{''Activitypub\\\\Webfinger'', ''get_user_resource''\} given\.$#'
+			identifier: argument.type
+			count: 1
+			path: integration/class-nodeinfo.php

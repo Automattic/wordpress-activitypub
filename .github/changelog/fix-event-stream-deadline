@@ -1,0 +1,4 @@
+Significance: patch
+Type: security
+
+An account can now have a limited number of live update streams open at a time, and a stream relayed from another server has a time limit for its start.
