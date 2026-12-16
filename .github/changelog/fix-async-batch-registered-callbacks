@@ -1,4 +1,0 @@
-Significance: patch
-Type: security
-
-Background batch jobs now only run registered tasks.

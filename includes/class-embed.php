@@ -27,7 +27,7 @@ class Embed {
 	/**
 	 * Encode the shortcode brackets of a card, also of one that core reads from its cache.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param string|false $html The embed HTML, also when core reads it from its cache.
 	 *

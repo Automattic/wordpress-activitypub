@@ -94,7 +94,7 @@ class Post_Types {
 	 * spelling depends on the request and on the WordPress version, so each row would end up in
 	 * one of several forms.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param array $data                The slashed post data that will be stored.
 	 * @param array $postarr             The sanitized post data.
@@ -122,7 +122,7 @@ class Post_Types {
 	 * New posts are stored encoded by {@see Sanitize::content()}, posts stored before that are not.
 	 * Every shortcode runs through this filter, `[embed]` too.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param false|string $output The output to short-circuit with, false to run the shortcode.
 	 * @param string       $tag    The shortcode name.

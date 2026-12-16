@@ -139,7 +139,7 @@ class Server {
 	 * dispatch further requests as the same user, for embedded links (`_embed`) or in a batch.
 	 * Core runs this filter for each of them.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param mixed            $result  Response to replace the requested version with.
 	 * @param \WP_REST_Server  $server  Server instance.

@@ -287,7 +287,7 @@ class Dispatcher {
 		 * empty array to stop the Activity, for example when the site is no longer public. The
 		 * actions for a finished batch still get the list as it was before this filter.
 		 *
-		 * @since unreleased
+		 * @since 9.6.0
 		 *
 		 * @param string[] $inboxes        The inboxes to send to.
 		 * @param Activity $activity       The Activity.

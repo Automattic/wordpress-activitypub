@@ -1,4 +1,0 @@
-Significance: patch
-Type: security
-
-Boosted activities from other servers are now only processed for posts, edits, deletions and votes.

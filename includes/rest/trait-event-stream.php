@@ -100,7 +100,7 @@ trait Event_Stream {
 	 * ended. The count is not atomic, like every allowance here: two streams opened at the same
 	 * moment can both get the last place.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @return true|\WP_Error True when the caller has a place left, WP_Error otherwise.
 	 */
@@ -434,7 +434,7 @@ trait Event_Stream {
 	 *
 	 * An event ends with an empty line, whichever of the three line ends the remote uses.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param string $bytes The last bytes of the stream; four are enough.
 	 *
@@ -450,7 +450,7 @@ trait Event_Stream {
 	 * The whole head has to arrive within the given time and stay below 16 KB. It is read byte by
 	 * byte, so the time is checked for all of it and no byte of the body is taken from the caller.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param resource $stream  The stream the request was sent on.
 	 * @param int      $timeout How many seconds the whole head may take.

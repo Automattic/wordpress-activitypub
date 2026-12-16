@@ -262,11 +262,11 @@ class Migration {
 			\delete_post_meta_by_key( '_activitypub_acct' );
 		}
 
-		if ( \version_compare( $version_from_db, 'unreleased', '<' ) ) {
+		if ( \version_compare( $version_from_db, '9.6.0', '<' ) ) {
 			self::migrate_feature_stamp_keys();
 		}
 
-		if ( \version_compare( $version_from_db, 'unreleased', '<' ) && ! \wp_next_scheduled( 'activitypub_delete_unused_statistics' ) ) {
+		if ( \version_compare( $version_from_db, '9.6.0', '<' ) && ! \wp_next_scheduled( 'activitypub_delete_unused_statistics' ) ) {
 			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, 'activitypub_delete_unused_statistics' );
 		}
 
@@ -1445,7 +1445,7 @@ class Migration {
 	 * gave, so it could store one option per month for years without any ActivityPub data. A month
 	 * without activity was stored too, and is no longer.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param int $batch_size Optional. The number of options to check per run. Default 100.
 	 * @param int $last_id    Optional. The ID of the last option the run before checked. Default 0.
@@ -1639,7 +1639,7 @@ class Migration {
 	 * sites and a stamp does not name the site it was issued on, so the stamps are deleted and
 	 * have to be requested again.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @return void
 	 */

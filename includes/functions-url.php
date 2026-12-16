@@ -269,7 +269,7 @@ function is_local_host( $host ) {
  * reach the server in another form than written (dot segments, doubled slashes, encoded ASCII)
  * is not looked up and stays local. Two separate installs on one host cannot be told apart.
  *
- * @since unreleased
+ * @since 9.6.0
  *
  * @param string $url The URL.
  *
