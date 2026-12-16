@@ -5,16 +5,11 @@ import { select, useDispatch } from '@wordpress/data';
 import apiFetch from '@wordpress/api-fetch';
 import { addQueryArgs } from '@wordpress/url';
 import { createBlock, parse } from '@wordpress/blocks';
-// eslint-disable-next-line import/no-extraneous-dependencies
-import { speak } from '@wordpress/a11y';
-import { __ } from '@wordpress/i18n';
-import { isSafeUrl } from './safe-url';
 
 /**
  * Whether the id of the object a URL answered with is on another host than the URL.
  *
- * A leading `www.` is not another host: a site that answers on both is one server. The id comes
- * from another server and becomes the link of the block, so only a plain `http(s)` URL counts.
+ * A leading `www.` is not another host: a site that answers on both is one server.
  *
  * @param {string|undefined} id  The id of the object, if the check returned one.
  * @param {string}           url The URL that was checked.
@@ -25,9 +20,7 @@ export function isOnAnotherHost( id, url ) {
 	const host = ( value ) => new URL( value ).host.replace( /^www\./, '' );
 
 	try {
-		const { username, password } = new URL( id );
-
-		return isSafeUrl( id ) && ! username && ! password && host( id ) !== host( url );
+		return host( id ) !== host( url );
 	} catch ( error ) {
 		return false;
 	}
@@ -138,14 +131,11 @@ export function useEmbedUrl( { url, clientId, embedPost, setAttributes, onChecke
 				 * is answered by the post on its own server. The block points at that post, so the reply
 				 * or quote reaches it; the check runs again for the new URL. This is not an edit of the
 				 * author, so it is no undo step: undo would bring the link back and the check would
-				 * replace it again, which leaves no way past it. The running check is handed over to the
-				 * new URL, so the block keeps saying that it is checking until that answer is in.
+				 * replace it again, which leaves no way past it.
 				 */
 				if ( isOnAnotherHost( response?.activitypub_id, urlToCheck ) && ! isSavedUrl( urlToCheck ) ) {
-					checkedUrlRef.current = response.activitypub_id;
 					__unstableMarkNextChangeAsNotPersistent?.();
 					setAttributes( { url: response.activitypub_id } );
-					speak( __( 'The link now points to the original post.', 'activitypub' ) );
 					return;
 				}
 

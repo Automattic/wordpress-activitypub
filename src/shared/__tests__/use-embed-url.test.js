@@ -10,7 +10,6 @@ import { isOnAnotherHost, isSavedUrl } from '../use-embed-url';
 jest.mock( '@wordpress/block-editor', () => ( {} ) );
 jest.mock( '@wordpress/compose', () => ( {} ) );
 jest.mock( '@wordpress/api-fetch', () => jest.fn() );
-jest.mock( '@wordpress/a11y', () => ( { speak: jest.fn() } ), { virtual: true } );
 jest.mock( '@wordpress/data', () => ( { select: jest.fn(), useDispatch: jest.fn() } ) );
 jest.mock( '@wordpress/blocks', () => ( { createBlock: jest.fn(), parse: jest.fn() } ) );
 
@@ -30,10 +29,6 @@ describe( 'isOnAnotherHost', () => {
 		[ 'an id without the www of the link', 'https://site.example/?p=123', 'https://www.site.example/hello-world/' ],
 		[ 'an id with the www the link lacks', 'https://www.site.example/?p=123', 'https://site.example/hello-world/' ],
 		[ 'a host in another case', 'https://A.EXAMPLE/users/user/statuses/1', link ],
-		[ 'an id with a username', 'https://b.example@c.example/x', link ],
-		[ 'an id with a username and password', 'https://user:pass@b.example/x', link ],
-		[ 'an id that is not http(s)', 'ftp://b.example/x', link ],
-		[ 'a javascript id', 'javascript:alert(1)', link ],
 		[ 'an id that is no URL', 'not a url', link ],
 		[ 'an empty id', '', link ],
 		[ 'no id', undefined, link ],
