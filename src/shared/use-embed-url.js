@@ -1,10 +1,48 @@
 import { useInnerBlocksProps } from '@wordpress/block-editor';
 import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { useDebounce } from '@wordpress/compose';
-import { useDispatch } from '@wordpress/data';
+import { select, useDispatch } from '@wordpress/data';
 import apiFetch from '@wordpress/api-fetch';
 import { addQueryArgs } from '@wordpress/url';
-import { createBlock } from '@wordpress/blocks';
+import { createBlock, parse } from '@wordpress/blocks';
+
+/**
+ * Whether the id of the object a URL answered with is on another host than the URL.
+ *
+ * A leading `www.` is not another host: a site that answers on both is one server.
+ *
+ * @param {string|undefined} id  The id of the object, if the check returned one.
+ * @param {string}           url The URL that was checked.
+ *
+ * @return {boolean} True if the id is a URL on another host.
+ */
+function isOnAnotherHost( id, url ) {
+	const host = ( value ) => new URL( value ).host.replace( /^www\./, '' );
+
+	try {
+		return host( id ) !== host( url );
+	} catch ( error ) {
+		return false;
+	}
+}
+
+/**
+ * Whether a block of the saved post points at the URL.
+ *
+ * A saved link is what the post was published with, so opening the post does not change it.
+ *
+ * @param {string} url The URL that was checked.
+ *
+ * @return {boolean} True if the URL is saved with the post.
+ */
+function isSavedUrl( url ) {
+	// The blocks are insertable in editors that do not register `core/editor`, the widget screen for one.
+	const content = select( 'core/editor' )?.getCurrentPostAttribute?.( 'content' );
+	const hasUrl = ( blocks ) =>
+		blocks.some( ( block ) => block.attributes?.url === url || hasUrl( block.innerBlocks ) );
+
+	return !! content && hasUrl( parse( content ) );
+}
 
 /**
  * Shared editor behaviour of the blocks that point at a Fediverse post.
@@ -32,7 +70,8 @@ export function useEmbedUrl( { url, clientId, embedPost, setAttributes, onChecke
 	const urlInputRef = useRef();
 	// The URL the running check belongs to: a slower answer for an older one must not land.
 	const checkedUrlRef = useRef();
-	const { insertAfterBlock, removeBlock, replaceInnerBlocks } = useDispatch( 'core/block-editor' );
+	const { insertAfterBlock, removeBlock, replaceInnerBlocks, __unstableMarkNextChangeAsNotPersistent } =
+		useDispatch( 'core/block-editor' );
 
 	// Show the embed whether or not the block is selected.
 	const showEmbed = embedPost && ! isCheckingEmbed && isValidEmbed;
@@ -82,6 +121,19 @@ export function useEmbedUrl( { url, clientId, embedPost, setAttributes, onChecke
 					return;
 				}
 
+				/*
+				 * A link to a post as another server shows it, like `https://a.example/@user@b.example/1`,
+				 * is answered by the post on its own server. The block points at that post, so the reply
+				 * or quote reaches it; the check runs again for the new URL. This is not an edit of the
+				 * author, so it is no undo step: undo would bring the link back and the check would
+				 * replace it again, which leaves no way past it.
+				 */
+				if ( isOnAnotherHost( response?.activitypub_id, urlToCheck ) && ! isSavedUrl( urlToCheck ) ) {
+					__unstableMarkNextChangeAsNotPersistent();
+					setAttributes( { url: response.activitypub_id } );
+					return;
+				}
+
 				if ( response?.provider_name ) {
 					// Embedding is turned on for us, the URL answered as an ActivityPub object.
 					setAttributes( { embedPost: true, isValidActivityPub: true } );
@@ -106,7 +158,7 @@ export function useEmbedUrl( { url, clientId, embedPost, setAttributes, onChecke
 				}
 			}
 		},
-		[ setAttributes, onChecked ]
+		[ setAttributes, onChecked, __unstableMarkNextChangeAsNotPersistent ]
 	);
 
 	// Debounce the check so typing does not fire a request per keystroke.
