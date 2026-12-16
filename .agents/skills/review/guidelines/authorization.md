@@ -33,6 +33,6 @@ Files: `includes/wp-admin/`, `includes/rest/`.
 - Admin pages check `manage_options` or the fitting capability.
 - Per-user settings (like the profile ActivityPub toggle) check that it is the right user.
 - Every form submission has a nonce check. Each `phpcs:ignore WordPress.Security.NonceVerification` explains why it is safe.
-- A post type only the plugin writes uses `Post_Types::LOCKED_CAPABILITIES` with `map_meta_cap`, so nobody can create, edit, publish or delete its posts through XML-RPC, REST or the admin. A new `ap_*` post type is locked or listed as editable with its reason in `test_internal_post_types_are_locked()`. `ap_post` and `ap_actor` are still editable, because the admin app reads them with `context=edit`.
+- Read the "only the plugin writes the data it keeps for itself" pitfall in `AGENTS.md`. A change that registers a post type or taxonomy, changes a `capabilities` array, or reads one of the plugin's post types, their comments or their terms in `src/app` is checked against it.
 - Content that is delivered without a signature (a local inbox) is checked against an identity recorded when the row was written, not against what the row says now.
 - A gate fed by `rawurldecode()`/`urldecode()` sees a value REST has usually decoded once already. Check what the second decode lets in: `*`, `_`, the empty string, characters a later sanitizer strips, encoded spellings of a stored identifier (see "Canonicalization" in `signatures.md`).

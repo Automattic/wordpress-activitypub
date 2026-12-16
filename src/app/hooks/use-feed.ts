@@ -9,6 +9,8 @@ import { useEntityRecords } from '@wordpress/core-data';
 import type { FeedPost } from '../types';
 
 export interface FeedQuery extends Record< string, unknown > {
+	// core-data asks in the edit context by default, which only returns what the user may edit.
+	context: 'view';
 	per_page: number;
 	page: number;
 	orderby: string;

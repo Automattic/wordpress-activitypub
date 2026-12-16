@@ -40,6 +40,8 @@ export function useFollowers( {
 	const enabled: boolean = userId !== null && userId !== undefined;
 
 	interface QueryArgs extends Record< string, unknown > {
+		// core-data asks in the edit context by default, and nobody may edit a cached actor.
+		context: 'view';
 		per_page: number;
 		page: number;
 		orderby: string;
@@ -51,6 +53,7 @@ export function useFollowers( {
 
 	const queryArgs: QueryArgs = useMemo( (): QueryArgs => {
 		const args: QueryArgs = {
+			context: 'view',
 			per_page: perPage,
 			page,
 			orderby: orderBy,

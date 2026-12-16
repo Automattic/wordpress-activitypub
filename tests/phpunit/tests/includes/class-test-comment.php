@@ -3467,4 +3467,29 @@ class Test_Comment extends \WP_UnitTestCase {
 
 		$this->assertSame( $other_id, Comment::url_to_commentid( $requested ) );
 	}
+
+	/**
+	 * A moderator may edit a reply to a cached post, although nobody may edit the post itself.
+	 *
+	 * Core derives `edit_comment` from `edit_post` of the post the comment belongs to.
+	 *
+	 * @covers ::map_meta_cap
+	 */
+	public function test_moderator_edits_a_reply_to_a_cached_post() {
+		$post_id    = \wp_insert_post(
+			array(
+				'post_type'   => 'ap_post',
+				'post_status' => 'publish',
+				'post_title'  => 'cached',
+			)
+		);
+		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => $post_id ) );
+
+		\wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertFalse( \current_user_can( 'edit_post', $post_id ) );
+		$this->assertTrue( \current_user_can( 'edit_comment', $comment_id ) );
+
+		\wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$this->assertFalse( \current_user_can( 'edit_comment', $comment_id ) );
+	}
 }

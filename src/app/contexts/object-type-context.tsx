@@ -35,8 +35,12 @@ export function ObjectTypeProvider( { children }: ObjectTypeProviderProps ): Rea
 	const { terms, isResolving } = useSelect( ( select ): { terms: Term[] | null; isResolving: boolean } => {
 		const store = select( coreDataStore ) as unknown as CoreDataStoreSelectors;
 		return {
-			terms: store.getEntityRecords( 'taxonomy', 'ap_object_type', { per_page: -1 } ),
-			isResolving: store.isResolving( 'getEntityRecords', [ 'taxonomy', 'ap_object_type', { per_page: -1 } ] ),
+			terms: store.getEntityRecords( 'taxonomy', 'ap_object_type', { context: 'view', per_page: -1 } ),
+			isResolving: store.isResolving( 'getEntityRecords', [
+				'taxonomy',
+				'ap_object_type',
+				{ context: 'view', per_page: -1 },
+			] ),
 		};
 	}, [] );
 

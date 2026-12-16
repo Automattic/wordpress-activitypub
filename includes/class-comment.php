@@ -131,6 +131,12 @@ class Comment {
 	 * @return array Modified array of capabilities.
 	 */
 	public static function map_meta_cap( $caps, $cap, $user_id, $args ) {
+		// Nobody may edit a cached post, and core asks for that right to edit a reply to it. A moderator may edit the reply instead.
+		$comment = 'edit_comment' === $cap && isset( $args[0] ) ? \get_comment( $args[0] ) : null;
+		if ( $comment && (int) $comment->comment_post_ID && is_ap_post( (int) $comment->comment_post_ID ) ) {
+			$caps = array( 'moderate_comments' );
+		}
+
 		if ( 'edit_comment' === $cap && self::was_received( $args[0] ) ) {
 			if ( ! \is_admin() || ( isset( $GLOBALS['current_screen'] ) && 'comment' === $GLOBALS['current_screen']->id ) ) {
 				$caps[] = 'do_not_allow';
