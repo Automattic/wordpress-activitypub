@@ -140,7 +140,11 @@ class Test_Followers extends \WP_UnitTestCase {
 		$actor   = $this->actor_for_uri( $uri );
 		$post_id = Remote_Actors::create( $actor );
 		\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, '1' );
-		Remote_Actors::update( $post_id, $actor );
+		$this->with_rewritten_guid(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
 
 		$found = Followers::get_by_uri( 1, $uri );
 		$this->assertInstanceOf( 'WP_Post', $found );

@@ -602,7 +602,11 @@ class Test_Following extends \WP_UnitTestCase {
 		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
 
 		$post_id = Remote_Actors::create( $this->actor_for_uri( $uri ) );
-		Remote_Actors::update( $post_id, $this->actor_for_uri( $uri ) );
+		$this->with_rewritten_guid(
+			function () use ( $post_id, $uri ) {
+				Remote_Actors::update( $post_id, $this->actor_for_uri( $uri ) );
+			}
+		);
 
 		$outbox_id = Following::follow( $post_id, $user_id );
 		$this->assertIsInt( $outbox_id );
@@ -650,7 +654,11 @@ class Test_Following extends \WP_UnitTestCase {
 		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
 
 		$post_id = Remote_Actors::create( $this->actor_for_uri( $uri ) );
-		Remote_Actors::update( $post_id, $this->actor_for_uri( $uri ) );
+		$this->with_rewritten_guid(
+			function () use ( $post_id, $uri ) {
+				Remote_Actors::update( $post_id, $this->actor_for_uri( $uri ) );
+			}
+		);
 		\add_post_meta( $post_id, Following::PENDING_META_KEY, (string) $user_id );
 
 		$old_follow = self::factory()->post->create(

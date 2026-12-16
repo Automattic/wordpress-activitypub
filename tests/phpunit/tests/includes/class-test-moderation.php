@@ -17,6 +17,7 @@ use Activitypub\Moderation;
  * @coversDefaultClass \Activitypub\Moderation
  */
 class Test_Moderation extends \WP_UnitTestCase {
+	use Uri_Test_Cases;
 
 	/**
 	 * Test user ID for testing.
@@ -1459,7 +1460,11 @@ class Test_Moderation extends \WP_UnitTestCase {
 		$post_id = Remote_Actors::create( $actor );
 
 		Moderation::add_user_block( $user_id, Moderation::TYPE_ACTOR, $uri );
-		Remote_Actors::update( $post_id, $actor );
+		$this->with_rewritten_guid(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
 
 		$this->assertTrue( Moderation::is_actor_blocked( $uri, $user_id ) );
 		$this->assertContains( $uri, Moderation::get_user_blocks( $user_id )['actors'] );

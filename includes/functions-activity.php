@@ -349,10 +349,11 @@ function get_id_hash( $id ) {
 /**
  * Get every spelling an ID can be stored in.
  *
- * On insert, core's `pre_post_guid` filters store `&` as `&amp;` in a `guid`. On every
- * `wp_update_post()`, core writes the stored `guid` back in its `esc_url()` form (`&#038;`, `&#039;`).
- * In wp-admin, core also runs `wp_kses_data()` on that form, which since WordPress 7.2 parses with
- * the HTML API and writes `&#38;` and `&#39;` instead. Meta values and rows written directly keep
+ * On insert, core's `pre_post_guid` filters store `&` as `&amp;` in a `guid`. An update keeps that
+ * spelling, see {@see Post_Types::keep_guid()}. Rows updated before that were rewritten by core:
+ * every `wp_update_post()` wrote the stored `guid` back in its `esc_url()` form (`&#038;`, `&#039;`).
+ * In wp-admin, core also ran `wp_kses_data()` on that form, which since WordPress 7.2 parses with
+ * the HTML API and wrote `&#38;` and `&#39;` instead. Meta values and rows written directly keep
  * the raw ID. So a lookup by a stored ID matches all four. They are the same for an ID without `&` or `'`.
  *
  * @since 9.4.4
