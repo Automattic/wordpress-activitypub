@@ -613,6 +613,33 @@ class Test_Following extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The Follow carries the actor's ID when the actor was last updated in wp-admin.
+	 *
+	 * @covers ::follow
+	 */
+	public function test_follow_sends_unescaped_actor_id_after_update_in_admin() {
+		$uri     = "https://example.com/uri-test/o'brien?a=1&b=2";
+		$user_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+
+		$actor   = $this->actor_for_uri( $uri );
+		$post_id = Remote_Actors::create( $actor );
+		$this->with_admin_guid_filters(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
+
+		$outbox_id = Following::follow( $post_id, $user_id );
+		$this->assertIsInt( $outbox_id );
+
+		$activity = \json_decode( \get_post_field( 'post_content', $outbox_id ), true );
+		$this->assertSame( $uri, $activity['object'] );
+		$this->assertSame( $uri, \get_post_meta( $outbox_id, '_activitypub_object_id', true ) );
+		$this->assertSame( $outbox_id, Following::follow( $post_id, $user_id ), 'Following again must find the existing Follow.' );
+	}
+
+	/**
 	 * A Follow sent before the ID was unescaped, with the escaped guid as object, is still found.
 	 *
 	 * @covers ::follow

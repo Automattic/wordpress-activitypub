@@ -87,6 +87,29 @@ trait Uri_Test_Cases {
 	}
 
 	/**
+	 * Run a callback with the `post_guid` display filters that WordPress adds in wp-admin.
+	 *
+	 * In wp-admin, including `admin-ajax.php`, default-filters.php also runs `wp_strip_all_tags()`
+	 * and `wp_kses_data()` on `post_guid`, and every `wp_update_post()` writes the guid back through
+	 * them. The tests run outside wp-admin, so these filters are not registered by default.
+	 *
+	 * @param callable $callback The code to run as if in wp-admin.
+	 *
+	 * @return mixed What the callback returns.
+	 */
+	protected function with_admin_guid_filters( $callback ) {
+		\add_filter( 'post_guid', 'wp_strip_all_tags' );
+		\add_filter( 'post_guid', 'wp_kses_data' );
+
+		try {
+			return $callback();
+		} finally {
+			\remove_filter( 'post_guid', 'wp_strip_all_tags' );
+			\remove_filter( 'post_guid', 'wp_kses_data' );
+		}
+	}
+
+	/**
 	 * Build an actor fixture with the supplied identifier.
 	 *
 	 * @param string $uri Actor ID.

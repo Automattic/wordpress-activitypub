@@ -70,6 +70,24 @@ class Test_Inbox extends \WP_UnitTestCase {
 		$found = Inbox::get_by_guid( $activity_id );
 		$this->assertInstanceOf( 'WP_Post', $found, 'The inbox item must still be found after an update.' );
 		$this->assertSame( $inbox_id, $found->ID );
+
+		// An update in wp-admin also runs it through wp_kses_data().
+		$this->with_admin_guid_filters(
+			static function () use ( $inbox_id ) {
+				\wp_update_post(
+					array(
+						'ID'         => $inbox_id,
+						'post_title' => 'Updated in wp-admin',
+					)
+				);
+			}
+		);
+		$found = Inbox::get_by_guid( $activity_id );
+		$this->assertInstanceOf( 'WP_Post', $found, 'The inbox item must still be found after an update in wp-admin.' );
+		$this->assertSame( $inbox_id, $found->ID );
+		$primary = Inbox::deduplicate( $activity_id );
+		$this->assertInstanceOf( 'WP_Post', $primary, 'Deduplication must find the item after an update in wp-admin.' );
+		$this->assertSame( $inbox_id, $primary->ID );
 	}
 
 	/**

@@ -149,6 +149,29 @@ class Test_Followers extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A follower is still found after its actor was updated in wp-admin, which also runs the guid through `wp_kses_data()`.
+	 *
+	 * @covers ::get_by_uri
+	 * @dataProvider uri_provider
+	 * @group uri-lookup
+	 * @param string $uri Original actor ID.
+	 */
+	public function test_get_by_uri_after_update_in_admin( $uri ) {
+		$actor   = $this->actor_for_uri( $uri );
+		$post_id = Remote_Actors::create( $actor );
+		\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, '1' );
+		$this->with_admin_guid_filters(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
+
+		$found = Followers::get_by_uri( 1, $uri );
+		$this->assertInstanceOf( 'WP_Post', $found );
+		$this->assertSame( $post_id, $found->ID );
+	}
+
+	/**
 	 * With two rows for one actor, the follower is found on the row that holds the follow.
 	 *
 	 * Sites hit by the old lookup can have such a duplicate: the updated row, and a second one created later.

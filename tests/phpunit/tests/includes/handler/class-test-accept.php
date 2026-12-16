@@ -14,6 +14,7 @@ use Activitypub\Handler\Reject;
 use Activitypub\Proxy;
 use Activitypub\Tests\Quote_Post_Fixtures;
 use Activitypub\Tests\Remote_Request_Stub;
+use Activitypub\Tests\Uri_Test_Cases;
 
 use function Activitypub\get_object_id;
 use function Activitypub\object_to_uri;
@@ -26,6 +27,7 @@ use function Activitypub\object_to_uri;
 class Test_Accept extends \WP_UnitTestCase {
 	use Quote_Post_Fixtures;
 	use Remote_Request_Stub;
+	use Uri_Test_Cases;
 
 	/**
 	 * Test user ID.
@@ -199,6 +201,49 @@ class Test_Accept extends \WP_UnitTestCase {
 		// Assert: user_id is no longer in _activitypub_followed_by_pending.
 		$pending = \get_post_meta( $post_id, Following::PENDING_META_KEY, false );
 		$this->assertNotContains( (string) $user_id, $pending );
+	}
+
+	/**
+	 * An Accept confirms a Follow that was sent from wp-admin.
+	 *
+	 * In wp-admin, the update in `Outbox::add()` writes the outbox guid back through
+	 * `wp_kses_data()`, which writes `&` as `&#38;` since WordPress 7.2. The Accept names the
+	 * Follow by the ID it was sent with, so the follow stayed pending.
+	 *
+	 * @covers ::handle_accept
+	 */
+	public function test_handle_accept_for_follow_sent_from_admin() {
+		$actor_uri = 'https://example.com/users/followed';
+		$actor_id  = Remote_Actors::create( $this->actor_for_uri( $actor_uri ) );
+		$this->assertIsInt( $actor_id );
+
+		$outbox_id = $this->with_admin_guid_filters(
+			static function () use ( $actor_id ) {
+				return Following::follow( $actor_id, self::$user_id );
+			}
+		);
+		$this->assertIsInt( $outbox_id );
+		$this->assertSame( Following::PENDING, Following::check_status( self::$user_id, $actor_id ) );
+
+		// The Follow as it was sent, with the ID the remote server answers with.
+		$follow = \json_decode( \get_post_field( 'post_content', $outbox_id ), true );
+
+		Accept::handle_accept(
+			array(
+				'type'   => 'Accept',
+				'actor'  => $actor_uri,
+				'object' => array(
+					'id'     => $follow['id'],
+					'type'   => 'Follow',
+					'actor'  => $follow['actor'],
+					'object' => $actor_uri,
+				),
+			),
+			self::$user_id
+		);
+
+		\clean_post_cache( $actor_id );
+		$this->assertSame( Following::ACCEPTED, Following::check_status( self::$user_id, $actor_id ) );
 	}
 
 	/**
