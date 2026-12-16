@@ -355,7 +355,6 @@ class Welcome_Fields {
 	 */
 	public static function render_step_site_health() {
 		$health_issues = Health_Check::count_results();
-		$total_issues  = $health_issues['critical'] + $health_issues['recommended'];
 		$checked       = '0' === \get_option( 'activitypub_checklist_health_check_issues', (string) $health_issues['critical'] );
 		$step_class    = $checked ? 'activitypub-step-completed' : '';
 		$next_step     = self::get_next_incomplete_step();
@@ -371,22 +370,45 @@ class Welcome_Fields {
 			</div>
 			<div class="step-content">
 				<div class="step-text">
-					<h3><?php \esc_html_e( 'Check your site&#8217;s health', 'activitypub' ); ?></h3>
-					<p>
-						<?php
-						echo \esc_html(
-							\sprintf(
-								/* translators: %d: Number of issues. */
-								\_n( '%d issue needs your attention.', '%d issues need your attention.', $total_issues, 'activitypub' ),
-								$total_issues
-							)
-						);
-						?>
-					</p>
+					<?php if ( ! $checked ) : ?>
+						<h3><?php \esc_html_e( 'Check your site&#8217;s health', 'activitypub' ); ?></h3>
+						<p>
+							<?php
+							echo \esc_html(
+								\sprintf(
+									/* translators: %d: Number of critical issues. */
+									\_n( '%d critical issue needs your attention.', '%d critical issues need your attention.', $health_issues['critical'], 'activitypub' ),
+									$health_issues['critical']
+								)
+							);
+							?>
+						</p>
+					<?php else : ?>
+						<h3><?php \esc_html_e( 'Your site passed the ActivityPub checks', 'activitypub' ); ?></h3>
+						<?php if ( $health_issues['recommended'] ) : ?>
+							<p>
+								<?php
+								echo \esc_html(
+									\sprintf(
+										/* translators: %d: Number of recommendations. */
+										\_n( '%d recommendation is still open.', '%d recommendations are still open.', $health_issues['recommended'], 'activitypub' ),
+										$health_issues['recommended']
+									)
+								);
+								?>
+							</p>
+						<?php else : ?>
+							<p><?php \esc_html_e( 'The ActivityPub checks found nothing to fix.', 'activitypub' ); ?></p>
+						<?php endif; ?>
+					<?php endif; ?>
 				</div>
 				<div class="step-action">
 					<a href="<?php echo \esc_url( \admin_url( 'site-health.php' ) ); ?>" class="button <?php echo \esc_attr( $button_class ); ?>">
-						<?php \esc_html_e( 'Review issues', 'activitypub' ); ?>
+						<?php if ( $checked ) : ?>
+							<?php \esc_html_e( 'View Site Health', 'activitypub' ); ?>
+						<?php else : ?>
+							<?php \esc_html_e( 'Review issues', 'activitypub' ); ?>
+						<?php endif; ?>
 					</a>
 				</div>
 			</div>
@@ -415,8 +437,8 @@ class Welcome_Fields {
 			</div>
 			<div class="step-content">
 				<div class="step-text">
-					<h3><?php \esc_html_e( 'New to the Fediverse? Start Here', 'activitypub' ); ?></h3>
-					<p><?php \esc_html_e( 'Learn what the Fediverse is and why it matters.', 'activitypub' ); ?></p>
+					<h3><?php \esc_html_e( 'Learn about the Fediverse', 'activitypub' ); ?></h3>
+					<p><?php \esc_html_e( 'Find out what the Fediverse is and why it matters.', 'activitypub' ); ?></p>
 				</div>
 				<div class="step-action">
 					<a href="<?php echo \esc_url( \wp_nonce_url( \admin_url( 'options-general.php?page=activitypub&help-tab=getting-started#tab-link-getting-started' ), 'activitypub_help_tab' ) ); ?>" class="button <?php echo \esc_attr( $button_class ); ?>">
@@ -449,12 +471,12 @@ class Welcome_Fields {
 			</div>
 			<div class="step-content">
 				<div class="step-text">
-					<h3><?php \esc_html_e( 'Select how you want to share', 'activitypub' ); ?></h3>
-					<p><?php \esc_html_e( 'Pick your preferred user mode for connecting with others.', 'activitypub' ); ?></p>
+					<h3><?php \esc_html_e( 'Choose your profiles', 'activitypub' ); ?></h3>
+					<p><?php \esc_html_e( 'Decide whether people can follow your authors, your blog or both.', 'activitypub' ); ?></p>
 				</div>
 				<div class="step-action">
 					<a href="<?php echo \esc_url( \admin_url( 'options-general.php?page=activitypub&tab=settings' ) ); ?>" class="button <?php echo \esc_attr( $button_class ); ?>">
-						<?php \esc_html_e( 'Choose mode', 'activitypub' ); ?>
+						<?php \esc_html_e( 'Choose profiles', 'activitypub' ); ?>
 					</a>
 				</div>
 			</div>
@@ -528,7 +550,7 @@ class Welcome_Fields {
 			</div>
 			<div class="step-content">
 				<div class="step-text">
-					<h3><?php \esc_html_e( 'Learn more about Fediverse features', 'activitypub' ); ?></h3>
+					<h3><?php \esc_html_e( 'Explore the plugin&#8217;s features', 'activitypub' ); ?></h3>
 					<p><?php \esc_html_e( 'Discover blocks, privacy, and more.', 'activitypub' ); ?></p>
 				</div>
 				<div class="step-action">
