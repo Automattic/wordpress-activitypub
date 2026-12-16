@@ -1449,13 +1449,7 @@ class Test_Moderation extends \WP_UnitTestCase {
 	 */
 	public function test_block_applies_after_actor_update() {
 		$uri     = 'https://example.com/uri-test/?a=1&b=2';
-		$actor   = array(
-			'id'                => $uri,
-			'type'              => 'Person',
-			'url'               => $uri,
-			'inbox'             => 'https://example.com/inbox',
-			'preferredUsername' => 'uri-test',
-		);
+		$actor   = $this->actor_for_uri( $uri );
 		$user_id = self::factory()->user->create();
 		$post_id = Remote_Actors::create( $actor );
 

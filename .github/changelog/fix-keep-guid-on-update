@@ -1,4 +1,4 @@
 Significance: patch
 Type: fixed
 
-Accounts, posts and activities from other servers keep their stored address when they are updated, so they are found reliably on every WordPress version.
+Accounts, posts and activities keep their stored address when they are updated, so they are found reliably on every WordPress version.
