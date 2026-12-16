@@ -62,7 +62,11 @@ class Test_Outbox extends \Activitypub\Tests\ActivityPub_Outbox_TestCase {
 			$activity = new Activity();
 			$activity->set_type( 'Like' );
 			$activity->set_object( 'https://example.com/object' );
-			$post_id = Outbox::add( $activity, self::$user_id );
+			$post_id = $this->with_rewritten_guid(
+				static function () use ( $activity ) {
+					return Outbox::add( $activity, self::$user_id );
+				}
+			);
 		} finally {
 			\remove_filter( 'post_type_link', $permalink, 10 );
 		}

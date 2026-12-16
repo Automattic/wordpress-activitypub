@@ -84,6 +84,36 @@ class Post_Types {
 		}
 
 		\add_filter( 'pre_do_shortcode_tag', array( self::class, 'skip_remote_post_shortcodes' ), 10, 4 );
+		\add_filter( 'wp_insert_post_data', array( self::class, 'keep_guid' ), 10, 4 );
+	}
+
+	/**
+	 * Keep the stored `guid` of a post whose `guid` is an ActivityPub ID when the post is updated.
+	 *
+	 * On every update, core writes the `guid` back as its `display` filters return it. That
+	 * spelling depends on the request and on the WordPress version, so each row would end up in
+	 * one of several forms.
+	 *
+	 * @since unreleased
+	 *
+	 * @param array $data                The slashed post data that will be stored.
+	 * @param array $postarr             The sanitized post data.
+	 * @param array $unsanitized_postarr The post data as passed to `wp_insert_post()`.
+	 * @param bool  $update              Whether an existing post is updated.
+	 *
+	 * @return array The post data, with the stored `guid` on an update.
+	 */
+	public static function keep_guid( $data, $postarr, $unsanitized_postarr, $update ) {
+		if ( ! $update ) {
+			return $data;
+		}
+
+		if ( \in_array( $data['post_type'], array( Remote_Actors::POST_TYPE, Remote_Posts::POST_TYPE, Inbox::POST_TYPE, Outbox::POST_TYPE ), true ) ) {
+			// Core unslashes the data after this filter.
+			$data['guid'] = \wp_slash( \get_post_field( 'guid', $postarr['ID'], 'raw' ) );
+		}
+
+		return $data;
 	}
 
 	/**

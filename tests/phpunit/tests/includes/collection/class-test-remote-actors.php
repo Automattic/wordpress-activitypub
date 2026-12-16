@@ -99,7 +99,11 @@ class Test_Remote_Actors extends \WP_UnitTestCase {
 	public function test_lookup_after_update_with_special_characters( $uri ) {
 		$actor   = $this->actor_for_uri( $uri );
 		$post_id = Remote_Actors::create( $actor );
-		Remote_Actors::update( $post_id, $actor );
+		$this->with_rewritten_guid(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
 
 		$found = Remote_Actors::get_by_uri( $uri );
 		$this->assertInstanceOf( 'WP_Post', $found );
@@ -513,7 +517,11 @@ tjUBdXrPxz998Ns/cu9jjg06d+XV3TcSU+AOldmGLJuB/AWV/+F9c9DlczqmnXqd
 		$uri     = 'https://remote.example.com/actor/?id=1&type=person';
 		$actor   = $this->actor_for_uri( $uri );
 		$post_id = Remote_Actors::create( $actor );
-		Remote_Actors::update( $post_id, $actor );
+		$this->with_rewritten_guid(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
 
 		$results = Remote_Actors::search( 'https://remote.example.com/actor/?id=1&type' );
 

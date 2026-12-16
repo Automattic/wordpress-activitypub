@@ -2852,7 +2852,11 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 	public function test_update_accepts_owner_with_escaped_id() {
 		$actor_uri = 'https://example.com/uri-test/?user=1&type=actor';
 		$actor_id  = Remote_Actors::create( $this->actor_for_uri( $actor_uri ) );
-		Remote_Actors::update( $actor_id, $this->actor_for_uri( $actor_uri ) );
+		$this->with_rewritten_guid(
+			function () use ( $actor_id, $actor_uri ) {
+				Remote_Actors::update( $actor_id, $this->actor_for_uri( $actor_uri ) );
+			}
+		);
 
 		$post_id = self::factory()->post->create(
 			array(

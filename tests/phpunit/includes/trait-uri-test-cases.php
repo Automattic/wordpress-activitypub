@@ -7,6 +7,8 @@
 
 namespace Activitypub\Tests;
 
+use Activitypub\Post_Types;
+
 /**
  * URI fixtures used by the collection tests.
  */
@@ -87,6 +89,25 @@ trait Uri_Test_Cases {
 	}
 
 	/**
+	 * Run a callback in which an update rewrites the `guid`, as it did before the plugin kept it.
+	 *
+	 * Sites still hold rows that core rewrote on an update, and every lookup has to find them.
+	 * The test case restores the hooks if the callback fails.
+	 *
+	 * @param callable $callback The code to run.
+	 *
+	 * @return mixed What the callback returns.
+	 */
+	protected function with_rewritten_guid( $callback ) {
+		\remove_filter( 'wp_insert_post_data', array( Post_Types::class, 'keep_guid' ) );
+		$result = $callback();
+		// The registration of Post_Types::init().
+		\add_filter( 'wp_insert_post_data', array( Post_Types::class, 'keep_guid' ), 10, 4 );
+
+		return $result;
+	}
+
+	/**
 	 * Run a callback with the `post_guid` display filters that WordPress adds in wp-admin.
 	 *
 	 * In wp-admin, including `admin-ajax.php`, default-filters.php also runs `wp_strip_all_tags()`
@@ -102,7 +123,7 @@ trait Uri_Test_Cases {
 		\add_filter( 'post_guid', 'wp_kses_data' );
 
 		try {
-			return $callback();
+			return $this->with_rewritten_guid( $callback );
 		} finally {
 			\remove_filter( 'post_guid', 'wp_strip_all_tags' );
 			\remove_filter( 'post_guid', 'wp_kses_data' );
