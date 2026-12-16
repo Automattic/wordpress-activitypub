@@ -207,7 +207,7 @@ The plugin provides real-time streaming of collection changes via [Server-Sent E
 
 - `eventStream` property advertised on outbox and inbox collections
 - `proxyEventStream` advertised in actor `endpoints`
-- `access_token` URL parameter accepted (required for browser `EventSource` API)
+- Access token read from the `Authorization` header only, not from the URL (the browser `EventSource` API cannot send one, so a browser client reads the stream with `fetch()`)
 - SSE event types: `Add`, `Update`, `Remove`, `Delete` mapped from ActivityPub activities
 - `Last-Event-ID` header honored on reconnect to replay missed events
 - Event payload contains the full ActivityStreams Activity object

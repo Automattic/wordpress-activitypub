@@ -561,34 +561,11 @@ class Test_Trait_Event_Stream extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Test authenticate_from_query_param ignores non-string values.
+	 * Test that a token in the URL does not open a stream.
 	 *
 	 * @covers ::get_stream_permissions_check
 	 */
-	public function test_query_param_rejects_array_value() {
-		$_GET['access_token'] = array( 'malicious' ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-
-		// Should not set HTTP_AUTHORIZATION for array values.
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Testing raw superglobal state.
-		$original_auth = isset( $_SERVER['HTTP_AUTHORIZATION'] ) ? $_SERVER['HTTP_AUTHORIZATION'] : null;
-
-		\add_filter( 'activitypub_oauth_check_permission', '__return_true' );
-		$this->instance->get_stream_permissions_check( new \WP_REST_Request() );
-		\remove_filter( 'activitypub_oauth_check_permission', '__return_true' );
-
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Testing raw superglobal state.
-		$current_auth = isset( $_SERVER['HTTP_AUTHORIZATION'] ) ? $_SERVER['HTTP_AUTHORIZATION'] : null;
-		$this->assertEquals( $original_auth, $current_auth, 'Should not inject Authorization header for array access_token.' );
-
-		unset( $_GET['access_token'] );
-	}
-
-	/**
-	 * Test that the query-param login leaves the Authorization header as it found it.
-	 *
-	 * @covers ::get_stream_permissions_check
-	 */
-	public function test_query_param_restores_authorization_header() {
+	public function test_token_in_the_url_is_ignored() {
 		$client = Client::register(
 			array(
 				'name'          => 'Stream Client',
@@ -598,22 +575,15 @@ class Test_Trait_Event_Stream extends \WP_UnitTestCase {
 		$token  = Token::create( $this->user_id, $client['client_id'], array( Scope::READ ) );
 
 		$_GET['access_token'] = $token['access_token']; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		\add_filter( 'activitypub_oauth_check_permission', '__return_true' );
-
-		// No header before: none after, but the token was accepted.
 		unset( $_SERVER['HTTP_AUTHORIZATION'] );
-		$this->instance->get_stream_permissions_check( new \WP_REST_Request() );
-		$this->assertArrayNotHasKey( 'HTTP_AUTHORIZATION', $_SERVER );
-		$this->assertTrue( OAuth_Server::is_oauth_request(), 'The query-param token authenticates.' );
 
-		// An existing header is put back.
-		$this->set_oauth_current_token( null );
-		$_SERVER['HTTP_AUTHORIZATION'] = 'Basic dXNlcjpwYXNz';
-		$this->instance->get_stream_permissions_check( new \WP_REST_Request() );
-		$this->assertSame( 'Basic dXNlcjpwYXNz', $_SERVER['HTTP_AUTHORIZATION'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$result = $this->instance->get_stream_permissions_check( new \WP_REST_Request() );
 
-		\remove_filter( 'activitypub_oauth_check_permission', '__return_true' );
-		unset( $_GET['access_token'], $_SERVER['HTTP_AUTHORIZATION'] );
+		unset( $_GET['access_token'] );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_oauth_required', $result->get_error_code() );
+		$this->assertFalse( OAuth_Server::is_oauth_request(), 'A token in the URL does not authenticate.' );
 	}
 
 	/**

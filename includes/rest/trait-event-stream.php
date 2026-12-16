@@ -63,8 +63,8 @@ trait Event_Stream {
 	 * activities as the paged collection, only as they happen, so it asks for the same scope.
 	 * An account can have only a few streams open at once.
 	 *
-	 * Falls back to `access_token` query parameter for EventSource clients,
-	 * since the browser EventSource API cannot send custom headers.
+	 * The token is only read from the `Authorization` header. The browser EventSource API
+	 * cannot send one, so a client in the browser reads the stream with `fetch()`.
 	 *
 	 * @see https://swicg.github.io/activitypub-api/sse
 	 *
@@ -73,11 +73,6 @@ trait Event_Stream {
 	 * @return bool|\WP_Error True if authorized, WP_Error otherwise.
 	 */
 	public function get_stream_permissions_check( $request ) {
-		// If not already OAuth-authenticated, try the access_token query parameter.
-		if ( ! OAuth_Server::is_oauth_request() ) {
-			$this->authenticate_from_query_param();
-		}
-
 		$oauth_result = OAuth_Server::check_oauth_permission( $request, Scope::READ );
 
 		if ( true !== $oauth_result ) {
@@ -138,48 +133,6 @@ trait Event_Stream {
 				'title'  => 'Rate limit exceeded',
 			)
 		);
-	}
-
-	/**
-	 * Authenticate from the access_token query parameter.
-	 *
-	 * The browser EventSource API cannot send custom headers, so SSE
-	 * clients pass the OAuth token as a query parameter. This method
-	 * injects it as an Authorization header and re-runs OAuth
-	 * authentication so the server recognizes the request.
-	 *
-	 * @since 8.1.0
-	 *
-	 * @see https://swicg.github.io/activitypub-api/sse
-	 *
-	 * @return void
-	 */
-	private function authenticate_from_query_param() {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Opaque auth token, must not be altered.
-		if ( empty( $_GET['access_token'] ) || ! \is_string( $_GET['access_token'] ) ) {
-			return;
-		}
-
-		$token_string = \wp_unslash( $_GET['access_token'] );
-		// phpcs:enable WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-
-		// Reject tokens that are too long or contain unexpected characters.
-		if ( \strlen( $token_string ) > 512 || \preg_match( '/[^A-Za-z0-9._~+\/-]/', $token_string ) ) {
-			return;
-		}
-
-		// Inject as Authorization header so the OAuth server can find it, and put back whatever was there.
-		$previous                      = $_SERVER['HTTP_AUTHORIZATION'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Only saved to be restored.
-		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $token_string;
-
-		// Re-run OAuth authentication. The validated token is kept by the OAuth server.
-		OAuth_Server::authenticate_oauth( null );
-
-		if ( null === $previous ) {
-			unset( $_SERVER['HTTP_AUTHORIZATION'] );
-		} else {
-			$_SERVER['HTTP_AUTHORIZATION'] = $previous;
-		}
 	}
 
 	/**
