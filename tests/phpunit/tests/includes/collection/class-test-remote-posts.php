@@ -691,6 +691,22 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 
 		$this->assertInstanceOf( '\WP_Post', $retrieved_post, 'The original object ID must find the saved remote post.' );
 		$this->assertEquals( $post->ID, $retrieved_post->ID );
+
+		// An update in wp-admin also runs the guid through wp_kses_data().
+		$this->with_admin_guid_filters(
+			static function () use ( $post ) {
+				\wp_update_post(
+					array(
+						'ID'         => $post->ID,
+						'post_title' => 'Updated in wp-admin',
+					)
+				);
+			}
+		);
+		$retrieved_post = Remote_Posts::get_by_guid( $object_id );
+
+		$this->assertInstanceOf( '\WP_Post', $retrieved_post, 'The remote post must still be found after an update in wp-admin.' );
+		$this->assertEquals( $post->ID, $retrieved_post->ID );
 	}
 
 	/**

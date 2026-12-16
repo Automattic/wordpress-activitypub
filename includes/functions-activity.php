@@ -351,34 +351,48 @@ function get_id_hash( $id ) {
  *
  * On insert, core's `pre_post_guid` filters store `&` as `&amp;` in a `guid`. On every
  * `wp_update_post()`, core writes the stored `guid` back in its `esc_url()` form (`&#038;`, `&#039;`).
- * Meta values and rows written directly keep the raw ID. So a lookup by a stored ID matches all three.
- * They are the same for an ID without `&` or `'`.
+ * In wp-admin, core also runs `wp_kses_data()` on that form, which since WordPress 7.2 parses with
+ * the HTML API and writes `&#38;` and `&#39;` instead. Meta values and rows written directly keep
+ * the raw ID. So a lookup by a stored ID matches all four. They are the same for an ID without `&` or `'`.
  *
  * @since 9.4.4
+ * @since unreleased Adds the form an update in wp-admin writes since WordPress 7.2.
  *
  * @param string $id The ID.
  *
- * @return string[] The insert form, the update form and the raw ID.
+ * @return string[] The insert form, the update form, the raw ID and the form of an update in wp-admin.
  */
 function get_stored_id_forms( $id ) {
-	$id = (string) $id;
+	$id      = (string) $id;
+	$updated = \esc_url( $id );
 
 	return array(
 		// prepare() handles the SQL escaping.
 		\wp_unslash( \sanitize_post_field( 'guid', \esc_url_raw( $id ), 0, 'db' ) ),
-		\esc_url( $id ),
+		$updated,
 		$id,
+		// Spelled out rather than run through wp_kses_data(): rows written in wp-admin on
+		// WordPress 7.2 keep this spelling even if the site switches back to the legacy parser.
+		\strtr(
+			$updated,
+			array(
+				'&#038;' => '&#38;',
+				'&#039;' => '&#39;',
+			)
+		),
 	);
 }
 
 /**
  * Undo the escaping core applies to a post `guid`, to get the ID back.
  *
- * Reverses only the escapes core adds to a `guid` (`&#038;` and `&#039;` on update, `&amp;` on insert).
- * Decoding the full entity set would also rewrite a `&lt;` or `&quot;` that an ID contains as literal
- * text, which escaping never put there.
+ * Reverses only the escapes core adds to a `guid` (`&#038;` and `&#039;` on update, `&#38;` and
+ * `&#39;` on an update in wp-admin since WordPress 7.2, `&amp;` on insert). Decoding the full entity
+ * set would also rewrite a `&lt;` or `&quot;` that an ID contains as literal text, which escaping
+ * never put there.
  *
  * @since 9.4.4
+ * @since unreleased Reverses the escapes of an update in wp-admin since WordPress 7.2.
  *
  * @param string $guid The stored `guid`.
  *
@@ -390,8 +404,10 @@ function unescape_guid( $guid ) {
 		(string) $guid,
 		array(
 			'&#038;' => '&',
+			'&#38;'  => '&',
 			'&amp;'  => '&',
 			'&#039;' => "'",
+			'&#39;'  => "'",
 		)
 	);
 }

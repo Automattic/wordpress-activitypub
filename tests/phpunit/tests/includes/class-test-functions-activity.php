@@ -1396,7 +1396,61 @@ class Test_Functions_Activity extends \WP_UnitTestCase {
 
 		$this->assertSame( \get_post_field( 'guid', $post_id, 'raw' ), $forms[1], 'The second form is what an update writes back.' );
 		$this->assertSame( $id, $forms[2], 'The third form is the raw ID, as meta values keep it.' );
-		$this->assertSame( array( 'https://example.com/plain', 'https://example.com/plain', 'https://example.com/plain' ), get_stored_id_forms( 'https://example.com/plain' ) );
+		$this->assertSame( 'https://example.com/uri-test/?a=1&#38;b=2', $forms[3], 'The fourth form is what an update in wp-admin writes back since WordPress 7.2.' );
+		$this->assertSame( \array_fill( 0, 4, 'https://example.com/plain' ), get_stored_id_forms( 'https://example.com/plain' ) );
+	}
+
+	/**
+	 * An update in wp-admin writes back one of the forms, and unescaping it gives the ID back.
+	 *
+	 * In wp-admin, core also runs `wp_kses_data()` on the guid of every update. Since WordPress 7.2,
+	 * whose `wp_kses()` parses with the HTML API, that writes `&#38;` and `&#39;`.
+	 *
+	 * @covers \Activitypub\get_stored_id_forms
+	 * @covers \Activitypub\unescape_guid
+	 * @dataProvider kses_parser_provider
+	 *
+	 * @param bool $legacy Whether `wp_kses()` uses its legacy parser rather than the HTML API (WordPress 7.2+).
+	 */
+	public function test_stored_id_forms_after_update_in_admin( $legacy ) {
+		$parser = $legacy ? '__return_true' : '__return_false';
+		\add_filter( 'wp_kses_force_legacy_parser', $parser, 20 );
+
+		try {
+			$id      = "https://example.com/uri-test/o'brien?a=1&b=2";
+			$post_id = self::factory()->post->create( array( 'guid' => \esc_url_raw( $id ) ) );
+
+			$this->with_admin_guid_filters(
+				static function () use ( $post_id ) {
+					\wp_update_post(
+						array(
+							'ID'         => $post_id,
+							'post_title' => 'Updated in wp-admin',
+						)
+					);
+				}
+			);
+		} finally {
+			\remove_filter( 'wp_kses_force_legacy_parser', $parser, 20 );
+		}
+
+		\clean_post_cache( $post_id );
+		$guid = \get_post_field( 'guid', $post_id, 'raw' );
+
+		$this->assertContains( $guid, get_stored_id_forms( $id ), 'An update in wp-admin must write back one of the forms.' );
+		$this->assertSame( $id, unescape_guid( $guid ), 'The form of an update in wp-admin must give the ID back.' );
+	}
+
+	/**
+	 * The parsers `wp_kses()` can use. Before WordPress 7.2, both cases use the legacy parser.
+	 *
+	 * @return array<string, bool[]> Test cases: whether to force the legacy parser.
+	 */
+	public function kses_parser_provider() {
+		return array(
+			'legacy parser'   => array( true ),
+			'HTML API parser' => array( false ),
+		);
 	}
 
 	/**
