@@ -73,9 +73,9 @@ class Server {
 		 * ignores the token's granted scope, since scope is only enforced where
 		 * the plugin opts in via check_oauth_permission() (CWE-863). Every C2S
 		 * endpoint lives under ACTIVITYPUB_REST_NAMESPACE, so restricting here
-		 * does not affect legitimate clients. Direct callers (outbox permalinks,
-		 * SSE query-param auth) invoke this method outside REST dispatch and are
-		 * trusted to have scoped the context themselves.
+		 * does not affect legitimate clients. The one direct caller (outbox
+		 * permalinks) invokes this method outside REST dispatch and is trusted
+		 * to have scoped the context itself.
 		 */
 		if ( ! self::is_authenticatable_request() ) {
 			return $result;
