@@ -131,9 +131,11 @@ export function useEmbedUrl( { url, clientId, embedPost, setAttributes, onChecke
 				 * is answered by the post on its own server. The block points at that post, so the reply
 				 * or quote reaches it; the check runs again for the new URL. This is not an edit of the
 				 * author, so it is no undo step: undo would bring the link back and the check would
-				 * replace it again, which leaves no way past it.
+				 * replace it again, which leaves no way past it. The running check is handed over to the
+				 * new URL, so the block keeps saying that it is checking until that answer is in.
 				 */
 				if ( isOnAnotherHost( response?.activitypub_id, urlToCheck ) && ! isSavedUrl( urlToCheck ) ) {
+					checkedUrlRef.current = response.activitypub_id;
 					__unstableMarkNextChangeAsNotPersistent?.();
 					setAttributes( { url: response.activitypub_id } );
 					return;
