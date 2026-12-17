@@ -1,4 +1,0 @@
-Significance: patch
-Type: security
-
-Profiles, emoji, embedded posts, replies, boosts, notification emails, imported Mastodon archives and posts from other servers with unexpected values no longer cause errors.

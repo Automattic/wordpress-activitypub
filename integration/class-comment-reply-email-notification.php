@@ -18,7 +18,7 @@ class Comment_Reply_Email_Notification {
 	/**
 	 * Initialize the integration.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @return void
 	 */
@@ -33,7 +33,7 @@ class Comment_Reply_Email_Notification {
 	 * The notification plugin assumes comments without subscription metadata are
 	 * subscribed. Filter reads so this also protects previously received comments.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param mixed  $value      The existing metadata override.
 	 * @param int    $comment_id The comment ID.

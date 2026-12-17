@@ -299,7 +299,7 @@ function object_to_id( $data ) {
  *
  * Other servers decide the types in their documents, so only a string is read as text.
  *
- * @since unreleased
+ * @since 9.6.0
  *
  * @param mixed $value The value, as other servers send it.
  *
@@ -314,7 +314,7 @@ function string_or_empty( $value ) {
  *
  * Other servers decide the types in their documents, so only a string is read as a date.
  *
- * @since unreleased
+ * @since 9.6.0
  *
  * @param mixed $date The date, as other servers send it.
  *
@@ -357,7 +357,7 @@ function get_id_hash( $id ) {
  * the raw ID. So a lookup by a stored ID matches all four. They are the same for an ID without `&` or `'`.
  *
  * @since 9.4.4
- * @since unreleased Adds the form an update in wp-admin writes since WordPress 7.2.
+ * @since 9.6.0 Adds the form an update in wp-admin writes since WordPress 7.2.
  *
  * @param string $id The ID.
  *
@@ -393,7 +393,7 @@ function get_stored_id_forms( $id ) {
  * never put there.
  *
  * @since 9.4.4
- * @since unreleased Reverses the escapes of an update in wp-admin since WordPress 7.2.
+ * @since 9.6.0 Reverses the escapes of an update in wp-admin since WordPress 7.2.
  *
  * @param string $guid The stored `guid`.
  *

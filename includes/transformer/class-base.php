@@ -403,7 +403,7 @@ abstract class Base {
 	 *
 	 * A reply to or a quote of the site's own content needs no request: the site has the author.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param string $url A URL that {@see is_local_url()} accepts.
 	 *

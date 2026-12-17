@@ -529,7 +529,7 @@ class Mailer {
 	 *
 	 * WordPress stores the title with HTML codes, and a subject is plain text.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @return string The site title as plain text.
 	 */

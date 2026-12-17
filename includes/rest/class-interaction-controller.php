@@ -56,7 +56,7 @@ class Interaction_Controller extends \WP_REST_Controller {
 	 *
 	 * @see https://codeberg.org/fediverse/fep/src/branch/main/fep/07d7/fep-07d7.md
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @var string[]
 	 */
@@ -70,7 +70,7 @@ class Interaction_Controller extends \WP_REST_Controller {
 	/**
 	 * Get the address a browser opens for a link of each scheme, with `%s` in place of the link.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @return string[] The addresses, keyed by scheme.
 	 */

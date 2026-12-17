@@ -265,7 +265,7 @@ class Delete {
 	/**
 	 * Delete a Follower if Actor-URL is a Tombstone.
 	 *
-	 * @since unreleased Requires a stored or a cached copy of the actor.
+	 * @since 9.6.0 Requires a stored or a cached copy of the actor.
 	 *
 	 * @param array $activity The delete activity.
 	 *
@@ -419,7 +419,7 @@ class Delete {
 	 * Delete a post from the Posts collection.
 	 *
 	 * @since 9.5.0 Added the `$post` parameter.
-	 * @since unreleased Requires a stored or a cached copy of the object.
+	 * @since 9.6.0 Requires a stored or a cached copy of the object.
 	 *
 	 * @param array                   $activity The delete activity.
 	 * @param \WP_Post|\WP_Error|null $post     Optional. The reader post of the object, if already looked up. Default null.

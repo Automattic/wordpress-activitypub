@@ -277,7 +277,7 @@ class Http {
 	 * database. A redirect within the site is followed. The exception becomes the request's
 	 * error, the way core refuses an unsafe redirect.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param string                   $location The URL the redirect leads to.
 	 * @param array                    $headers  The request headers.
