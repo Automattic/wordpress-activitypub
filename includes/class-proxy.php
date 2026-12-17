@@ -228,6 +228,24 @@ class Proxy {
 	}
 
 	/**
+	 * Whether the cache holds an entry for an id.
+	 *
+	 * Only reads the cache and never fetches. An alias and a remembered failure count as an
+	 * entry, because {@see Proxy::purge()} removes them just the same.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string|array|null $id The ActivityPub id, or an object with an id.
+	 *
+	 * @return bool Whether there is an entry.
+	 */
+	public static function has( $id ) {
+		$url = self::entry_url( $id );
+
+		return '' !== $url && false !== \get_transient( self::cache_key( $url ) );
+	}
+
+	/**
 	 * The name an entry is stored under, for an id, a URL, or an object carrying one.
 	 *
 	 * Shared by the two evictions so that an authorization check and the eviction it guards
