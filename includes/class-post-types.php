@@ -445,9 +445,7 @@ class Post_Types {
 				),
 				'map_meta_cap'          => true,
 				'public'                => false,
-				'capabilities'          => array(
-					'create_posts' => false,
-				),
+				'capabilities'          => self::LOCKED_CAPABILITIES,
 				'show_in_rest'          => true,
 				'rest_controller_class' => Remote_Posts_Controller::class,
 				'rewrite'               => false,
@@ -460,6 +458,14 @@ class Post_Types {
 			)
 		);
 
+		// Only the plugin creates, renames, assigns and deletes the terms.
+		$term_capabilities = array(
+			'manage_terms' => 'do_not_allow',
+			'edit_terms'   => 'do_not_allow',
+			'delete_terms' => 'do_not_allow',
+			'assign_terms' => 'do_not_allow',
+		);
+
 		\register_taxonomy(
 			'ap_tag',
 			array( Remote_Posts::POST_TYPE ),
@@ -468,6 +474,7 @@ class Post_Types {
 				'query_var'             => true,
 				'show_in_rest'          => true,
 				'rest_controller_class' => Reader_Terms_Controller::class,
+				'capabilities'          => $term_capabilities,
 			)
 		);
 
@@ -479,6 +486,7 @@ class Post_Types {
 				'query_var'             => true,
 				'show_in_rest'          => true,
 				'rest_controller_class' => Reader_Terms_Controller::class,
+				'capabilities'          => $term_capabilities,
 			)
 		);
 
@@ -536,15 +544,16 @@ class Post_Types {
 			'show_ui'             => true,
 			'supports'            => array( 'title', 'editor', 'page-attributes', 'author' ),
 			'capabilities'        => array(
-				'create_posts'      => 'activitypub', // Require activitypub capability to create extra fields.
-				'edit_others_posts' => 'do_not_allow', // Disallow editing others' Extra Fields (only own ones).
+				'create_posts'        => 'activitypub', // Require activitypub capability to create extra fields.
+				'edit_others_posts'   => 'do_not_allow', // Disallow editing others' Extra Fields (only own ones).
+				'delete_others_posts' => 'manage_options', // Only an administrator removes the Extra Field of another user.
 			),
 		);
 
 		\register_post_type( Extra_Fields::USER_POST_TYPE, $extra_field_args );
 
-		// Blog Extra Fields require manage_options capability.
-		$extra_field_args['capabilities'] = array( 'create_posts' => 'manage_options' );
+		// Blog Extra Fields belong to the blog: creating, editing, publishing and deleting them require manage_options.
+		$extra_field_args['capabilities'] = \array_fill_keys( \array_keys( self::LOCKED_CAPABILITIES ), 'manage_options' );
 		\register_post_type( Extra_Fields::BLOG_POST_TYPE, $extra_field_args );
 
 		/**

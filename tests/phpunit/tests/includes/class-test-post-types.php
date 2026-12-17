@@ -139,50 +139,124 @@ class Test_Post_Types extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Nobody may create, edit, publish or delete posts of a post type only the plugin writes.
+	 * Only who the plugin means to may edit or delete a post the plugin stores.
 	 *
-	 * Loops over every post type the plugin registers, so a new one fails until it is decided:
-	 * locked, or listed here as editable with the reason.
+	 * Loops over every post type the plugin registers, so a new one fails until it is decided.
+	 * The post belongs to another user.
 	 *
+	 * @covers ::register_remote_actors_post_type
 	 * @covers ::register_inbox_post_type
 	 * @covers ::register_outbox_post_type
+	 * @covers ::register_post_post_type
+	 * @covers ::register_extra_fields_post_types
 	 * @covers ::register_oauth_post_types
 	 * @covers ::register_tombstone_post_type
 	 */
 	public function test_internal_post_types_are_locked() {
-		$editable = array(
-			// Users manage their own profile fields.
-			'ap_extrafield',
-			'ap_extrafield_blog',
-			// The admin app reads them through the REST API in the edit context, which needs the edit caps.
-			'ap_post',
-			'ap_actor',
+		// Editor edits, Editor deletes, Administrator edits, Administrator deletes.
+		$nobody   = array( false, false, false, false );
+		$expected = array(
+			// Only the plugin writes them.
+			'ap_inbox'           => $nobody,
+			'ap_outbox'          => $nobody,
+			'ap_oauth_client'    => $nobody,
+			'ap_tombstone'       => $nobody,
+			'ap_post'            => $nobody,
+			// It sets capabilities without `map_meta_cap`, so core asks for a capability no role has.
+			'ap_actor'           => $nobody,
+			// Users manage their own profile fields, an administrator may remove the one of another user.
+			'ap_extrafield'      => array( false, false, false, true ),
+			// Administrators manage the profile fields of the blog.
+			'ap_extrafield_blog' => array( false, false, true, true ),
 		);
 
-		\wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$owner         = self::factory()->user->create( array( 'role' => 'author' ) );
+		$editor        = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$administrator = self::factory()->user->create( array( 'role' => 'administrator' ) );
 
 		$checked = 0;
 		foreach ( \get_post_types( array(), 'names' ) as $post_type ) {
-			if ( 0 !== \strpos( $post_type, 'ap_' ) || \in_array( $post_type, $editable, true ) ) {
+			if ( 0 !== \strpos( $post_type, 'ap_' ) ) {
 				continue;
 			}
+
+			$this->assertArrayHasKey( $post_type, $expected, \sprintf( 'Decide who may edit and delete %s.', $post_type ) );
 
 			$post_id = \wp_insert_post(
 				array(
 					'post_type'   => $post_type,
 					'post_status' => 'publish',
 					'post_title'  => 'internal',
+					'post_author' => $owner,
 				)
 			);
 
-			$this->assertFalse( \current_user_can( \get_post_type_object( $post_type )->cap->create_posts ), $post_type );
-			$this->assertFalse( \current_user_can( 'edit_post', $post_id ), $post_type );
-			$this->assertFalse( \current_user_can( 'delete_post', $post_id ), $post_type );
-			$this->assertFalse( \current_user_can( 'publish_post', $post_id ), $post_type );
+			\wp_set_current_user( $editor );
+			$this->assertSame( $expected[ $post_type ][0], \current_user_can( 'edit_post', $post_id ), \sprintf( 'Editor edits %s.', $post_type ) );
+			$this->assertSame( $expected[ $post_type ][1], \current_user_can( 'delete_post', $post_id ), \sprintf( 'Editor deletes %s.', $post_type ) );
+
+			\wp_set_current_user( $administrator );
+			$this->assertSame( $expected[ $post_type ][2], \current_user_can( 'edit_post', $post_id ), \sprintf( 'Administrator edits %s.', $post_type ) );
+			$this->assertSame( $expected[ $post_type ][3], \current_user_can( 'delete_post', $post_id ), \sprintf( 'Administrator deletes %s.', $post_type ) );
+
+			// A post type only the plugin writes has the locked capabilities, so nobody creates or publishes its posts either.
+			if ( $nobody === $expected[ $post_type ] && 'ap_actor' !== $post_type ) {
+				$capabilities = \array_intersect_key( (array) \get_post_type_object( $post_type )->cap, Post_Types::LOCKED_CAPABILITIES );
+
+				$this->assertEquals( Post_Types::LOCKED_CAPABILITIES, $capabilities, \sprintf( '%s has the locked capabilities.', $post_type ) );
+				$this->assertFalse( \current_user_can( 'publish_post', $post_id ), \sprintf( 'Administrator publishes %s.', $post_type ) );
+			}
+
 			++$checked;
 		}
 
-		$this->assertSame( 4, $checked, 'Outbox, Inbox, OAuth Client and Tombstone are locked.' );
+		$this->assertSame( \count( $expected ), $checked, 'Every post type of the plugin is checked.' );
+
+		// A user still edits and deletes their own profile field.
+		$own_field = \wp_insert_post(
+			array(
+				'post_type'   => 'ap_extrafield',
+				'post_status' => 'publish',
+				'post_title'  => 'own',
+				'post_author' => $owner,
+			)
+		);
+		\wp_set_current_user( $owner );
+		$this->assertTrue( \current_user_can( 'edit_post', $own_field ) );
+		$this->assertTrue( \current_user_can( 'delete_post', $own_field ) );
+
+		// Only an administrator creates and publishes a profile field of the blog.
+		\wp_set_current_user( $editor );
+		$this->assertFalse( \current_user_can( \get_post_type_object( 'ap_extrafield_blog' )->cap->create_posts ) );
+		$this->assertFalse( \current_user_can( \get_post_type_object( 'ap_extrafield_blog' )->cap->publish_posts ) );
+	}
+
+	/**
+	 * Only the plugin creates, renames, assigns and deletes the terms of its taxonomies.
+	 *
+	 * Loops over every taxonomy the plugin registers, so a new one fails until it is decided.
+	 *
+	 * @covers ::register_post_post_type
+	 */
+	public function test_internal_taxonomies_are_locked() {
+		\wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+
+		$checked = 0;
+		foreach ( \get_taxonomies( array(), 'objects' ) as $taxonomy ) {
+			if ( 0 !== \strpos( $taxonomy->name, 'ap_' ) ) {
+				continue;
+			}
+
+			$term = \wp_insert_term( 'internal', $taxonomy->name );
+
+			$this->assertFalse( \current_user_can( $taxonomy->cap->manage_terms ), $taxonomy->name );
+			$this->assertFalse( \current_user_can( $taxonomy->cap->assign_terms ), $taxonomy->name );
+			$this->assertFalse( \current_user_can( 'edit_term', $term['term_id'] ), $taxonomy->name );
+			$this->assertFalse( \current_user_can( 'delete_term', $term['term_id'] ), $taxonomy->name );
+			++$checked;
+		}
+
+		$this->assertSame( 2, $checked, 'The tags and the object types of cached posts are locked.' );
 	}
 
 	/**

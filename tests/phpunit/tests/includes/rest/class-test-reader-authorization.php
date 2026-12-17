@@ -639,4 +639,34 @@ class Test_Reader_Authorization extends \WP_UnitTestCase {
 		$actor = $this->request( '/wp/v2/ap_actor/' . self::$actor_id );
 		$this->assertSame( 200, $actor->get_status() );
 	}
+
+	/**
+	 * Only the view context answers a reader, an administrator included.
+	 *
+	 * Nobody may edit a cached post or its terms, and core answers the edit context only with
+	 * what the user may edit. The admin app therefore reads all of them with `context=view`.
+	 *
+	 * @covers \Activitypub\Post_Types::register_post_post_type
+	 */
+	public function test_only_the_view_context_answers_a_reader() {
+		$routes = array(
+			'/wp/v2/ap_post',
+			'/wp/v2/ap_post/' . self::$remote_post_id,
+			'/wp/v2/ap_tag',
+			'/wp/v2/ap_object_type',
+		);
+
+		foreach ( array( self::$user_id, self::$admin_id ) as $user_id ) {
+			\wp_set_current_user( $user_id );
+
+			foreach ( $routes as $route ) {
+				$this->assertSame( 200, $this->request( $route, array( 'context' => 'view' ) )->get_status(), $route );
+				$this->assertSame( 403, $this->request( $route, array( 'context' => 'edit' ) )->get_status(), $route );
+			}
+		}
+
+		// The author sees the cached post in the view context.
+		\wp_set_current_user( self::$user_id );
+		$this->assertCount( 1, $this->request( '/wp/v2/ap_post', array( 'context' => 'view' ) )->get_data() );
+	}
 }
