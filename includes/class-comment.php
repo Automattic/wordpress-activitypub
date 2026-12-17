@@ -1187,7 +1187,7 @@ class Comment {
 	 * Replies to remote posts only come from the inbox and from local users through the outbox,
 	 * which do not ask whether comments are open.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param bool $open    Whether comments are open.
 	 * @param int  $post_id The post ID.

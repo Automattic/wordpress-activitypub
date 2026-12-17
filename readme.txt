@@ -3,7 +3,7 @@ Contributors: automattic, pfefferle, mattwiebe, obenland, akirk, jeherve, mediaf
 Tags: fediverse, activitypub, indieweb, activitystream, social web
 Requires at least: 6.5
 Tested up to: 7.2
-Stable tag: 9.5.0
+Stable tag: 9.6.0
 Requires PHP: 7.4
 License: MIT
 License URI: http://opensource.org/licenses/MIT
@@ -117,6 +117,67 @@ For reasons of data protection, it is not possible to see the followers of other
 5. A Blog-Profile on Mastodon
 
 == Changelog ==
+
+### 9.6.0 - 2026-12-17
+#### Security
+- An account can now have a limited number of live update streams open at a time, and a stream relayed from another server has a time limit for its start.
+- Apps connected through the ActivityPub API can only use their access on ActivityPub endpoints, also through embedded links.
+- Background batch jobs now only run registered tasks.
+- Boosted activities from other servers are now only processed for posts, edits, deletions and votes.
+- Enabling or removing users for the Fediverse from the Users screen only applies to members of the site.
+- Follower synchronization with another server now only lists followers that are on that server's host.
+- Looking up a profile to follow or interact from now shows a short message when the lookup fails.
+- Mastodon apps only change the blog profile or show a hidden follower list for users who may do so, and get cleaned content from other servers.
+- Names of other accounts in the Followers, Following and Reactions blocks are now escaped the same way as other text from other servers.
+- On multisite networks, an approval to be featured in a collection now only counts on the site that gave it. Existing approvals on networks are removed and can be requested again.
+- Posts from other servers saved by versions before 9.3.0 are now escaped the same way as newer ones.
+- Posts from other servers store at most 30 hashtags as tags, and posts and replies dated in the future are stored with the current date.
+- Profiles, emoji, embedded posts, replies, boosts, notification emails, imported Mastodon archives and posts from other servers with unexpected values no longer cause errors.
+- Replies, likes and boosts from other servers can no longer change or remove comments that were imported or written on this site.
+- Replies, quotes, likes and reposts from the Fediverse are no longer stored when incoming interactions are turned off for the site.
+- Replies, quotes and reactions from other servers are found by their own ID, not by a link they send along.
+- Replies to follow, quote and feature requests are now sent only to the account that asked.
+- Requests to the plugin's API are checked the same way, however the address is written.
+- Signed requests for profiles and posts outside the REST API are checked only against the headers the request actually sent.
+- Text from other servers in embedded Fediverse posts and in the Stats block is now escaped the same way as the content of their posts.
+- Text from other servers in replies, quotes and media is now escaped the same way as the content of their posts.
+- Text in profile fields that looks like HTML is now shown as text, instead of being turned into HTML.
+- The Follow Me block now only applies colors from its color settings to its buttons.
+- The Mastodon importer now unpacks archives in a private folder, removes it when done, and only reads media from that archive.
+- Tighten who can manage the extra profile fields and the data the Reader keeps from other servers.
+- Visitors can no longer leave comments on posts from other servers.
+
+#### Added
+- Developers can stop an activity right before it is sent, retries included, with the new `activitypub_delivery_inboxes` filter.
+- Let your desktop browser open Fediverse links (web+activitypub:, web+follow:, web+reply: and web+share:) with your blog, to follow a profile or to reply to a post. You can register your blog for them on the Tools page.
+- Share a Fediverse link from the share sheet of your phone to your blog to follow a profile or reply to a post: with an Apple Shortcut, or on Android by installing your site with a PWA plugin. The steps are on the Tools page.
+- The Follow, Like, Repost, Quote and Reply buttons are marked as IndieWeb web actions, so browser extensions and other tools can recognize them.
+- The home page and the blog page now link to the blog profile, so apps and browser extensions can find the actor of the site.
+
+#### Changed
+- Deletions reported by other servers are confirmed for content your site has stored.
+- Event streams only accept the access token in the Authorization header, no longer in the URL.
+- Pages with many images and emoji from other servers now load faster on their first view.
+- Replies to and quotes of your own posts now find their author on your site directly, without an extra request to it.
+- Sending a reply to a comment from the Fediverse no longer asks the other server again for the handle of every person in the thread.
+- The profile options in the settings have shorter names and descriptions.
+- The steps on the Welcome page use consistent wording, and the site health step says when your site passed the ActivityPub checks.
+
+#### Fixed
+- Accounts, posts and activities keep their stored address when they are updated, so they are found reliably on every WordPress version.
+- Accounts you follow from the WordPress admin no longer stay "Pending" on WordPress 7.2 after they accept.
+- A failed copy is now announced to screen readers, and the text is selected so it can be copied by hand.
+- A failed copy message in the dialogs is now cleared after a second instead of staying until the next click.
+- Fixed a rare error on admin screens that build the menu late, caused by a leftover settings hook.
+- Fix the notification emails showing HTML codes instead of apostrophes and ampersands in the subject, and the new follower email losing its layout in Gmail.
+- Fix the post in the direct message and mention emails losing its layout in Gmail, and show the author's address with its leading @.
+- Fix the statistics storing an entry for every month without activity, hundreds of them when an interaction arrived with a very old date, and remove the entries already stored.
+- Follow links from other sites now open the right Following screen when only the blog profile or only author profiles are enabled.
+- Mastodon apps no longer show the blog profile as the author of visitor comments on multisite networks.
+- Mentions of the blog profile open the profile again in Mastodon 5, not the website.
+- Prevent Comment Reply Email Notification from sending emails to Fediverse handles when remote comments receive replies.
+- The prompt to share your yearly Fediverse stats only opens for the first new post on your site in December and January, not for every new post.
+- The Reader no longer shows an empty feed to users who cannot edit the posts of others, like Authors.
 
 ### 9.5.0 - 2026-11-30
 #### Security
@@ -340,73 +401,6 @@ For reasons of data protection, it is not possible to see the followers of other
 - Links to remote profiles in the Followers and Following blocks are now limited to regular web addresses when paging through the list.
 - Replies cached on posts in the blog profile's reader feed are no longer readable by logged-out visitors through the WordPress REST API.
 - Signatures on incoming requests are now checked against the address the request was actually sent to.
-
-### 9.3.0 - 2026-09-02
-#### Security
-- Block markup in posts from remote accounts is now removed before the post is saved.
-- Follow, reply and reaction links advertised by other Fediverse servers now have to be regular web addresses.
-- Followers, cached remote profiles, and reader posts are no longer readable by logged-out visitors through the WordPress REST API, and the setting that hides your follower list is now honoured everywhere.
-- Inline styles are now removed from posts and profiles that come from remote accounts.
-- Posts from remote accounts are now shown in the Social Web reader exactly as the site stored them.
-- Replies from remote accounts are now filtered before they are saved when an administrator imports them through search.
-
-#### Added
-- Add a notification setting to turn off emails about likes, reposts, and quotes without silencing real comments and replies.
-- Add the Fediverse and ActivityPub logos to the block editor's icon library on WordPress 7.1 and newer.
-- Federate podcast episodes published with Jetpack, including their audio file and cover art.
-
-#### Changed
-- Enable RFC 9421 HTTP Message Signatures by default.
-
-#### Fixed
-- Apps connected through the ActivityPub API now use the standard ActivityPub API permission names. Fetching remote content through your site is treated as reading rather than posting, so an app needs read permission for it.
-- Apps now see the real error when a post they open through your site is missing, instead of a generic failure.
-- Comment author names are no longer altered on comments that did not come from the fediverse.
-- Fixed a crash that could fill the error log when another server edited a reply to a post that is no longer shared to the Fediverse.
-- Fixed an error that could break embeds of Fediverse posts whose author was sent in an unexpected format.
-- Fixed an error that could occur when looking up a profile on another Fediverse server that sends back an unexpected response.
-- Fixed backslashes disappearing from titles and content in posts from remote accounts.
-- Fixed responses to ActivityPub addresses written with different capitalisation not being cached correctly.
-- Fixed the Application actor not being found when its address was written with different capitalisation.
-- Fixed the Mastodon importer creating duplicate posts when an archive was imported a second time.
-- Fixed titles, summaries, captions and display names from remote accounts being stored with stray markup.
-- Imported Mastodon media descriptions now have unsafe HTML removed before they are saved.
-- Imported Mastodon replies now have unsafe HTML removed before they are saved as comments.
-- Improve how blocked accounts are matched.
-- Improve permission checks for third-party apps connected through the ActivityPub API.
-- Improve validation of incoming activities from other servers.
-- Screen readers now announce errors in the follow, reply and reaction dialogs.
-- Text inside hidden page elements, like invisible dialog pop-ups, no longer shows up in posts shared to the Fediverse.
-- The blog profile can be found again from other Fediverse servers on sites that also run Polylang.
-
-### 9.2.2 - 2026-08-11
-#### Fixed
-- Fixed avatars and emoji occasionally failing to cache, and the file warnings that came with it.
-- Fixed deletions from Mastodon and other servers not removing the corresponding comment on your site.
-- Fixed some styles not loading on the Fediverse admin screens and in the Followers and Following blocks.
-- Fixed the editor warning about unsaved changes right after saving a post with an older date.
-
-### 9.2.1 - 2026-08-03
-#### Fixed
-- Fixed duplicate entries and failed undo actions for activities received from other WordPress sites.
-- Fixed posts and profiles not being found on Mastodon and other Fediverse software, which happened when a request asked for ActivityPub data but also accepted HTML as a low-priority fallback.
-- Fixed remote profiles and followers not being found when their address contains unusual characters.
-- Improved checks on boosted content so it is only accepted from the server that published it.
-- Improve escaping of embedded link URLs in federated content.
-- Improve permission checks for admin-only actions.
-- Improve validation of incoming federated activities so the signing key and referenced objects are bound to the sender.
-
-### 9.2.0 - 2026-07-31
-#### Changed
-- ActivityPub responses are now served only to clients that ask for ActivityPub data and nothing else, which keeps that data out of page caches meant for regular web pages.
-- Only users enabled for ActivityPub can obtain and use OAuth access tokens.
-
-#### Removed
-- Remove support for the WP REST Cache plugin.
-
-#### Fixed
-- Hide the heading on the Followers and Following blocks when its text is cleared, matching the Reactions block.
-- Under Authorized Fetch, ActivityPub responses are no longer stored by page caches such as LiteSpeed or Surge.
 
 See full Changelog on [GitHub](https://github.com/Automattic/wordpress-activitypub/blob/trunk/CHANGELOG.md).
 

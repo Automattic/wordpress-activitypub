@@ -1,4 +1,0 @@
-Significance: patch
-Type: changed
-
-Event streams only accept the access token in the Authorization header, no longer in the URL.

@@ -34,7 +34,7 @@ abstract class File {
 	/**
 	 * Seconds all downloads of a request may take together.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @var int
 	 */
@@ -43,7 +43,7 @@ abstract class File {
 	/**
 	 * Seconds a download needs at least, so a file is not given up for less.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @var int
 	 */

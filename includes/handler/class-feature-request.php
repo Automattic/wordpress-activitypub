@@ -46,7 +46,7 @@ class Feature_Request {
 	 * Stamps are stored and looked up under {@see get_stamp_key()}. Only stamps from
 	 * before that key existed are stored under this one.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @var string
 	 */
@@ -239,7 +239,7 @@ class Feature_Request {
 	 * shares the user meta across all sites. So the key carries the site's table prefix, like a
 	 * user option, and a stamp only exists on its own site.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @return string The meta key.
 	 */

@@ -1,4 +1,0 @@
-Significance: patch
-Type: fixed
-
-Fix the notification emails showing HTML codes instead of apostrophes and ampersands in the subject, and the new follower email losing its layout in Gmail.

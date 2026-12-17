@@ -188,7 +188,7 @@ class Statistics {
 	 *
 	 * The total number of followers is not activity, it is never zero on an active site.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param array $stats The monthly stats.
 	 *

@@ -1,4 +1,0 @@
-Significance: patch
-Type: fixed
-
-Accounts you follow from the WordPress admin no longer stay "Pending" on WordPress 7.2 after they accept.

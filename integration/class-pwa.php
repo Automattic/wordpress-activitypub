@@ -23,7 +23,7 @@ use function Activitypub\get_rest_url_by_path;
  * @see https://wordpress.org/plugins/pwa-for-wp/
  * @see https://wordpress.org/plugins/iworks-pwa/
  *
- * @since unreleased
+ * @since 9.6.0
  */
 class Pwa {
 
@@ -56,7 +56,7 @@ class Pwa {
 	/**
 	 * Add the interaction endpoint as handler of the Fediverse link schemes to a web app manifest.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param array $manifest The web app manifest.
 	 *

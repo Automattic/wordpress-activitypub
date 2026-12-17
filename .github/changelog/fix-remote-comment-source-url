@@ -1,4 +1,0 @@
-Significance: patch
-Type: security
-
-Replies, quotes and reactions from other servers are found by their own ID, not by a link they send along.

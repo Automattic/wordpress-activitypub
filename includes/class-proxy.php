@@ -233,7 +233,7 @@ class Proxy {
 	 * Only reads the cache and never fetches. An alias and a remembered failure count as an
 	 * entry, because {@see Proxy::purge()} removes them just the same.
 	 *
-	 * @since unreleased
+	 * @since 9.6.0
 	 *
 	 * @param string|array|null $id The ActivityPub id, or an object with an id.
 	 *

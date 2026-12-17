@@ -1,4 +1,0 @@
-Significance: patch
-Type: security
-
-Mastodon apps only change the blog profile or show a hidden follower list for users who may do so, and get cleaned content from other servers.

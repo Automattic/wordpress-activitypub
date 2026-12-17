@@ -1,4 +1,0 @@
-Significance: patch
-Type: security
-
-Tighten who can manage the extra profile fields and the data the Reader keeps from other servers.

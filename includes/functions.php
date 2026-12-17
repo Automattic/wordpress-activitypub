@@ -462,7 +462,7 @@ function get_meta_ids_by_value( $meta_type, $object_id, $meta_key, $meta_value )
  * Browsers show `&#091;` as `[` again, in text and in attributes. Both `[` and `&#91;` are
  * written in this form, which core keeps as text.
  *
- * @since unreleased
+ * @since 9.6.0
  *
  * @param string $html The HTML.
  *

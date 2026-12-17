@@ -256,7 +256,7 @@ class Signature {
 	 * Only the request headers are taken, as the REST API does, so a signature can only cover
 	 * what the client sent.
 	 *
-	 * @since unreleased Returns only the request headers.
+	 * @since 9.6.0 Returns only the request headers.
 	 *
 	 * @param array $server The $_SERVER array.
 	 *
