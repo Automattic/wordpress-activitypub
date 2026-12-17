@@ -698,6 +698,7 @@ class Test_Post extends \WP_UnitTestCase {
 			),
 			'role none'         => \sprintf( '<p><img src="%s" alt="" role="none"/><img src="%s" alt=""/></p>', $decorative, $image ),
 			'role presentation' => \sprintf( '<p><img src="%s" alt="" role="Presentation"/><img src="%s" alt=""/></p>', $decorative, $image ),
+			'role list'         => \sprintf( '<p><img src="%s" alt="" role="none presentation"/><img src="%s" alt="" role="img presentation"/></p>', $decorative, $image ),
 		);
 
 		foreach ( $contents as $name => $content ) {

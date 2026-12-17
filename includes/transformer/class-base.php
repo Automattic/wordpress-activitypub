@@ -507,7 +507,9 @@ abstract class Base {
 		// phpcs:ignore Squiz.PHP.DisallowSizeFunctionsInLoops.Found
 		while ( $tags->next_tag( array( 'tag_name' => 'img' ) ) && ( \count( $images ) <= $max_images ) ) {
 			// A decorative image carries no information, and an attachment cannot say so.
-			if ( \in_array( \strtolower( (string) $tags->get_attribute( 'role' ) ), array( 'none', 'presentation' ), true ) ) {
+			// Of a list of roles, the first one counts.
+			$role = \strtok( \strtolower( (string) $tags->get_attribute( 'role' ) ), " \t\n\r\f" );
+			if ( \in_array( $role, array( 'none', 'presentation' ), true ) ) {
 				continue;
 			}
 
