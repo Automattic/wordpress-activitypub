@@ -11,6 +11,7 @@ use Activitypub\Collection\Actors;
 use Activitypub\Collection\Blocked_Actors;
 use Activitypub\Collection\Followers;
 use Activitypub\Collection\Remote_Actors;
+use Activitypub\Tests\Uri_Test_Cases;
 
 /**
  * Test class for Activitypub Followers.
@@ -18,6 +19,7 @@ use Activitypub\Collection\Remote_Actors;
  * @coversDefaultClass \Activitypub\Collection\Followers
  */
 class Test_Followers extends \WP_UnitTestCase {
+	use Uri_Test_Cases;
 
 	/**
 	 * Actors.
@@ -98,6 +100,99 @@ class Test_Followers extends \WP_UnitTestCase {
 	public function tear_down() {
 		\remove_filter( 'pre_get_remote_metadata_by_actor', array( get_called_class(), 'pre_get_remote_metadata_by_actor' ) );
 		parent::tear_down();
+	}
+
+	/**
+	 * Adding a follower must allow lookup by the original actor ID.
+	 *
+	 * @covers ::add
+	 * @covers ::get_by_uri
+	 * @dataProvider uri_provider
+	 * @group uri-lookup
+	 * @param string $uri Original actor ID.
+	 */
+	public function test_get_by_uri_with_special_characters( $uri ) {
+		$actor    = $this->actor_for_uri( $uri );
+		$metadata = static function ( $pre, $actor_uri ) use ( $actor, $uri ) {
+			return $actor_uri === $uri ? $actor : $pre;
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata, 9, 2 );
+		try {
+			$post_id = Followers::add( 1, $uri );
+		} finally {
+			\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata, 9 );
+		}
+		$this->assertIsInt( $post_id );
+		$found = Followers::get_by_uri( 1, $uri );
+		$this->assertInstanceOf( 'WP_Post', $found );
+		$this->assertSame( $post_id, $found->ID );
+	}
+
+	/**
+	 * A follower is still found after its actor was updated, which rewrites the stored guid.
+	 *
+	 * @covers ::get_by_uri
+	 * @dataProvider uri_provider
+	 * @group uri-lookup
+	 * @param string $uri Original actor ID.
+	 */
+	public function test_get_by_uri_after_update_with_special_characters( $uri ) {
+		$actor   = $this->actor_for_uri( $uri );
+		$post_id = Remote_Actors::create( $actor );
+		\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, '1' );
+		$this->with_rewritten_guid(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
+
+		$found = Followers::get_by_uri( 1, $uri );
+		$this->assertInstanceOf( 'WP_Post', $found );
+		$this->assertSame( $post_id, $found->ID );
+		$this->assertWPError( Followers::get_by_uri( 2, $uri ), 'Only a follower of that user is found.' );
+	}
+
+	/**
+	 * A follower is still found after its actor was updated in wp-admin, which also runs the guid through `wp_kses_data()`.
+	 *
+	 * @covers ::get_by_uri
+	 * @dataProvider uri_provider
+	 * @group uri-lookup
+	 * @param string $uri Original actor ID.
+	 */
+	public function test_get_by_uri_after_update_in_admin( $uri ) {
+		$actor   = $this->actor_for_uri( $uri );
+		$post_id = Remote_Actors::create( $actor );
+		\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, '1' );
+		$this->with_admin_guid_filters(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
+
+		$found = Followers::get_by_uri( 1, $uri );
+		$this->assertInstanceOf( 'WP_Post', $found );
+		$this->assertSame( $post_id, $found->ID );
+	}
+
+	/**
+	 * With two rows for one actor, the follower is found on the row that holds the follow.
+	 *
+	 * Sites hit by the old lookup can have such a duplicate: the updated row, and a second one created later.
+	 *
+	 * @covers ::get_by_uri
+	 */
+	public function test_get_by_uri_finds_follower_on_duplicate_row() {
+		$uri   = 'https://example.com/uri-test/?a=1&b=2';
+		$actor = $this->actor_for_uri( $uri );
+		$first = Remote_Actors::create( $actor );
+		Remote_Actors::update( $first, $actor );
+		$second = Remote_Actors::create( $actor );
+		\add_post_meta( $second, Followers::FOLLOWER_META_KEY, '1' );
+
+		$found = Followers::get_by_uri( 1, $uri );
+		$this->assertInstanceOf( 'WP_Post', $found );
+		$this->assertSame( $second, $found->ID );
 	}
 
 	/**
@@ -691,5 +786,68 @@ class Test_Followers extends \WP_UnitTestCase {
 			array( 'user@example.com', 'user' ),
 			array( 'https://example.com', 'https://example.com' ),
 		);
+	}
+
+	/**
+	 * A follower is only found by the exact actor ID.
+	 *
+	 * @covers ::get_by_uri
+	 * @dataProvider lookalike_uri_provider
+	 *
+	 * @param string $stored    The stored ID.
+	 * @param string $requested The requested ID.
+	 */
+	public function test_get_by_uri_matches_exact_id( $stored, $requested ) {
+		$post_id = Remote_Actors::create( $this->actor_for_uri( $stored ) );
+		\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, 1 );
+
+		$this->assertWPError( Followers::get_by_uri( 1, $requested ) );
+
+		// The other host's own actor, following the same user.
+		$other_id = Remote_Actors::create( $this->actor_for_uri( $requested ) );
+		\add_post_meta( $other_id, Followers::FOLLOWER_META_KEY, 1 );
+
+		$this->assertSame( $other_id, Followers::get_by_uri( 1, $requested )->ID );
+		$this->assertSame( $post_id, Followers::get_by_uri( 1, $stored )->ID );
+	}
+
+	/**
+	 * Test that get_by_authority() only returns followers whose inbox is on the host of the authority.
+	 *
+	 * @covers ::get_by_authority
+	 */
+	public function test_get_by_authority_matches_the_host_of_the_inbox() {
+		// Inbox of the actor, and whether it is on `foo.example`.
+		$inboxes = array(
+			'https://foo.example/inbox'                   => true,
+			'https://FOO.example/users/b/inbox'           => true,
+			'https://foo.example:8443/inbox'              => true,
+			'https://foo.examples.example/inbox'          => false,
+			'https://foo.example.other.example/inbox'     => false,
+			'https://other.example/https://foo.example/c' => false,
+			'https://foo.example@other.example/inbox'     => false,
+			'https://foó.example/inbox'                   => false,
+		);
+
+		$expected = array();
+		foreach ( $inboxes as $inbox => $matches ) {
+			$post_id = self::factory()->post->create(
+				array(
+					'post_type'   => Remote_Actors::POST_TYPE,
+					'post_status' => 'publish',
+				)
+			);
+			\add_post_meta( $post_id, '_activitypub_inbox', $inbox );
+			\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, 1 );
+
+			if ( $matches ) {
+				$expected[] = $post_id;
+			}
+		}
+
+		$found = \wp_list_pluck( Followers::get_by_authority( 1, 'https://foo.example' ), 'ID' );
+		\sort( $found );
+
+		$this->assertSame( $expected, $found );
 	}
 }

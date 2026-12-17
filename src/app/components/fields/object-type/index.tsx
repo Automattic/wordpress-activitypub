@@ -22,6 +22,7 @@ export const objectTypeField: Field< FeedPost > = {
 	getValue: ( { item }: { item: FeedPost } ): number => item.ap_object_type?.[ 0 ],
 	getElements: async (): Promise< { value: number; label: string }[] > => {
 		const records: Term[] = await resolveSelect( coreDataStore ).getEntityRecords( 'taxonomy', 'ap_object_type', {
+			context: 'view',
 			per_page: -1,
 			orderby: 'count',
 			order: 'desc',

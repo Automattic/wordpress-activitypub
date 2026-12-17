@@ -7,8 +7,11 @@
 
 namespace Activitypub\Tests\Rest;
 
+use Activitypub\Activity\Activity;
 use Activitypub\Collection\Actors;
 use Activitypub\Collection\Inbox as Inbox_Collection;
+use Activitypub\Collection\Remote_Posts;
+use Activitypub\Moderation;
 
 /**
  * Test class for Activitypub Rest Inbox.
@@ -74,6 +77,56 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	}
 
 	/**
+	 * Data provider for actors that cannot be read.
+	 *
+	 * @return array[] Test cases: [ actor ].
+	 */
+	public function data_unreadable_actor() {
+		return array(
+			'object without id' => array( array( 'type' => 'Person' ) ),
+			'empty object'      => array( new \stdClass() ),
+			'empty list'        => array( array() ),
+			'empty string'      => array( '' ),
+			'list without ids'  => array( array( array( 'type' => 'Person' ) ) ),
+		);
+	}
+
+	/**
+	 * A delivery whose actor cannot be read is rejected, whatever its type.
+	 *
+	 * @dataProvider data_unreadable_actor
+	 * @covers ::register_routes
+	 *
+	 * @param mixed $actor The actor value.
+	 */
+	public function test_unreadable_actor_is_rejected( $actor ) {
+		$types = array( 'Create', 'Update', 'Delete', 'Undo', 'Follow', 'Like', 'Announce', 'Accept', 'Reject', 'Move', 'QuoteRequest', 'FeatureRequest' );
+
+		foreach ( $types as $type ) {
+			$json = array(
+				'id'     => 'https://remote.example/activities/1',
+				'type'   => $type,
+				'actor'  => $actor,
+				'object' => array(
+					'id'      => 'https://other.example/notes/1',
+					'type'    => 'Note',
+					'content' => 'Hello',
+				),
+			);
+
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $json ) );
+
+			$response = \rest_do_request( $request );
+
+			// Some types check their object first, before the sender is checked.
+			$this->assertSame( 400, $response->get_status(), $type );
+			$this->assertContains( $response->get_data()['code'], array( 'activitypub_actor_without_id', 'rest_invalid_param' ), $type );
+		}
+	}
+
+	/**
 	 * Test create request global inbox.
 	 *
 	 * @covers ::create_item
@@ -113,6 +166,35 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		// Dispatch the request.
 		$response = \rest_do_request( $request );
 		$this->assertEquals( 202, $response->get_status() );
+
+		// Image-only replies must pass the same REST validation as text replies.
+		\update_option( 'activitypub_allow_comment_images', '1' );
+		unset( $json['object']['content'] );
+		$json['id']                  .= '/image';
+		$json['object']['id']        .= '/image';
+		$json['object']['attachment'] = array(
+			'type' => 'Image',
+			'url'  => 'https://example.com/photo.jpg',
+		);
+		$request                      = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+		$request->set_header( 'Content-Type', 'application/activity+json' );
+		$request->set_body( \wp_json_encode( $json ) );
+		$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+		foreach ( array(
+			42,
+			true,
+			array(
+				'type' => 'Image',
+				'url'  => 42,
+			),
+			'/photo.jpg',
+			'//remote.example/photo.jpg',
+		) as $url ) {
+			$json['object']['attachment']['url'] = $url;
+			$request->set_body( \wp_json_encode( $json ) );
+			$this->assertSame( 400, \rest_do_request( $request )->get_status() );
+		}
+		\delete_option( 'activitypub_allow_comment_images' );
 
 		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
 	}
@@ -255,6 +337,380 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		\delete_option( 'disallowed_keys' );
 		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
 		\remove_action( 'activitypub_inbox', array( $inbox_action, 'action' ) );
+	}
+
+	/**
+	 * An owner's block stops every activity that targets their content, before any handler runs.
+	 *
+	 * The activity also goes to another local user who has not blocked the actor, so a handler
+	 * would run for that recipient if only recipients decided.
+	 *
+	 * @dataProvider data_owner_blocked_activities
+	 * @covers ::create_item
+	 * @covers \Activitypub\Moderation::activity_is_blocked_by_content_owner
+	 *
+	 * @param string $type     The activity type.
+	 * @param string $target   Where the activity points: `post`, `comment`, `remote comment`, `remote post` or `comment on remote post`.
+	 * @param string $property How it points there: `object`, `inReplyTo` or `quote`.
+	 * @param bool   $blocked  Whether the owner's block stops it.
+	 * @param bool   $as_object Whether an object names the target, by its id, with a url elsewhere.
+	 */
+	public function test_owner_block_stops_activity( $type, $target, $property, $blocked = true, $as_object = false ) {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
+
+		$actor     = 'https://remote.example/@test';
+		$owner     = self::factory()->user->create( array( 'role' => 'author' ) );
+		$other     = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id   = self::factory()->post->create( array( 'post_author' => 'comment' === $target ? $other : $owner ) );
+		$target_id = \get_permalink( $post_id );
+		if ( \in_array( $target, array( 'remote post', 'comment on remote post' ), true ) ) {
+			// A cached remote object, here with an author, which does not make it that user's content.
+			$target_id = 'https://elsewhere.example/post/1';
+			$post_id   = self::factory()->post->create(
+				array(
+					'post_type'   => Remote_Posts::POST_TYPE,
+					'post_author' => $owner,
+					'guid'        => $target_id,
+				)
+			);
+		}
+		if ( 'comment on remote post' === $target ) {
+			$target = 'comment';
+		}
+		if ( 'comment' === $target ) {
+			$comment_id = self::factory()->comment->create(
+				array(
+					'comment_post_ID' => $post_id,
+					'user_id'         => $owner,
+				)
+			);
+			$target_id  = \add_query_arg( 'c', $comment_id, \home_url( '/' ) );
+		}
+		if ( 'remote comment' === $target ) {
+			// A reply received earlier, so it has no local author and the post's author decides.
+			$target_id = 'https://elsewhere.example/reply/1';
+			self::factory()->comment->create(
+				array(
+					'comment_post_ID' => $post_id,
+					'comment_meta'    => array(
+						'source_id' => $target_id,
+						'protocol'  => 'activitypub',
+					),
+				)
+			);
+		}
+
+		if ( $as_object ) {
+			// The block check has to find the target the way the handlers do: by its id, not its url.
+			$target_id = array(
+				'id'   => $target_id,
+				'type' => 'Image',
+				'url'  => 'https://elsewhere.example/file.jpg',
+			);
+		}
+
+		$object = array(
+			'id'        => 'https://remote.example/post/' . $type,
+			'type'      => 'Note',
+			'content'   => 'Hello',
+			'published' => '2020-01-01T00:00:00Z',
+		);
+		if ( 'object' !== $property ) {
+			$object[ $property ] = $target_id;
+		}
+
+		$json = array(
+			'id'     => 'https://remote.example/activity/' . $type,
+			'type'   => $type,
+			'actor'  => $actor,
+			'object' => 'object' === $property ? $target_id : $object,
+			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public', Actors::get_by_id( $other )->get_id() ),
+		);
+		if ( 'QuoteRequest' === $type ) {
+			$json['instrument'] = $object;
+		}
+
+		// Blocking an actor stores its profile, so serve one without a request.
+		$profile = static function ( $response, $url ) use ( $actor ) {
+			return $actor === $url ? array(
+				'id'                => $actor,
+				'type'              => 'Person',
+				'preferredUsername' => 'sender',
+				'inbox'             => $actor . '/inbox',
+			) : $response;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+
+		$fired  = array();
+		$record = static function ( $hook ) use ( &$fired ) {
+			if ( \preg_match( '/^activitypub_(handled_)?inbox(_|$)/', $hook ) && 'activitypub_inbox_create_item' !== $hook ) {
+				$fired[] = $hook;
+			}
+		};
+
+		$send = function () use ( $json, $record, &$fired ) {
+			$fired   = array();
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $json ) );
+
+			\add_action( 'all', $record );
+			$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+			\remove_action( 'all', $record );
+
+			return $fired;
+		};
+
+		// Without the block the activity reaches the handlers, so the test below is not passing by accident.
+		$this->assertNotEmpty( $send(), 'The activity should reach the handlers without a block.' );
+
+		$this->assertTrue( Moderation::add_user_block( $owner, Moderation::TYPE_ACTOR, $actor ) );
+		if ( $blocked ) {
+			$this->assertSame( array(), $send(), 'No handler may see an activity the content owner blocked.' );
+		} else {
+			$this->assertNotEmpty( $send(), 'A cached remote object has no owner whose block stops the activity.' );
+		}
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
+	 * No block stops a sender from taking back what it sent.
+	 *
+	 * @dataProvider data_retractions
+	 * @covers ::create_item
+	 * @covers \Activitypub\Moderation::activity_is_blocked
+	 *
+	 * @param string $type The retracting activity type.
+	 */
+	public function test_blocks_do_not_stop_retractions( $type ) {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
+
+		$actor     = 'https://remote.example/@test';
+		$recipient = self::factory()->user->create( array( 'role' => 'author' ) );
+		$profile   = static function ( $response, $url ) use ( $actor ) {
+			return $actor === $url ? array(
+				'id'                => $actor,
+				'type'              => 'Person',
+				'preferredUsername' => 'sender',
+				'inbox'             => $actor . '/inbox',
+			) : $response;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+
+		// Blocked site-wide and by the only recipient.
+		$this->assertTrue( Moderation::add_site_block( Moderation::TYPE_ACTOR, $actor ) );
+		$this->assertTrue( Moderation::add_user_block( $recipient, Moderation::TYPE_ACTOR, $actor ) );
+
+		$fired  = array();
+		$record = static function ( $hook ) use ( &$fired ) {
+			if ( \preg_match( '/^activitypub_(handled_)?inbox_(shared_)?(delete|undo|reject)$/', $hook ) ) {
+				$fired[] = $hook;
+			}
+		};
+
+		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+		$request->set_header( 'Content-Type', 'application/activity+json' );
+		$request->set_body(
+			\wp_json_encode(
+				array(
+					'id'     => 'https://remote.example/activity/' . $type,
+					'type'   => $type,
+					'actor'  => $actor,
+					// A Reject answers our Follow, so it carries that Follow.
+					'object' => 'Reject' === $type ? array(
+						'id'     => \home_url( '/?follow=1' ),
+						'type'   => 'Follow',
+						'actor'  => Actors::get_by_id( $recipient )->get_id(),
+						'object' => $actor,
+					) : 'https://remote.example/post/1',
+					'to'     => array( 'https://www.w3.org/ns/activitystreams#Public', Actors::get_by_id( $recipient )->get_id() ),
+				)
+			)
+		);
+
+		\add_action( 'all', $record );
+		$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+		\remove_action( 'all', $record );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\delete_option( 'activitypub_actor_mode' );
+
+		$this->assertNotEmpty( $fired, 'A block must not keep a retraction from its handler.' );
+	}
+
+	/**
+	 * Activity types that change or remove a comment they find by its ID.
+	 *
+	 * @return array[] Activity type.
+	 */
+	public function data_comment_changing_activities() {
+		return array(
+			'Create' => array( 'Create' ),
+			'Update' => array( 'Update' ),
+			'Delete' => array( 'Delete' ),
+			'Undo'   => array( 'Undo' ),
+		);
+	}
+
+	/**
+	 * An activity only changes or removes a comment that was received over ActivityPub.
+	 *
+	 * A comment of this site can carry the ID it had on another server, for example after an
+	 * import. A new activity type that finds comments by their ID belongs in the data provider.
+	 *
+	 * @dataProvider data_comment_changing_activities
+	 * @covers ::create_item
+	 * @covers \Activitypub\Collection\Interactions::update_comment
+	 * @covers \Activitypub\Collection\Inbox::undo
+	 *
+	 * @param string $type The activity type.
+	 */
+	public function test_activities_only_change_received_comments( $type ) {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+
+		$actor   = 'https://remote.example/@test';
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+
+		$profile = static function ( $response, $url ) use ( $actor ) {
+			return $actor === $url ? array(
+				'id'                => $actor,
+				'type'              => 'Person',
+				'preferredUsername' => 'sender',
+				'inbox'             => $actor . '/inbox',
+			) : $response;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+
+		// The other server reports the object as gone, which is what confirms a Delete.
+		$gone = static function () {
+			return array(
+				'response' => array( 'code' => 410 ),
+				'body'     => '',
+			);
+		};
+		\add_filter( 'pre_http_request', $gone );
+
+		// The received comment shows that the activity reaches the comment, so the other case is not passing by accident.
+		foreach ( array( true, false ) as $received ) {
+			$source_id  = \sprintf( 'https://remote.example/notes/%s-%d', \strtolower( $type ), $received );
+			$comment_id = self::factory()->comment->create(
+				array(
+					'comment_post_ID' => $post_id,
+					'comment_content' => 'Original',
+					'comment_meta'    => \array_filter(
+						array(
+							'source_id' => $source_id,
+							'protocol'  => $received ? 'activitypub' : '',
+						)
+					),
+				)
+			);
+
+			$object = array(
+				'id'           => $source_id,
+				'type'         => 'Note',
+				'attributedTo' => $actor,
+				'content'      => 'Edited',
+				'inReplyTo'    => \get_permalink( $post_id ),
+				'published'    => '2020-01-01T00:00:00Z',
+			);
+
+			if ( 'Delete' === $type ) {
+				$object = array(
+					'id'   => $source_id,
+					'type' => 'Tombstone',
+				);
+			}
+
+			if ( 'Undo' === $type ) {
+				// Here the comment stands for the one a Like is stored as, under the ID of the Like.
+				$like = new Activity();
+				$like->set_id( $source_id );
+				$like->set_type( 'Like' );
+				$like->set_actor( $actor );
+				$like->set_object( \get_permalink( $post_id ) );
+				$this->assertIsInt( Inbox_Collection::add( $like, self::$user_id ) );
+
+				$object = array(
+					'id'     => $source_id,
+					'type'   => 'Like',
+					'actor'  => $actor,
+					'object' => \get_permalink( $post_id ),
+				);
+			}
+
+			$json = array(
+				'id'     => $source_id . '#' . $type,
+				'type'   => $type,
+				'actor'  => $actor,
+				'object' => $object,
+				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public', Actors::get_by_id( self::$user_id )->get_id() ),
+			);
+
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $json ) );
+			$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+
+			$comment = \get_comment( $comment_id );
+			$changed = ! $comment || 'Original' !== $comment->comment_content;
+
+			if ( $received ) {
+				$this->assertTrue( $changed, 'The activity should change a comment that was received.' );
+			} else {
+				$this->assertFalse( $changed, 'No activity may change a comment that was not received.' );
+			}
+		}
+
+		\remove_filter( 'pre_http_request', $gone );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+	}
+
+	/**
+	 * Retracting activity types.
+	 *
+	 * @return array[] Activity type.
+	 */
+	public function data_retractions() {
+		return array(
+			'Delete' => array( 'Delete' ),
+			'Undo'   => array( 'Undo' ),
+			'Reject' => array( 'Reject' ),
+		);
+	}
+
+	/**
+	 * Activities that target a local post or comment.
+	 *
+	 * @return array[] Activity type, target and the property that points there.
+	 */
+	public function data_owner_blocked_activities() {
+		return array(
+			'reply to a post'                     => array( 'Create', 'post', 'inReplyTo' ),
+			'edited reply'                        => array( 'Update', 'post', 'inReplyTo' ),
+			'quote of a post'                     => array( 'Create', 'post', 'quote' ),
+			'like of a post'                      => array( 'Like', 'post', 'object' ),
+			'repost of a post'                    => array( 'Announce', 'post', 'object' ),
+			'quote request'                       => array( 'QuoteRequest', 'post', 'object' ),
+			'reply to a comment'                  => array( 'Create', 'comment', 'inReplyTo' ),
+			'like of a comment'                   => array( 'Like', 'comment', 'object' ),
+			'reply to a remote comment'           => array( 'Create', 'remote comment', 'inReplyTo' ),
+			'reply to a remote post'              => array( 'Create', 'remote post', 'inReplyTo', false ),
+			'reply to a comment on a remote post' => array( 'Create', 'comment on remote post', 'inReplyTo' ),
+			'deleting its own reply'              => array( 'Delete', 'remote comment', 'object', false ),
+			'undoing its own reaction'            => array( 'Undo', 'remote comment', 'object', false ),
+			'like named by an object'             => array( 'Like', 'post', 'object', true, true ),
+			'reply named by an object'            => array( 'Create', 'post', 'inReplyTo', true, true ),
+			'quote named by an object'            => array( 'Create', 'post', 'quote', true, true ),
+			'quote request named by an object'    => array( 'QuoteRequest', 'post', 'object', true, true ),
+		);
 	}
 
 	/**
@@ -606,6 +1062,41 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
 			\delete_option( 'activitypub_actor_mode' );
 		}
+	}
+
+	/**
+	 * Test that activity types that are not text are rejected.
+	 *
+	 * @covers ::create_item
+	 */
+	public function test_create_item_rejects_activity_type_that_is_not_text() {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+
+		foreach ( array( array( 'Create' ), array( 'name' => 'Create' ), 1 ) as $type ) {
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body(
+				\wp_json_encode(
+					array(
+						'id'     => 'https://remote.example/@id',
+						'type'   => $type,
+						'actor'  => 'https://remote.example/@test',
+						'object' => array(
+							'id'      => 'https://remote.example/post/test',
+							'type'    => 'Note',
+							'content' => 'Hi.',
+						),
+					)
+				)
+			);
+
+			$response = \rest_do_request( $request );
+
+			$this->assertSame( 400, $response->get_status() );
+			$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		}
+
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
 	}
 
 	/**
@@ -2156,7 +2647,9 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		);
 
 		$method = new \ReflectionMethod( $this->inbox_controller, 'verify_activity_id' );
-		$method->setAccessible( true );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
 		$result = $method->invoke( $this->inbox_controller, $request );
 
 		$this->assertWPError( $result );
@@ -2181,5 +2674,39 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		}
 
 		$this->assertSame( array( 'verify_signature' ), $callbacks );
+	}
+
+	/**
+	 * Every route that takes an actor reads it by its id, as the signature checks do.
+	 *
+	 * The sanitized value is what the permission callback and the handlers read, so an actor
+	 * sent as an object has to become its id, not the url it names. Loops over every route in
+	 * the namespace, so a new route with an actor argument is covered as soon as it is added.
+	 *
+	 * @coversNothing
+	 */
+	public function test_actor_arguments_are_read_by_their_id() {
+		$actor = array(
+			'id'   => 'https://remote.example/users/alice',
+			'type' => 'Image',
+			'url'  => 'https://cdn.example/users/bob',
+		);
+
+		$checked = 0;
+		foreach ( \rest_get_server()->get_routes( ACTIVITYPUB_REST_NAMESPACE ) as $route => $handlers ) {
+			foreach ( $handlers as $handler ) {
+				if ( empty( $handler['args']['actor']['sanitize_callback'] ) ) {
+					continue;
+				}
+
+				$request = new \WP_REST_Request( 'POST', $route );
+				$value   = \call_user_func( $handler['args']['actor']['sanitize_callback'], $actor, $request, 'actor' );
+
+				$this->assertSame( 'https://remote.example/users/alice', $value, $route );
+				++$checked;
+			}
+		}
+
+		$this->assertGreaterThan( 0, $checked );
 	}
 }

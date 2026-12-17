@@ -13,6 +13,7 @@ use Activitypub\Collection\Actors;
 use function Activitypub\add_to_outbox;
 use function Activitypub\get_post_id;
 use function Activitypub\get_wp_object_state;
+use function Activitypub\is_importing;
 use function Activitypub\is_post_disabled;
 use function Activitypub\is_post_publicly_queryable;
 
@@ -22,10 +23,14 @@ use function Activitypub\is_post_publicly_queryable;
 class Post {
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		// Post transitions.
+		\add_action( 'pre_post_update', array( self::class, 'save_canonical_url' ) );
 		\add_action( 'wp_after_insert_post', array( self::class, 'triage' ), 33, 4 );
+		\add_filter( 'add_post_metadata', array( self::class, 'skip_imported_federation_state' ), 10, 3 );
 
 		// Attachment transitions.
 		\add_action( 'add_attachment', array( self::class, 'transition_attachment_status' ) );
@@ -47,15 +52,72 @@ class Post {
 	}
 
 	/**
+	 * Preserve the published URL before post fields and terms change.
+	 *
+	 * @since 9.4.0
+	 *
+	 * @param int $post_id Post ID.
+	 * @return void
+	 */
+	public static function save_canonical_url( $post_id ) {
+		$post = \get_post( $post_id );
+		if ( ! $post || 'attachment' === $post->post_type || 'publish' !== $post->post_status || ACTIVITYPUB_OBJECT_STATE_FEDERATED !== get_wp_object_state( $post ) ) {
+			return;
+		}
+
+		\add_post_meta( $post_id, '_activitypub_canonical_url', \get_permalink( $post_id ), true );
+	}
+
+	/**
+	 * Drop the federation state that an import brings along.
+	 *
+	 * An export carries the state of the site it came from. Kept, it makes an
+	 * imported post look federated, and a later save sends an Update or Delete.
+	 *
+	 * @since 9.4.1
+	 *
+	 * @param null|bool $check    Whether to allow adding the metadata.
+	 * @param int       $post_id  Post ID.
+	 * @param string    $meta_key Metadata key.
+	 *
+	 * @return null|bool True to skip the metadata, the unchanged check otherwise.
+	 */
+	public static function skip_imported_federation_state( $check, $post_id, $meta_key ) {
+		if ( is_importing() && \in_array( $meta_key, array( 'activitypub_status', 'activitypub_deleted_at' ), true ) ) {
+			return true;
+		}
+
+		return $check;
+	}
+
+	/**
 	 * Triage post transitions and determine the appropriate Activity type.
 	 *
 	 * @param int      $post_id     Post ID.
 	 * @param \WP_Post $post        Post object.
 	 * @param bool     $update      Whether this is an existing post being updated.
 	 * @param \WP_Post $post_before Post object before the update.
+	 *
+	 * @return void
 	 */
 	public static function triage( $post_id, $post, $update, $post_before ) {
-		if ( \defined( 'WP_IMPORTING' ) && WP_IMPORTING ) {
+		$is_queryable = is_post_publicly_queryable( $post );
+		if ( 'attachment' !== $post->post_type && 'publish' === $post->post_status && $is_queryable ) {
+			\delete_post_meta( $post_id, '_activitypub_canonical_url' );
+		}
+
+		if ( is_importing() ) {
+			/*
+			 * Imported posts are old content. Mark them "Do not federate", so a later
+			 * save after the import (a link fixer, a bulk edit) does not send them to
+			 * followers as new posts. Only new, published posts: an update can hit a
+			 * post that was already federated, and a draft or scheduled post is new
+			 * content once it goes live.
+			 */
+			if ( ! $update && 'publish' === $post->post_status && \post_type_supports( $post->post_type, 'activitypub' ) ) {
+				\update_post_meta( $post_id, 'activitypub_content_visibility', ACTIVITYPUB_CONTENT_VISIBILITY_LOCAL );
+			}
+
 			return;
 		}
 
@@ -64,7 +126,6 @@ class Post {
 		}
 
 		$object_status = get_wp_object_state( $post );
-		$is_queryable  = is_post_publicly_queryable( $post );
 
 		// If the post is already soft-deleted and still non-public, do not create any more activities.
 		if ( ACTIVITYPUB_OBJECT_STATE_DELETED === $object_status && ! $is_queryable ) {
@@ -135,6 +196,26 @@ class Post {
 
 		// If the post was never federated before, it should be a Create activity.
 		if ( empty( $object_status ) && 'Update' === $type ) {
+			/*
+			 * An old post that was never federated stays local when something saves it
+			 * again, for example a link checker. It only federates when the save sends a
+			 * visibility, which the classic editor and the block editor sidebar do once
+			 * the author sees the setting. Both default such a post to "Do not federate".
+			 */
+			if ( \get_post_time( 'U', true, $post ) < \time() - MONTH_IN_SECONDS ) {
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing
+				$visibility_sent = isset( $_POST['activitypub_content_visibility'] );
+
+				if ( ! $visibility_sent ) {
+					$body            = \json_decode( (string) \WP_REST_Server::get_raw_data(), true );
+					$visibility_sent = isset( $body['meta']['activitypub_content_visibility'] );
+				}
+
+				if ( ! $visibility_sent ) {
+					return;
+				}
+			}
+
 			$type = 'Create';
 		}
 
@@ -155,16 +236,18 @@ class Post {
 			$type = 'Delete';
 		}
 
-		add_to_outbox( $post, $type, $post->post_author );
+		add_to_outbox( $post, $type, (int) $post->post_author );
 	}
 
 	/**
 	 * Schedules Activities for attachment transitions.
 	 *
 	 * @param int $post_id Attachment ID.
+	 *
+	 * @return void
 	 */
 	public static function transition_attachment_status( $post_id ) {
-		if ( \defined( 'WP_IMPORTING' ) && WP_IMPORTING ) {
+		if ( is_importing() ) {
 			return;
 		}
 
@@ -196,13 +279,15 @@ class Post {
 				return;
 		}
 
-		add_to_outbox( $post, $type, $post->post_author );
+		add_to_outbox( $post, $type, (int) $post->post_author );
 	}
 
 	/**
 	 * Schedule an Add activity when a post is added to the featured collection.
 	 *
 	 * @param int $post_id The post ID.
+	 *
+	 * @return void
 	 */
 	public static function schedule_featured_add( $post_id ) {
 		self::schedule_featured_update( $post_id, 'Add' );
@@ -212,6 +297,8 @@ class Post {
 	 * Schedule a Remove activity when a post is removed from the featured collection.
 	 *
 	 * @param int $post_id The post ID.
+	 *
+	 * @return void
 	 */
 	public static function schedule_featured_remove( $post_id ) {
 		self::schedule_featured_update( $post_id, 'Remove' );
@@ -227,9 +314,11 @@ class Post {
 	 *
 	 * @param int    $post_id       The post ID.
 	 * @param string $activity_type The activity type ('Add' or 'Remove').
+	 *
+	 * @return void
 	 */
 	private static function schedule_featured_update( $post_id, $activity_type ) {
-		if ( \defined( 'WP_IMPORTING' ) && WP_IMPORTING ) {
+		if ( is_importing() ) {
 			return;
 		}
 
@@ -243,7 +332,7 @@ class Post {
 			return;
 		}
 
-		$actor = Actors::get_by_id( $post->post_author );
+		$actor = Actors::get_by_id( (int) $post->post_author );
 
 		if ( ! $actor || \is_wp_error( $actor ) ) {
 			return;
@@ -255,6 +344,6 @@ class Post {
 		$activity->set_object( get_post_id( $post->ID ) );
 		$activity->set_target( $actor->get_featured() );
 
-		add_to_outbox( $activity, null, $post->post_author );
+		add_to_outbox( $activity, null, (int) $post->post_author );
 	}
 }

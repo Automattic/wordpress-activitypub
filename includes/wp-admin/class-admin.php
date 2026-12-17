@@ -34,6 +34,8 @@ use function Activitypub\was_comment_received;
 class Admin {
 	/**
 	 * Initialize the class, registering WordPress hooks,
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_action( 'load-comment.php', array( self::class, 'edit_comment' ) );
@@ -57,6 +59,7 @@ class Admin {
 		\add_filter( 'manage_users_custom_column', array( self::class, 'manage_users_custom_column' ), 10, 3 );
 		\add_filter( 'bulk_actions-users', array( self::class, 'user_bulk_options' ) );
 		\add_filter( 'handle_bulk_actions-users', array( self::class, 'handle_bulk_request' ), 10, 3 );
+		\add_action( 'load-users.php', array( self::class, 'keep_bulk_nonce' ) );
 
 		\add_action( 'admin_post_delete_actor_confirmed', array( self::class, 'handle_bulk_actor_delete_confirmation' ) );
 		\add_action( 'admin_action_activitypub_confirm_removal', array( self::class, 'handle_bulk_actor_delete_page' ) );
@@ -92,6 +95,8 @@ class Admin {
 
 	/**
 	 * Display admin menu notices about configuration problems or conflicts.
+	 *
+	 * @return void
 	 */
 	public static function admin_notices() {
 		$current_screen = \get_current_screen();
@@ -102,7 +107,7 @@ class Admin {
 
 		// Check for self-destruct completion notice.
 		$self_destruct_complete = \get_option( 'activitypub_self_destruct_complete' );
-		if ( $self_destruct_complete ) {
+		if ( $self_destruct_complete && \current_user_can( 'manage_options' ) ) {
 			// Show the notice only once, then remove it.
 			\delete_option( 'activitypub_self_destruct_complete' );
 			?>
@@ -130,6 +135,8 @@ class Admin {
 
 	/**
 	 * Load user settings page.
+	 *
+	 * @return void
 	 */
 	public static function followers_list_page() {
 		// User has to be able to publish posts.
@@ -140,6 +147,8 @@ class Admin {
 
 	/**
 	 * Load user following list page.
+	 *
+	 * @return void
 	 */
 	public static function following_list_page() {
 		// User has to be able to publish posts.
@@ -150,6 +159,8 @@ class Admin {
 
 	/**
 	 * Load blocked actors page.
+	 *
+	 * @return void
 	 */
 	public static function blocked_actors_list_page() {
 		// User has to be able to publish posts.
@@ -160,6 +171,8 @@ class Admin {
 
 	/**
 	 * Creates the followers and following list tables in ActivityPub settings.
+	 *
+	 * @return void
 	 */
 	public static function add_settings_list_tables() {
 		$tab = \sanitize_text_field( \wp_unslash( $_GET['tab'] ?? 'welcome' ) ); // phpcs:ignore WordPress.Security.NonceVerification
@@ -179,6 +192,8 @@ class Admin {
 
 	/**
 	 * Creates the followers list table.
+	 *
+	 * @return void
 	 */
 	public static function add_followers_list_table() {
 		$GLOBALS['followers_list_table'] = new Table\Followers();
@@ -186,6 +201,8 @@ class Admin {
 
 	/**
 	 * Creates the following list table.
+	 *
+	 * @return void
 	 */
 	public static function add_following_list_table() {
 		$GLOBALS['following_list_table'] = new Table\Following();
@@ -193,6 +210,8 @@ class Admin {
 
 	/**
 	 * Creates the blocked actors list table.
+	 *
+	 * @return void
 	 */
 	public static function add_blocked_actors_list_table() {
 		$GLOBALS['blocked_actors_list_table'] = new Table\Blocked_Actors();
@@ -200,6 +219,8 @@ class Admin {
 
 	/**
 	 * Render user settings.
+	 *
+	 * @return void
 	 */
 	public static function add_profile() {
 		\wp_enqueue_media();
@@ -215,6 +236,8 @@ class Admin {
 	 * Handles the saving of the ActivityPub settings.
 	 *
 	 * @param int $user_id The user ID.
+	 *
+	 * @return void
 	 */
 	public static function save_user_settings( $user_id ) {
 		if ( ! isset( $_REQUEST['_apnonce'] ) ) {
@@ -272,6 +295,8 @@ class Admin {
 	 * Enqueue the admin scripts and styles.
 	 *
 	 * @param string $hook_suffix The current page.
+	 *
+	 * @return void
 	 */
 	public static function enqueue_scripts( $hook_suffix ) {
 		\wp_register_script(
@@ -344,7 +369,7 @@ class Admin {
 					'assets/js/activitypub-admin.js',
 					ACTIVITYPUB_PLUGIN_FILE
 				),
-				array( 'jquery', 'wp-util' ),
+				array( 'clipboard', 'jquery', 'wp-a11y', 'wp-util' ),
 				ACTIVITYPUB_PLUGIN_VERSION,
 				false
 			);
@@ -378,6 +403,8 @@ class Admin {
 
 	/**
 	 * Enqueue moderation admin scripts.
+	 *
+	 * @return void
 	 */
 	public static function enqueue_moderation_scripts() {
 		\wp_enqueue_script(
@@ -408,6 +435,8 @@ class Admin {
 	 * Enqueue connected apps admin scripts on the profile page.
 	 *
 	 * @since 8.1.0
+	 *
+	 * @return void
 	 */
 	public static function enqueue_connected_apps_scripts() {
 		\wp_enqueue_script(
@@ -448,6 +477,8 @@ class Admin {
 	 * Hook into the edit_comment functionality.
 	 *
 	 * Disables the edit_comment capability for federated comments.
+	 *
+	 * @return void
 	 */
 	public static function edit_comment() {
 		// phpcs:ignore WordPress.Security.NonceVerification
@@ -479,6 +510,8 @@ class Admin {
 	 * Hook into the edit_post functionality.
 	 *
 	 * Disables the edit_post capability for federated posts.
+	 *
+	 * @return void
 	 */
 	public static function edit_post() {
 		// Disable the edit_post capability for federated posts.
@@ -508,6 +541,8 @@ class Admin {
 
 	/**
 	 * Add ActivityPub specific actions/filters to the post list view.
+	 *
+	 * @return void
 	 */
 	public static function list_posts() {
 		// Remove all views for the extra fields.
@@ -597,6 +632,8 @@ class Admin {
 	 *
 	 * @param array $column     The column to implement.
 	 * @param int   $comment_id The comment id.
+	 *
+	 * @return void
 	 */
 	public static function manage_comments_custom_column( $column, $comment_id ) {
 		if ( 'comment_type' === $column && ! \defined( 'WEBMENTION_PLUGIN_DIR' ) ) {
@@ -620,7 +657,7 @@ class Admin {
 	 * Only the browsable `source_url` is linked, not the ActivityPub ID: reactions like Likes
 	 * and Announces store only that, and it is not always a page.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param int $comment_id The comment id.
 	 *
@@ -714,6 +751,28 @@ class Admin {
 	}
 
 	/**
+	 * Keep the nonce of an ActivityPub bulk action in the request that runs it.
+	 *
+	 * For a bulk action it does not know, users.php first redirects to the same URL without
+	 * `_wpnonce` whenever the form sent `_wp_http_referer`, and runs the action on the second
+	 * request, where handle_bulk_request() could not verify the nonce anymore. Without the
+	 * field in `$_GET` it runs the action right away. `wp_get_referer()` reads the field from
+	 * `$_REQUEST`, so the URL to send the user back to stays the same.
+	 *
+	 * @since 9.5.0
+	 *
+	 * @return void
+	 */
+	public static function keep_bulk_nonce() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The nonce is verified in handle_bulk_request().
+		$action = \sanitize_key( \wp_unslash( $_REQUEST['action'] ?? '' ) );
+
+		if ( \array_key_exists( $action, self::user_bulk_options( array() ) ) ) {
+			unset( $_GET['_wp_http_referer'] );
+		}
+	}
+
+	/**
 	 * Handle bulk activitypub requests.
 	 *
 	 * * `add_activitypub_cap` - Add the activitypub capability to the selected users.
@@ -727,10 +786,31 @@ class Admin {
 	 * @return string The URL to send the user back to.
 	 */
 	public static function handle_bulk_request( $send_back, $action, $users ) {
+		$actions   = \array_keys( self::user_bulk_options( array() ) );
+		$actions[] = 'delete_actor_confirmed';
+
+		// Core does not verify the nonce or the capability for bulk actions added by plugins.
+		if ( \in_array( $action, $actions, true ) ) {
+			\check_admin_referer( 'bulk-users' );
+
+			if ( ! \current_user_can( 'promote_users' ) ) {
+				\wp_die( \esc_html__( 'You do not have sufficient permissions to perform this action.', 'activitypub' ), 403 );
+			}
+		}
+
 		switch ( $action ) {
 			case 'add_activitypub_cap':
 				foreach ( $users as $user_id ) {
 					$user = new \WP_User( $user_id );
+
+					/*
+					 * Like core's role change: only members of the site whose role the current user may change.
+					 * A member has capabilities stored for this site, also where sites share their user tables.
+					 */
+					if ( ! \is_array( \get_user_meta( $user->ID, $user->cap_key, true ) ) || ! \current_user_can( 'promote_user', $user->ID ) ) {
+						continue;
+					}
+
 					$user->add_cap( 'activitypub' );
 
 					// Remove user from tombstone registry if they were previously buried.
@@ -789,11 +869,13 @@ class Admin {
 
 	/**
 	 * Handle the bulk capability removal page request directly.
+	 *
+	 * @return void
 	 */
 	public static function handle_bulk_actor_delete_page() {
 
 		// Check permissions.
-		if ( ! \current_user_can( 'edit_users' ) ) {
+		if ( ! \current_user_can( 'promote_users' ) ) {
 			\wp_die( \esc_html__( 'You do not have sufficient permissions to access this page.', 'activitypub' ) );
 		}
 
@@ -827,6 +909,8 @@ class Admin {
 
 	/**
 	 * Handle the bulk capability removal confirmation form submission.
+	 *
+	 * @return void
 	 */
 	public static function handle_bulk_actor_delete_confirmation() {
 		// Verify nonce.
@@ -835,7 +919,7 @@ class Admin {
 		}
 
 		// Check permissions.
-		if ( ! \current_user_can( 'edit_users' ) ) {
+		if ( ! \current_user_can( 'promote_users' ) ) {
 			\wp_die( \esc_html__( 'You do not have sufficient permissions to perform this action.', 'activitypub' ) );
 		}
 
@@ -884,6 +968,16 @@ class Admin {
 			$remove_from_fediverse = \array_map( 'absint', (array) $remove_from_fediverse );
 			$users_to_delete       = \array_filter( $remove_from_fediverse );
 		}
+
+		// Only the members of this site in this removal that no longer publish to the Fediverse get a Delete.
+		$users_to_delete = \array_filter(
+			\array_intersect( $users_to_delete, \array_map( 'absint', (array) $users ) ),
+			static function ( $user_id ) {
+				$user = new \WP_User( $user_id );
+
+				return \is_array( \get_user_meta( $user->ID, $user->cap_key, true ) ) && ! user_can_activitypub( $user_id );
+			}
+		);
 
 		// Schedule delete activities for users who should be removed from fediverse.
 		if ( ! empty( $users_to_delete ) ) {
@@ -992,6 +1086,8 @@ class Admin {
 	 * Add plugin settings link.
 	 *
 	 * @param array $actions The current actions.
+	 *
+	 * @return array The action links.
 	 */
 	public static function add_plugin_settings_link( $actions ) {
 		$actions[] = \sprintf(
@@ -1008,6 +1104,8 @@ class Admin {
 	 *
 	 * @param array  $data   The plugin data.
 	 * @param object $update The plugin update data.
+	 *
+	 * @return void
 	 */
 	public static function plugin_update_message( $data, $update ) {
 		if ( ! isset( $update->upgrade_notice ) ) {
@@ -1019,6 +1117,8 @@ class Admin {
 
 	/**
 	 * Adds meta box on wp-admin/tools.php.
+	 *
+	 * @return void
 	 */
 	public static function tool_box() {
 		\load_template( ACTIVITYPUB_PLUGIN_DIR . 'templates/toolbox.php' );
@@ -1029,6 +1129,8 @@ class Admin {
 	 *
 	 * This function is used to open the help tab,
 	 * it is triggered by the hash in the URL.
+	 *
+	 * @return void
 	 */
 	public static function open_help_tab() {
 		// get all tabs registered for the ActivityPub settings page.
@@ -1062,6 +1164,8 @@ class Admin {
 
 	/**
 	 * AJAX handler for moderation settings (add/remove blocks).
+	 *
+	 * @return void
 	 */
 	public static function ajax_moderation_settings() {
 		$context   = \sanitize_text_field( \wp_unslash( $_POST['context'] ?? '' ) );
@@ -1123,6 +1227,8 @@ class Admin {
 
 	/**
 	 * AJAX handler for blocklist subscriptions (add/remove).
+	 *
+	 * @return void
 	 */
 	public static function ajax_blocklist_subscription() {
 		$operation = \sanitize_text_field( \wp_unslash( $_POST['operation'] ?? '' ) );
@@ -1172,6 +1278,8 @@ class Admin {
 	 * AJAX handler for registering a new OAuth client from the user profile.
 	 *
 	 * @since 8.1.0
+	 *
+	 * @return void
 	 */
 	public static function ajax_register_oauth_client() {
 		// Verify nonce.
@@ -1222,6 +1330,8 @@ class Admin {
 	 * AJAX handler for deleting a registered OAuth client.
 	 *
 	 * @since 8.1.0
+	 *
+	 * @return void
 	 */
 	public static function ajax_delete_oauth_client() {
 		// Verify nonce.
@@ -1252,6 +1362,8 @@ class Admin {
 	 * AJAX handler for deleting all manually registered OAuth clients.
 	 *
 	 * @since 8.1.0
+	 *
+	 * @return void
 	 */
 	public static function ajax_delete_all_oauth_clients() {
 		// Verify nonce.
@@ -1278,6 +1390,8 @@ class Admin {
 	 * Follows the WordPress core Application Passwords pattern.
 	 *
 	 * @since 8.1.0
+	 *
+	 * @return void
 	 */
 	public static function ajax_revoke_oauth_token() {
 		// Verify nonce.
@@ -1292,7 +1406,7 @@ class Admin {
 		$meta_key = \sanitize_text_field( \wp_unslash( $_POST['meta_key'] ?? '' ) ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Not a DB query parameter.
 
 		// Verify the meta key belongs to our token prefix.
-		if ( 0 !== \strpos( $meta_key, Token::META_PREFIX ) ) {
+		if ( 0 !== \strpos( $meta_key, Token::get_token_key() ) ) {
 			\wp_send_json_error( array( 'message' => \__( 'Invalid token.', 'activitypub' ) ) );
 		}
 
@@ -1309,7 +1423,7 @@ class Admin {
 
 		// Delete the associated refresh token index.
 		if ( ! empty( $token_data['refresh_token_hash'] ) ) {
-			\delete_user_meta( $user_id, Token::REFRESH_INDEX_PREFIX . $token_data['refresh_token_hash'] );
+			\delete_user_option( $user_id, Token::REFRESH_INDEX_PREFIX . $token_data['refresh_token_hash'] );
 		}
 
 		\wp_send_json_success( array( 'deleted' => true ) );
@@ -1319,6 +1433,8 @@ class Admin {
 	 * AJAX handler for revoking all OAuth tokens for the current user.
 	 *
 	 * @since 8.1.0
+	 *
+	 * @return void
 	 */
 	public static function ajax_revoke_all_oauth_tokens() {
 		// Verify nonce.

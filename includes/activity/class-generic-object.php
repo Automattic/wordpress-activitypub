@@ -106,7 +106,7 @@ class Generic_Object {
 	 * Generic setter.
 	 *
 	 * @param string $key   The key to set.
-	 * @param string $value The value to set.
+	 * @param mixed  $value The value to set.
 	 *
 	 * @return mixed The value.
 	 */
@@ -199,14 +199,33 @@ class Generic_Object {
 	/**
 	 * Convert JSON input to an array and pre-fill the object.
 	 *
+	 * A key sets a property only in its ActivityStreams spelling, keys are case-sensitive.
+	 *
+	 * @since 9.4.4 Keys in another spelling of a property are ignored.
+	 *
 	 * @param array $data The array.
+	 *
+	 * @return void
 	 */
 	public function from_array( $data ) {
 		foreach ( $data as $key => $value ) {
 			if ( null !== $value ) {
-				// Convert camelCase to snake_case if not prefixed with '_'.
-				if ( ! \str_starts_with( $key, '_' ) ) {
-					$key = camel_to_snake_case( $key );
+				$key = (string) $key;
+
+				if ( \str_starts_with( $key, '_' ) ) {
+					// Taken as it is, and the setter lowercases its name.
+					if ( \strtolower( $key ) !== $key ) {
+						continue;
+					}
+				} else {
+					// Convert camelCase to snake_case.
+					$property = camel_to_snake_case( $key );
+
+					if ( snake_to_camel_case( $property ) !== $key ) {
+						continue;
+					}
+
+					$key = $property;
 				}
 
 				\call_user_func( array( $this, 'set_' . $key ), $value );
@@ -218,6 +237,8 @@ class Generic_Object {
 	 * Convert JSON input to an array and pre-fill the object.
 	 *
 	 * @param string $json The JSON string.
+	 *
+	 * @return void
 	 */
 	public function from_json( $json ) {
 		$array = \json_decode( $json, true );
@@ -364,7 +385,7 @@ class Generic_Object {
 	/**
 	 * Whether a property name is declared as a term in the JSON-LD context.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param string $key The property name as it appears on the wire.
 	 *

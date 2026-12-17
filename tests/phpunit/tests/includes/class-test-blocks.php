@@ -8,11 +8,22 @@
 namespace Activitypub\Tests;
 
 use Activitypub\Blocks;
+use Activitypub\Collection\Actors;
 use Activitypub\Collection\Extra_Fields;
+use Activitypub\Collection\Followers;
+use Activitypub\Collection\Following;
 use Activitypub\Collection\Interactions;
+use Activitypub\Collection\Remote_Actors;
+use Activitypub\Collection\Remote_Posts;
+use Activitypub\Statistics;
+use Activitypub\Tests\Remote_Request_Stub;
 use Activitypub\Transformer\Post;
 
+use function Activitypub\generate_image_block;
+use function Activitypub\get_post_id;
 use function Activitypub\object_to_uri;
+use function Activitypub\process_remote_images;
+use function Activitypub\register_comment_type;
 
 /**
  * Test class for Blocks.
@@ -20,6 +31,224 @@ use function Activitypub\object_to_uri;
  * @coversDefaultClass \Activitypub\Blocks
  */
 class Test_Blocks extends \WP_UnitTestCase {
+	use Remote_Request_Stub;
+
+	/**
+	 * Tests render as a remote post through the global post; do not leave it to later tests.
+	 */
+	public function tear_down() {
+		unset( $GLOBALS['post'] );
+		parent::tear_down();
+	}
+
+	/**
+	 * URLs supplied by JSON are not HTML entity encoded.
+	 *
+	 * @covers ::render_image_block
+	 */
+	public function test_render_image_block_preserves_literal_url_entities() {
+		$url             = 'https://example.com/a&amp;b.jpg';
+		$seen            = null;
+		$filter          = static function ( $value ) use ( &$seen ) {
+			$seen = $value;
+			return false;
+		};
+		$content         = '<img src="https://example.com/a&amp;amp;b.jpg" />';
+		$GLOBALS['post'] = self::factory()->post->create_and_get( array( 'post_type' => Remote_Posts::POST_TYPE ) );
+		\add_filter( 'activitypub_remote_media_url', $filter, 1 );
+		Blocks::render_image_block( array( 'url' => $url ), $content );
+		\remove_filter( 'activitypub_remote_media_url', $filter, 1 );
+
+		$this->assertSame( $url, $seen );
+	}
+
+	/**
+	 * No block of the plugin acts on its URL outside the ActivityPub path.
+	 *
+	 * Renders every registered activitypub/* block that takes a URL in a local post and in a
+	 * comment that was not received, so a new block is covered without a new test.
+	 *
+	 * @covers ::render_emoji_block
+	 * @covers ::render_image_block
+	 * @covers ::render_audio_block
+	 * @covers ::render_video_block
+	 */
+	public function test_blocks_act_on_urls_only_on_the_activitypub_path() {
+		$requests = array();
+		$count    = static function ( $url, $context ) use ( &$requests ) {
+			$requests[] = $context;
+			return $url;
+		};
+		\add_filter( 'activitypub_remote_media_url', $count, 0, 2 );
+		$this->stub_remote_requests();
+
+		$names = array();
+		foreach ( \WP_Block_Type_Registry::get_instance()->get_all_registered() as $name => $type ) {
+			if ( \str_starts_with( $name, 'activitypub/' ) && isset( $type->attributes['url'] ) ) {
+				$names[] = $name;
+			}
+		}
+		$this->assertContains( 'activitypub/emoji', $names );
+
+		$local_post    = self::factory()->post->create_and_get();
+		$local_comment = self::factory()->comment->create( array( 'comment_post_ID' => $local_post->ID ) );
+		$remote_post   = self::factory()->post->create_and_get( array( 'post_type' => Remote_Posts::POST_TYPE ) );
+		$received      = self::factory()->comment->create(
+			array(
+				'comment_post_ID' => $local_post->ID,
+				'comment_meta'    => array( 'protocol' => 'activitypub' ),
+			)
+		);
+		$block         = static function ( $name ) {
+			return \parse_blocks( \sprintf( '<!-- wp:%1$s {"url":"https://remote.example/x.png"} --><img src="https://remote.example/x.png" alt="" />:x:<!-- /wp:%1$s -->', $name ) )[0];
+		};
+
+		foreach ( $names as $name ) {
+			$GLOBALS['post'] = $local_post;
+			\render_block( $block( $name ) );
+			( new \WP_Block( $block( $name ), array( 'postId' => $local_post->ID ) ) )->render();
+			( new \WP_Block( $block( $name ), array( 'activitypub/commentId' => $local_comment ) ) )->render();
+			( new \WP_Block( $block( $name ), array( 'commentId' => $received ) ) )->render();
+		}
+		$this->assertSame( array(), $requests );
+		$this->assertSame( 0, $this->requests );
+
+		// The same blocks act on content of the ActivityPub path.
+		$GLOBALS['post'] = $remote_post;
+		\render_block( $block( 'activitypub/emoji' ) );
+		( new \WP_Block( $block( 'activitypub/emoji' ), array( 'activitypub/commentId' => $received ) ) )->render();
+
+		$this->unstub_remote_requests();
+		\remove_filter( 'activitypub_remote_media_url', $count, 0 );
+		$this->assertSame( array( 'emoji', 'emoji' ), $requests );
+	}
+
+	/**
+	 * Image blocks without content or alt text render nothing and fetch nothing.
+	 *
+	 * @covers ::render_image_block
+	 */
+	public function test_render_image_block_without_content_skips_cache() {
+		$calls  = 0;
+		$filter = static function ( $value ) use ( &$calls ) {
+			++$calls;
+			return $value;
+		};
+		\add_filter( 'activitypub_remote_media_url', $filter, 1 );
+		$rendered = Blocks::render_image_block( array( 'url' => 'https://example.com/photo.jpg' ), '' );
+		\remove_filter( 'activitypub_remote_media_url', $filter, 1 );
+
+		$this->assertSame( '', $rendered );
+		$this->assertSame( 0, $calls );
+	}
+
+	/**
+	 * The cached URL replaces srcset too, so browsers do not pick a remote candidate.
+	 *
+	 * @covers ::render_image_block
+	 */
+	public function test_render_image_block_drops_remote_srcset() {
+		$cached = static function () {
+			return 'https://local.example/cached.jpg';
+		};
+
+		$GLOBALS['post'] = self::factory()->post->create_and_get( array( 'post_type' => Remote_Posts::POST_TYPE ) );
+		\add_filter( 'activitypub_remote_media_url', $cached, 20 );
+		$rendered = Blocks::render_image_block(
+			array( 'url' => 'https://example.com/photo.jpg' ),
+			'<img src="https://example.com/photo.jpg" srcset="https://example.com/photo.jpg 1x, https://example.com/photo-2x.jpg 2x" />'
+		);
+		\remove_filter( 'activitypub_remote_media_url', $cached, 20 );
+
+		$this->assertStringContainsString( 'src="https://local.example/cached.jpg"', $rendered );
+		$this->assertStringNotContainsString( 'example.com', $rendered );
+		$this->assertStringNotContainsString( 'style=', $rendered, 'The image of a post is sized by the theme.' );
+	}
+
+	/**
+	 * Comment images are shown from the local cache, else from the remote host. Without a URL their description is shown.
+	 *
+	 * @covers ::render_image_block
+	 * @covers ::render_image_description
+	 */
+	public function test_render_image_block_comment_context() {
+		$parsed     = \parse_blocks( generate_image_block( 'https://example.com/photo.jpg', '<img src="https://example.com/photo.jpg" alt="Cat" />' ) )[0];
+		$context    = array();
+		$comment_id = self::factory()->comment->create( array( 'comment_meta' => array( 'protocol' => 'activitypub' ) ) );
+		$cached     = static function ( $url, $cache_context, $entity_id ) use ( &$context ) {
+			$context = array( $cache_context, $entity_id );
+			return 'https://local.example/cached.jpg';
+		};
+
+		\add_filter( 'activitypub_remote_media_url', $cached, 20, 3 );
+		$with_cache = ( new \WP_Block( $parsed, array( 'activitypub/commentId' => $comment_id ) ) )->render();
+		\remove_filter( 'activitypub_remote_media_url', $cached, 20 );
+		$uncached = ( new \WP_Block( $parsed, array( 'activitypub/commentId' => $comment_id ) ) )->render();
+		$no_url   = Blocks::render_image_block( array( 'alt' => 'Cat' ), '<img src="https://example.com/photo.jpg" alt="Cat" />', new \WP_Block( $parsed, array( 'activitypub/commentId' => $comment_id ) ) );
+
+		$this->assertSame( array( 'comment_media', $comment_id ), $context );
+		$this->assertStringContainsString( 'src="https://local.example/cached.jpg"', $with_cache );
+		$this->assertStringContainsString( 'src="https://example.com/photo.jpg"', $uncached );
+		$this->assertStringContainsString( 'alt="Cat"', $uncached );
+		$this->assertSame( '<p>Image: Cat</p>', $no_url );
+
+		// Sanitization drops a reply's img, so it is rebuilt, sized to stay inside its comment.
+		$stored = Blocks::render_image_block(
+			array(
+				'url' => 'https://example.com/photo.jpg',
+				'alt' => 'Cat',
+			),
+			'',
+			new \WP_Block( $parsed, array( 'activitypub/commentId' => $comment_id ) )
+		);
+		$this->assertStringContainsString( 'style="max-width:100%;height:auto"', $stored );
+		$this->assertStringContainsString( 'alt="Cat"', $stored );
+
+		// An img that sanitization kept is sized the same way, with or without a cached file, whatever size or style it came with.
+		foreach ( array( $with_cache, $uncached ) as $kept ) {
+			$this->assertStringContainsString( 'style="max-width:100%;height:auto"', $kept );
+		}
+		$sized = Blocks::render_image_block(
+			array( 'url' => 'https://example.com/photo.jpg' ),
+			'<img src="https://example.com/photo.jpg" alt="Cat" width="3000" height="700" style="max-width:none" />',
+			new \WP_Block( $parsed, array( 'activitypub/commentId' => $comment_id ) )
+		);
+		$this->assertStringContainsString( 'style="max-width:100%;height:auto"', $sized );
+		$this->assertStringNotContainsString( 'max-width:none', $sized );
+
+		$this->assertSame( '<p>Image</p>', Blocks::render_image_description( array() ) );
+	}
+
+	/**
+	 * Generated image URLs survive comment KSES without changing the resource.
+	 *
+	 * @covers ::render_image_block
+	 */
+	public function test_render_image_block_preserves_generated_urls_through_kses() {
+		$seen            = null;
+		$filter          = static function ( $value ) use ( &$seen ) {
+			$seen = $value;
+			return false;
+		};
+		$GLOBALS['post'] = self::factory()->post->create_and_get( array( 'post_type' => Remote_Posts::POST_TYPE ) );
+		\add_filter( 'activitypub_remote_media_url', $filter, 1 );
+		$results = array();
+		foreach ( array( 'https://example.com/photo.jpg?a=1&b=2', 'https://example.com/a&amp;b.jpg' ) as $url ) {
+			$content = process_remote_images( '', array( array( 'url' => $url ) ) );
+			$content = \wp_kses( $content, array() );
+			$block   = \parse_blocks( \trim( $content ) )[0];
+			$output  = Blocks::render_image_block( $block['attrs'], $block['innerHTML'] );
+			$img     = new \WP_HTML_Tag_Processor( $output );
+			$img->next_tag( 'IMG' );
+			$results[] = array( $url, $seen, $img->get_attribute( 'src' ) );
+		}
+		\remove_filter( 'activitypub_remote_media_url', $filter, 1 );
+
+		foreach ( $results as $result ) {
+			$this->assertSame( $result[0], $result[1] );
+			$this->assertSame( $result[0], $result[2] );
+		}
+	}
 
 	/**
 	 * User ID for Extra Fields block tests.
@@ -304,6 +533,91 @@ class Test_Blocks extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Values of the wrong type in the author of the replied-to post are not used for the link.
+	 *
+	 * @covers ::generate_reply_link
+	 */
+	public function test_generate_reply_link_ignores_values_of_wrong_type() {
+		$author = static function ( $pre, $url ) {
+			if ( 'https://example.com/post/types' === $url ) {
+				return array(
+					'id'           => 'https://example.com/post/types',
+					'type'         => 'Note',
+					'attributedTo' => 'https://example.com/author/types',
+				);
+			}
+
+			return array(
+				'id'                => 'https://example.com/author/types',
+				'type'              => 'Person',
+				'preferredUsername' => 'tester',
+				'url'               => array( 'https://example.com/@tester' ),
+				'webfinger'         => array( 'x' ),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $author, 10, 2 );
+
+		$reply_link = Blocks::generate_reply_link( '', array( 'attrs' => array( 'url' => 'https://example.com/post/types' ) ) );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $author );
+
+		$this->assertStringContainsString( 'title="@tester@example.com"', $reply_link );
+	}
+
+	/**
+	 * A reply to a post of the site keeps the link to its author in the federated content.
+	 *
+	 * @covers ::generate_reply_link
+	 */
+	public function test_generate_reply_link_for_a_post_of_the_site() {
+		$author_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$target    = \get_permalink( self::factory()->post->create( array( 'post_author' => $author_id ) ) );
+		$reply_id  = self::factory()->post->create(
+			array(
+				'post_author'  => self::factory()->user->create( array( 'role' => 'author' ) ),
+				'post_content' => \sprintf( '<!-- wp:activitypub/reply {"url":"%s"} /--><!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->', $target ),
+			)
+		);
+
+		$this->stub_remote_requests();
+		$content = ( new Post( \get_post( $reply_id ) ) )->to_object()->get_content();
+		$this->unstub_remote_requests();
+
+		$this->assertStringContainsString( \sprintf( 'class="u-in-reply-to" href="%s"', \esc_url( $target ) ), $content );
+		$this->assertStringContainsString( \sprintf( '>@%s</a>', \get_userdata( $author_id )->user_login ), $content );
+		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * A replied-to post that names its author as an object gets no link, like any author that is no URL.
+	 *
+	 * @covers ::generate_reply_link
+	 */
+	public function test_generate_reply_link_without_a_plain_author_url() {
+		$object = static function ( $pre, $url ) {
+			if ( 'https://example.com/post/embedded' !== $url ) {
+				return $pre;
+			}
+
+			return array(
+				'id'           => 'https://example.com/post/embedded',
+				'type'         => 'Note',
+				'attributedTo' => array(
+					'id'   => 'https://example.com/author/embedded',
+					'type' => 'Person',
+				),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $object, 10, 2 );
+
+		$reply_link = Blocks::generate_reply_link( '', array( 'attrs' => array( 'url' => 'https://example.com/post/embedded' ) ) );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $object );
+
+		$this->assertSame( '', $reply_link );
+	}
+
+	/**
 	 * Feed renders of the reply block should produce the simple mention link
 	 * instead of the embed card, which depends on plugin CSS that feeds don't load.
 	 *
@@ -451,6 +765,27 @@ class Test_Blocks extends \WP_UnitTestCase {
 
 		$this->assertStringNotContainsString( 'wp:activitypub/reply', $result['post_content'], 'Should not add reply block when no inReplyTo' );
 		$this->assertStringContainsString( "<!-- wp:paragraph -->\n<p>Regular post without reply</p>\n<!-- /wp:paragraph -->", $result['post_content'] );
+	}
+
+	/**
+	 * Test filter_import_mastodon_post_data with an inReplyTo that is not text.
+	 *
+	 * @covers ::filter_import_mastodon_post_data
+	 */
+	public function test_filter_import_mastodon_post_data_with_in_reply_to_of_wrong_type() {
+		$data = array(
+			'post_content' => '<p>Regular post</p>',
+		);
+
+		$post = array(
+			'object' => array(
+				'inReplyTo' => array( 'https://mastodon.social/@user/123456' ),
+			),
+		);
+
+		$result = Blocks::filter_import_mastodon_post_data( $data, $post );
+
+		$this->assertStringNotContainsString( 'wp:activitypub/reply', $result['post_content'] );
 	}
 
 	/**
@@ -755,6 +1090,24 @@ class Test_Blocks extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test the reactions block hides avatars of an explicit facepile when avatars are disabled.
+	 */
+	public function test_render_reactions_block_facepile_hides_avatars_when_disabled() {
+		\update_option( 'show_avatars', false );
+
+		$post_id = $this->get_post_id_with_reactions();
+
+		$block_markup = '<!-- wp:activitypub/reactions {"postId":' . $post_id . ',"className":"is-style-facepile","displayStyle":"facepile"} /-->';
+		$output       = do_blocks( $block_markup );
+
+		$this->assertStringContainsString( 'is-style-facepile', $output );
+		$this->assertStringNotContainsString( 'reaction-avatars', $output );
+
+		// Restore default.
+		\update_option( 'show_avatars', true );
+	}
+
+	/**
 	 * Test the reactions block with no reactions returns empty comment.
 	 */
 	public function test_render_reactions_block_with_no_reactions() {
@@ -764,6 +1117,137 @@ class Test_Blocks extends \WP_UnitTestCase {
 		$output       = do_blocks( $block_markup );
 
 		$this->assertStringContainsString( '<!-- Reactions block: No reactions found. -->', $output );
+	}
+
+	/**
+	 * Test the reactions block with counts style shows plain links with counts.
+	 */
+	public function test_render_reactions_block_counts_style() {
+		$post_id = $this->get_post_id_with_reactions();
+		self::factory()->comment->create_post_comments( $post_id, 2 );
+
+		// Numbers instead of labels.
+		$block_markup = '<!-- wp:activitypub/reactions {"postId":' . $post_id . ',"className":"is-style-counts","showLabels":false} /-->';
+		$output       = do_blocks( $block_markup );
+
+		$this->assertStringContainsString( 'href="' . \esc_url( \get_comments_link( $post_id ) ) . '" aria-label="2 Comments"', $output );
+		$this->assertStringContainsString( 'href="' . \esc_url( \get_permalink( $post_id ) ) . '" aria-label="1 like"', $output );
+		$this->assertStringContainsString( '<span class="reaction-count__text">2</span>', $output );
+		$this->assertSame( 2, \substr_count( $output, '<svg ' ) );
+		$this->assertStringNotContainsString( 'repost', $output );
+		$this->assertStringNotContainsString( 'data-wp-interactive', $output );
+		$this->assertStringNotContainsString( 'wp-block-heading', $output );
+
+		// Labels by default.
+		$block_markup = '<!-- wp:activitypub/reactions {"postId":' . $post_id . ',"className":"is-style-counts"} /-->';
+		$output       = do_blocks( $block_markup );
+
+		$this->assertStringContainsString( '<span class="reaction-count__text">2 Comments</span>', $output );
+		$this->assertStringContainsString( '<span class="reaction-count__text">1 like</span>', $output );
+	}
+
+	/**
+	 * Test the reactions block with counts style shows the comment count only while comments are open.
+	 */
+	public function test_render_reactions_block_counts_style_without_reactions() {
+		$post_id      = self::factory()->post->create( array( 'comment_status' => 'open' ) );
+		$block_markup = '<!-- wp:activitypub/reactions {"postId":' . $post_id . ',"className":"is-style-counts"} /-->';
+
+		$output = do_blocks( $block_markup );
+		$this->assertStringContainsString( 'aria-label="No Comments"', $output );
+		$this->assertSame( 1, \substr_count( $output, 'class="reaction-count"' ) );
+
+		\wp_update_post(
+			array(
+				'ID'             => $post_id,
+				'comment_status' => 'closed',
+			)
+		);
+		$this->assertStringContainsString( '<!-- Reactions block: No reactions found. -->', do_blocks( $block_markup ) );
+	}
+
+	/**
+	 * Test the reactions block shows a placeholder for reaction types without an action.
+	 */
+	public function test_render_reactions_block_placeholder_for_types_without_action() {
+		global $activitypub_comment_types;
+		$registered = $activitypub_comment_types;
+
+		try {
+			$post_id = $this->get_post_id_with_reactions();
+			$this->add_mention( $post_id );
+
+			$with_actions    = do_blocks( '<!-- wp:activitypub/reactions {"postId":' . $post_id . ',"showActions":true} /-->' );
+			$without_actions = do_blocks( '<!-- wp:activitypub/reactions {"postId":' . $post_id . '} /-->' );
+
+			// A type without a singular label gets no empty placeholder.
+			$activitypub_comment_types['mention']['singular'] = '';
+
+			$without_label = do_blocks( '<!-- wp:activitypub/reactions {"postId":' . $post_id . ',"showActions":true} /-->' );
+		} finally {
+			$activitypub_comment_types = $registered;
+		}
+
+		$this->assertStringContainsString( '<span class="reaction-action-placeholder" aria-hidden="true">Mention</span>', $with_actions );
+		$this->assertStringContainsString( 'data-intent="like"', $with_actions );
+		$this->assertStringNotContainsString( 'reaction-action-placeholder', $without_label );
+
+		// Without actions there is no placeholder.
+		$this->assertStringNotContainsString( 'reaction-action-placeholder', $without_actions );
+	}
+
+	/**
+	 * Test that every button that starts a Fediverse action is marked as a web action.
+	 */
+	public function test_action_buttons_are_web_actions() {
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+		$post_id = $this->get_post_id_with_reactions();
+
+		$follow = new \WP_HTML_Tag_Processor( do_blocks( '<!-- wp:activitypub/follow-me {"selectedUser":"' . $user_id . '"} /-->' ) );
+		$this->assertTrue( $follow->next_tag( 'indie-action' ) );
+		$this->assertSame( 'follow', $follow->get_attribute( 'do' ) );
+		$this->assertSame( Actors::get_by_id( $user_id )->get_url(), $follow->get_attribute( 'with' ) );
+		$this->assertTrue( $follow->next_tag() && $follow->has_class( 'wp-block-button' ), 'The web action wraps the button.' );
+
+		// The post has a like, so its button is in the row of the likes and the others are in the row of buttons.
+		$reactions = do_blocks( '<!-- wp:activitypub/reactions {"postId":' . $post_id . ',"showActions":true} /-->' );
+		$tags      = new \WP_HTML_Tag_Processor( $reactions );
+		$verbs     = array();
+		while ( $tags->next_tag( 'indie-action' ) ) {
+			$verbs[] = $tags->get_attribute( 'do' );
+			$this->assertSame( get_post_id( $post_id ), $tags->get_attribute( 'with' ) );
+		}
+
+		$this->assertSame( array( 'like', 'repost', 'repost' ), $verbs, 'Repost and quote are both a repost.' );
+		$this->assertSame( \substr_count( $reactions, 'data-intent=' ), \count( $verbs ), 'Every action button is a web action.' );
+	}
+
+	/**
+	 * Register a mention comment type and add a mention to a post.
+	 *
+	 * @param int $post_id Post ID.
+	 */
+	private function add_mention( $post_id ) {
+		register_comment_type(
+			'mention',
+			array(
+				'label'        => 'Mentions',
+				'singular'     => 'Mention',
+				'count_single' => '%d mention',
+				'count_plural' => '%d mentions',
+			)
+		);
+
+		self::factory()->comment->create(
+			array(
+				'comment_post_ID'    => $post_id,
+				'comment_type'       => 'mention',
+				'comment_approved'   => 1,
+				'comment_author'     => 'Jane',
+				'comment_author_url' => 'https://example.org/jane',
+			)
+		);
 	}
 
 	/**
@@ -1649,5 +2133,372 @@ class Test_Blocks extends \WP_UnitTestCase {
 			),
 			$data['activitypub_quote']
 		);
+	}
+
+	/**
+	 * Test that a post with an emoji block in an attribute renders it as text.
+	 *
+	 * Blocks::init() turns such blocks back into text before do_blocks() renders them.
+	 *
+	 * @covers \Activitypub\Emoji::remove_blocks_in_tags
+	 */
+	public function test_the_content_renders_no_emoji_in_attributes() {
+		$block   = '<!-- wp:activitypub/emoji {"url":"https://example.com/emoji/blobcat.png"} -->:blobcat:<!-- /wp:activitypub/emoji -->';
+		$content = \apply_filters( 'the_content', '<p><a href="https://example.com/" title="' . $block . '">x</a></p>' );
+
+		$processor = new \WP_HTML_Tag_Processor( $content );
+		$this->assertTrue( $processor->next_tag( 'a' ) );
+		$this->assertSame( ':blobcat:', $processor->get_attribute( 'title' ) );
+		$this->assertFalse( $processor->next_tag( 'img' ) );
+	}
+
+	/**
+	 * Data provider for the blocks that show content from other servers or the address of the request.
+	 *
+	 * @return array[]
+	 */
+	public function remote_block_provider() {
+		return array(
+			'reply'             => array( 'reply' ),
+			'quote'             => array( 'quote' ),
+			'emoji'             => array( 'emoji' ),
+			'image'             => array( 'image' ),
+			'audio'             => array( 'audio' ),
+			'video'             => array( 'video' ),
+			'stats'             => array( 'stats' ),
+			'posts-and-replies' => array( 'posts-and-replies' ),
+		);
+	}
+
+	/**
+	 * Every block of the plugin is decided.
+	 *
+	 * A block is encoded as a whole, encodes what it prints from other servers itself, or prints
+	 * nothing that another server or the request can set. A new block fails until it is on a list.
+	 *
+	 * @covers \Activitypub\Blocks::init
+	 */
+	public function test_every_block_handles_shortcode_brackets() {
+		$encoded = \array_column( $this->remote_block_provider(), 0 );
+		$decided = array(
+			// Encode their items and their context themselves.
+			'followers',
+			'following',
+			'reactions',
+			// Print the profile of an account of this site only.
+			'extra-fields',
+			'follow-me',
+			// Printed into the reply link of a comment, and only registered when one is shown.
+			'remote-reply',
+		);
+		$checked = 0;
+
+		foreach ( \array_keys( \WP_Block_Type_Registry::get_instance()->get_all_registered() ) as $name ) {
+			if ( 0 !== \strpos( $name, 'activitypub/' ) ) {
+				continue;
+			}
+
+			$slug = \substr( $name, 12 );
+			++$checked;
+
+			if ( \in_array( $slug, $encoded, true ) ) {
+				$this->assertSame( 20, \has_filter( 'render_block_' . $name, 'Activitypub\encode_shortcode_brackets' ), $name );
+			} else {
+				$this->assertContains( $slug, $decided, $name );
+			}
+		}
+
+		$this->assertGreaterThanOrEqual( 12, $checked );
+	}
+
+	/**
+	 * The name of the top supporter runs no shortcode in the Stats block.
+	 *
+	 * @covers \Activitypub\Blocks::init
+	 */
+	public function test_stats_block_runs_no_shortcode() {
+		$runs = 0;
+		\add_shortcode(
+			'activitypub_test_tag',
+			static function () use ( &$runs ) {
+				++$runs;
+
+				return '';
+			}
+		);
+		Statistics::save_annual_summary(
+			Actors::BLOG_USER_ID,
+			2025,
+			array(
+				'posts_count'       => 1,
+				'top_multiplicator' => array(
+					'name'  => 'Bob [activitypub_test_tag]',
+					'url'   => 'https://remote.example/users/bob',
+					'count' => 2,
+				),
+			)
+		);
+
+		$output = \apply_filters( 'the_content', '<!-- wp:activitypub/stats {"selectedUser":"blog","year":2025} /-->' );
+
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		$this->assertSame( 0, $runs );
+		$this->assertStringContainsString( 'Bob &#091;activitypub_test_tag]', $output );
+	}
+
+	/**
+	 * Data provider for the places a bracket can have in the address of a request.
+	 *
+	 * @return array[]
+	 */
+	public function request_uri_provider() {
+		return array(
+			'query value' => array( '/?s=[activitypub_test_tag]' ),
+			'query key'   => array( '/?[activitypub_test_tag]=1' ),
+			'bare query'  => array( '/?[activitypub_test_tag]' ),
+			'path'        => array( '/[activitypub_test_tag]/' ),
+			'path, query' => array( '/[activitypub_test_tag]/?s=1' ),
+			'host'        => array( '//[activitypub_test_tag]/' ),
+			'host, query' => array( '//[activitypub_test_tag]/?s=1' ),
+			'full URL'    => array( 'http://[activitypub_test_tag]/?s=1' ),
+		);
+	}
+
+	/**
+	 * A bracket in the address of the request runs no shortcode in the Posts and Replies block.
+	 *
+	 * @covers \Activitypub\Blocks::init
+	 *
+	 * @dataProvider request_uri_provider
+	 *
+	 * @param string $uri The address of the request.
+	 */
+	public function test_posts_and_replies_block_runs_no_shortcode( $uri ) {
+		$runs = 0;
+		\add_shortcode(
+			'activitypub_test_tag',
+			static function () use ( &$runs ) {
+				++$runs;
+
+				return '';
+			}
+		);
+		$request_uri            = $_SERVER['REQUEST_URI'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Kept as it is, to put it back.
+		$_SERVER['REQUEST_URI'] = $uri;
+
+		$output = \apply_filters( 'the_content', '<!-- wp:activitypub/posts-and-replies /-->' );
+
+		$_SERVER['REQUEST_URI'] = $request_uri;
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		$this->assertSame( 0, $runs, $output );
+	}
+
+	/**
+	 * Text from other servers in these blocks does not run local shortcodes.
+	 *
+	 * Core runs do_shortcode() on the_content after the blocks are rendered. The encoding also
+	 * applies to HTML that a callback rebuilds, as the federation callbacks do.
+	 *
+	 * @dataProvider remote_block_provider
+	 * @covers \Activitypub\encode_shortcode_brackets
+	 *
+	 * @param string $name The block name without the namespace.
+	 */
+	public function test_remote_text_in_blocks_runs_no_shortcode( $name ) {
+		\add_shortcode( 'activitypub_test_tag', '__return_empty_string' );
+
+		$html    = '<figure><img src="https://remote.example/a.png" alt="Photo [activitypub_test_tag]" /><figcaption>[activitypub_test_tag]</figcaption></figure>';
+		$rebuild = static function () use ( $html ) {
+			return $html;
+		};
+		\add_filter( 'render_block_activitypub/' . $name, $rebuild );
+
+		$rendered = \apply_filters( 'render_block_activitypub/' . $name, '', array( 'blockName' => 'activitypub/' . $name ) ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Core names this hook after the block.
+		$output   = \do_shortcode( $rendered );
+
+		\remove_filter( 'render_block_activitypub/' . $name, $rebuild );
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		$this->assertStringContainsString( '&#091;activitypub_test_tag]', $output, 'The shortcode stays as text.' );
+		$this->assertSame( \html_entity_decode( $html ), \html_entity_decode( $output ), 'The text a browser shows is the same.' );
+	}
+
+	/**
+	 * Data provider for the blocks that list accounts of other servers.
+	 *
+	 * @return array[]
+	 */
+	public function actor_list_block_provider() {
+		return array(
+			'followers' => array( 'followers' ),
+			'following' => array( 'following' ),
+		);
+	}
+
+	/**
+	 * Names of other servers' accounts in the Followers and Following blocks do not run local shortcodes.
+	 *
+	 * The blocks render their list on the server; core renders the content's shortcodes after it.
+	 *
+	 * @dataProvider actor_list_block_provider
+	 * @covers ::render_actor_list
+	 *
+	 * @param string $endpoint The block, followers or following.
+	 */
+	public function test_actor_list_names_run_no_shortcode( $endpoint ) {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+
+		$actor = array(
+			'id'                => 'https://remote.example/users/fan',
+			'type'              => 'Person',
+			'url'               => 'https://remote.example/@fan',
+			'inbox'             => 'https://remote.example/users/fan/inbox',
+			'name'              => 'Fan [activitypub_test_tag]',
+			'preferredUsername' => 'fan',
+		);
+
+		if ( 'followers' === $endpoint ) {
+			$metadata = static function () use ( $actor ) {
+				return $actor;
+			};
+			\add_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+			Followers::add( $user_id, $actor['id'] );
+			\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+		} else {
+			\add_post_meta( Remote_Actors::upsert( $actor ), Following::FOLLOWING_META_KEY, $user_id );
+			\register_block_type_from_metadata( ACTIVITYPUB_PLUGIN_DIR . '/build/following' );
+		}
+
+		\add_shortcode( 'activitypub_test_tag', array( $this, 'shortcode_ran' ) );
+		$output = \apply_filters( 'the_content', '<!-- wp:activitypub/' . $endpoint . ' {"selectedUser":"' . $user_id . '"} /-->' );
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		if ( 'following' === $endpoint ) {
+			\unregister_block_type( 'activitypub/following' );
+		}
+
+		$this->assertStringContainsString( 'Fan [activitypub_test_tag]', \html_entity_decode( $output ), 'The name is shown as text.' );
+		$this->assertStringNotContainsString( 'shortcode ran', $output );
+	}
+
+	/**
+	 * Names of other servers' accounts in the Reactions block do not run local shortcodes.
+	 */
+	public function test_reaction_names_run_no_shortcode() {
+		$post_id = self::factory()->post->create();
+
+		$metadata = static function () {
+			return array(
+				'name'              => 'Fan [activitypub_test_tag]',
+				'preferredUsername' => 'fan',
+				'id'                => 'https://remote.example/users/fan',
+				'url'               => 'https://remote.example/@fan',
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+		\add_filter( 'pre_comment_approved', '__return_true' );
+		Interactions::add_reaction(
+			array(
+				'type'   => 'Like',
+				'actor'  => 'https://remote.example/users/fan',
+				'object' => \get_permalink( $post_id ),
+				'id'     => 'https://remote.example/activities/like/1',
+			)
+		);
+		\remove_filter( 'pre_comment_approved', '__return_true' );
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+
+		\add_shortcode( 'activitypub_test_tag', array( $this, 'shortcode_ran' ) );
+		$output = \apply_filters( 'the_content', '<!-- wp:activitypub/reactions {"postId":' . $post_id . '} /-->' );
+		\remove_shortcode( 'activitypub_test_tag' );
+
+		$this->assertStringContainsString( 'Fan [activitypub_test_tag]', \html_entity_decode( $output ), 'The name is shown as text.' );
+		$this->assertStringNotContainsString( 'shortcode ran', $output );
+	}
+
+	/**
+	 * Data provider for the forms an actor's icon can take.
+	 *
+	 * @return array[]
+	 */
+	public function actor_icon_provider() {
+		return array(
+			'url'               => array( 'https://remote.example/a.png' ),
+			'image'             => array(
+				array(
+					'type' => 'Image',
+					'url'  => 'https://remote.example/a.png',
+				),
+			),
+			'image with link'   => array(
+				array(
+					'type' => 'Image',
+					'url'  => array(
+						'type' => 'Link',
+						'href' => 'https://remote.example/a.png',
+					),
+				),
+			),
+			'list of images'    => array(
+				array(
+					array(
+						'type' => 'Image',
+						'url'  => 'https://remote.example/a.png',
+					),
+					array(
+						'type' => 'Image',
+						'url'  => 'https://remote.example/b.png',
+					),
+				),
+			),
+			'image with a list' => array(
+				array(
+					'type' => 'Image',
+					'url'  => array( 'https://remote.example/a.png', 'https://remote.example/b.png' ),
+				),
+			),
+		);
+	}
+
+	/**
+	 * The avatar of an account is rendered on the server whatever form its icon has.
+	 *
+	 * @dataProvider actor_icon_provider
+	 * @covers ::render_actor_list
+	 *
+	 * @param mixed $icon The icon of the account.
+	 */
+	public function test_actor_list_renders_every_icon_form( $icon ) {
+		\ob_start();
+		Blocks::render_actor_list(
+			array(
+				'show_avatars' => true,
+				'namespace'    => 'activitypub/followers',
+				'items'        => array(
+					array(
+						'handle' => '@fan@remote.example',
+						'icon'   => $icon,
+						'name'   => 'Fan',
+						'url'    => 'https://remote.example/@fan',
+					),
+				),
+			)
+		);
+		$output = \ob_get_clean();
+
+		$this->assertStringContainsString( 'src="https://remote.example/a.png"', $output );
+	}
+
+	/**
+	 * Test shortcode callback that marks the output when it runs.
+	 *
+	 * @return string The marker.
+	 */
+	public function shortcode_ran() {
+		return 'shortcode ran';
 	}
 }

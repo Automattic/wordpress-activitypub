@@ -12,10 +12,15 @@ use Activitypub\Collection\Actors;
 use Activitypub\Collection\Followers;
 use Activitypub\Collection\Inbox;
 use Activitypub\Collection\Remote_Actors;
+use Activitypub\Proxy;
 
 use function Activitypub\add_to_outbox;
+use function Activitypub\get_meta_ids_by_value;
+use function Activitypub\get_target_post_id;
+use function Activitypub\is_post_publicly_queryable;
+use function Activitypub\is_same_actor;
 use function Activitypub\is_same_host;
-use function Activitypub\object_to_uri;
+use function Activitypub\object_to_id;
 use function Activitypub\user_can_activitypub;
 
 /**
@@ -26,9 +31,11 @@ use function Activitypub\user_can_activitypub;
 class Quote_Request {
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
-		\add_action( 'activitypub_inbox_quote_request', array( self::class, 'handle_quote_request' ), 10, 2 );
+		\add_action( 'activitypub_inbox_quote_request', array( self::class, 'handle_quote_request' ), 10, 4 );
 		\add_action( 'activitypub_rest_inbox_disallowed', array( self::class, 'handle_blocked_request' ), 10, 3 );
 		\add_action( 'delete_comment', array( self::class, 'handle_quote_delete' ), 10, 2 );
 
@@ -38,13 +45,19 @@ class Quote_Request {
 	/**
 	 * Handle QuoteRequest activities.
 	 *
-	 * @param array     $activity The activity object.
-	 * @param int|int[] $user_ids The user ID(s).
+	 * @param array         $activity        The activity object.
+	 * @param int|int[]     $user_ids        The user ID(s).
+	 * @param Activity|null $activity_object Optional. The activity object. Default null.
+	 * @param string|null   $context         Optional. The inbox context. Default null.
+	 *
+	 * @return void
 	 */
-	public static function handle_quote_request( $activity, $user_ids ) {
+	public static function handle_quote_request( $activity, $user_ids, $activity_object = null, $context = null ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable
 		$state   = true;
-		$post_id = \url_to_postid( object_to_uri( $activity['object'] ) );
-		$post    = $post_id ? \get_post( $post_id ) : null;
+		$post_id = get_target_post_id( object_to_id( $activity['object'] ) );
+
+		// Only a post anyone can see can be quoted; any other post is answered like one that does not exist.
+		$post = is_post_publicly_queryable( $post_id ) ? \get_post( $post_id ) : null;
 
 		if ( ! $post ) {
 			$user_id = \is_array( $user_ids ) ? \reset( $user_ids ) : $user_ids;
@@ -53,7 +66,24 @@ class Quote_Request {
 		}
 
 		// Use the post author as the responding actor — they own the quoted content.
-		$user_id        = (int) $post->post_author;
+		$user_id = (int) $post->post_author;
+
+		/*
+		 * Only the actor of the post can approve a quote of it, and queue_accept() answers as the
+		 * blog when the author cannot. A request in another actor's inbox did not ask them, so
+		 * that actor declines it. The shared inbox runs this once per recipient, and the owner's
+		 * run answers, so the other recipients stay silent.
+		 */
+		$owner = user_can_activitypub( $user_id ) ? $user_id : Actors::BLOG_USER_ID;
+		if ( ! \in_array( $owner, \array_map( 'intval', (array) $user_ids ), true ) ) {
+			if ( Inbox::CONTEXT_SHARED_INBOX === $context ) {
+				return;
+			}
+
+			self::queue_reject( $activity, \is_array( $user_ids ) ? \reset( $user_ids ) : $user_ids );
+			return;
+		}
+
 		$content_policy = \get_post_meta( $post_id, 'activitypub_interaction_policy_quote', true );
 
 		// Fall back to global default if not set.
@@ -63,26 +93,48 @@ class Quote_Request {
 
 		switch ( $content_policy ) {
 			case ACTIVITYPUB_INTERACTION_POLICY_ME:
-				self::queue_reject( $activity, $user_id );
 				$state = false;
 				break;
 			case ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS:
-				$follower = Remote_Actors::get_by_uri( object_to_uri( $activity['actor'] ) );
-				if ( ! \is_wp_error( $follower ) && Followers::follows( $follower->ID, $user_id ) ) {
-					self::queue_accept( $activity, $user_id, $post_id );
-				} else {
-					self::queue_reject( $activity, $user_id );
-					$state = false;
-				}
+				$follower = Remote_Actors::get_by_uri( object_to_id( $activity['actor'] ) );
+				$state    = ! \is_wp_error( $follower ) && Followers::follows( $follower->ID, $user_id );
 				break;
 			case ACTIVITYPUB_INTERACTION_POLICY_ANYONE:
 			default:
-				self::queue_accept( $activity, $user_id, $post_id );
+				$state = true;
 				break;
 		}
 
+		/*
+		 * The approval is issued for the instrument, so it has to be the requesting actor's own
+		 * post. Sharing the actor's host is not enough, and the copy in the request is no proof.
+		 * A policy that rejects needs no proof, so the post is only fetched for an approval.
+		 */
+		if ( $state ) {
+			$instrument = Proxy::get( object_to_id( $activity['instrument'] ) );
+
+			/*
+			 * Without the post there is nothing to decide: a Reject would be final, and an Accept would be
+			 * unproven. So the request is dropped, like any inbox activity whose fetch fails.
+			 */
+			if ( \is_wp_error( $instrument ) ) {
+				return;
+			}
+
+			// The fetched post has to be the instrument itself; an alias or redirect could otherwise lend another post's author.
+			$state = is_same_actor( $instrument['id'] ?? null, object_to_id( $activity['instrument'] ) ) && is_same_actor( $instrument['attributedTo'] ?? null, $activity['actor'] );
+		}
+
+		if ( $state ) {
+			self::queue_accept( $activity, $user_id, $post_id );
+		} else {
+			self::queue_reject( $activity, $user_id );
+		}
+
 		/**
-		 * Fires after an ActivityPub QuoteRequest activity has been handled.
+		 * Fires after an ActivityPub QuoteRequest activity has been answered.
+		 *
+		 * Not fired when the quote post cannot be fetched, since the request is dropped unanswered.
 		 *
 		 * @param array  $activity       The ActivityPub activity data.
 		 * @param int[]  $user_ids       The local user IDs.
@@ -98,6 +150,8 @@ class Quote_Request {
 	 * @param array          $activity The activity array.
 	 * @param int|int[]|null $user_ids The user ID(s).
 	 * @param string         $type     The type of the activity.
+	 *
+	 * @return void
 	 */
 	public static function handle_blocked_request( $activity, $user_ids, $type ) {
 		if ( ! \in_array( \strtolower( $type ), array( 'quoterequest', 'quote_request' ), true ) ) {
@@ -118,6 +172,8 @@ class Quote_Request {
 	 *
 	 * @param int              $comment_id The comment ID being deleted.
 	 * @param \WP_Comment|null $comment    The comment object, or null if not available.
+	 *
+	 * @return void
 	 */
 	public static function handle_quote_delete( $comment_id, $comment ) {
 		// Try to get comment if not provided.
@@ -131,16 +187,13 @@ class Quote_Request {
 		}
 
 		// Get the post being quoted.
-		$post_id = $comment->comment_post_ID;
+		$post_id = (int) $comment->comment_post_ID;
 		if ( ! $post_id ) {
 			return;
 		}
 
-		// Get the instrument URL (the quote post URL) from comment meta.
-		$instrument_url = \get_comment_meta( $comment_id, 'source_url', true );
-		if ( ! $instrument_url ) {
-			$instrument_url = \get_comment_meta( $comment_id, 'source_id', true );
-		}
+		// The instrument (the quote post) by its ID, under which the request and _activitypub_quoted_by store it.
+		$instrument_url = \get_comment_meta( $comment_id, 'source_id', true );
 
 		if ( ! $instrument_url ) {
 			return;
@@ -178,11 +231,13 @@ class Quote_Request {
 			);
 		}
 
-		// Remove from _activitypub_quoted_by meta.
-		\delete_post_meta( $post_id, '_activitypub_quoted_by', $instrument_url );
+		// Remove exactly this instrument from _activitypub_quoted_by meta.
+		foreach ( get_meta_ids_by_value( 'post', $post_id, '_activitypub_quoted_by', $instrument_url ) as $meta_id ) {
+			\delete_metadata_by_mid( 'post', $meta_id );
+		}
 
 		// Send Reject activity to revoke the quote permission.
-		self::queue_reject( $activity_object, $post->post_author );
+		self::queue_reject( $activity_object, (int) $post->post_author );
 
 		/**
 		 * Fires after a quote comment has been deleted and Reject activity sent.
@@ -203,6 +258,8 @@ class Quote_Request {
 	 * @param array $activity_object The activity object.
 	 * @param int   $user_id         The user ID.
 	 * @param int   $post_id         The post ID.
+	 *
+	 * @return void
 	 */
 	public static function queue_accept( $activity_object, $user_id, $post_id ) {
 		// Fall back to the blog actor if the user has ActivityPub disabled.
@@ -216,24 +273,9 @@ class Quote_Request {
 			return;
 		}
 
-		$activity_object['instrument'] = object_to_uri( $activity_object['instrument'] );
+		$activity_object['instrument'] = object_to_id( $activity_object['instrument'] );
 
-		$post_meta = \get_post_meta( $post_id, '_activitypub_quoted_by', false );
-		if ( \in_array( $activity_object['instrument'], $post_meta, true ) ) {
-			global $wpdb;
-
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$meta_id = $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT meta_id FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND meta_value = %s LIMIT 1",
-					$post_id,
-					'_activitypub_quoted_by',
-					$activity_object['instrument']
-				)
-			);
-		} else {
-			$meta_id = \add_post_meta( $post_id, '_activitypub_quoted_by', $activity_object['instrument'] );
-		}
+		$meta_id = get_meta_ids_by_value( 'post', $post_id, '_activitypub_quoted_by', $activity_object['instrument'] )[0] ?? \add_post_meta( $post_id, '_activitypub_quoted_by', $activity_object['instrument'] );
 
 		// Only send minimal data.
 		$activity_object = \array_intersect_key(
@@ -260,7 +302,7 @@ class Quote_Request {
 		$activity->set_actor( $actor->get_id() );
 		$activity->set_object( $activity_object );
 		$activity->set_result( $url );
-		$activity->add_to( object_to_uri( $activity_object['actor'] ) );
+		$activity->add_to( object_to_id( $activity_object['actor'] ) );
 
 		add_to_outbox( $activity, null, $user_id, ACTIVITYPUB_CONTENT_VISIBILITY_PRIVATE );
 	}
@@ -272,6 +314,8 @@ class Quote_Request {
 	 *
 	 * @param array $activity_object The activity object.
 	 * @param int   $user_id  The user ID.
+	 *
+	 * @return void
 	 */
 	public static function queue_reject( $activity_object, $user_id ) {
 		// Fall back to the blog actor if the user has ActivityPub disabled.
@@ -285,7 +329,7 @@ class Quote_Request {
 			return;
 		}
 
-		$activity_object['instrument'] = object_to_uri( $activity_object['instrument'] );
+		$activity_object['instrument'] = object_to_id( $activity_object['instrument'] );
 
 		// Only send minimal data.
 		$activity_object = \array_intersect_key(
@@ -303,7 +347,7 @@ class Quote_Request {
 		$activity->set_type( 'Reject' );
 		$activity->set_actor( $actor->get_id() );
 		$activity->set_object( $activity_object );
-		$activity->add_to( object_to_uri( $activity_object['actor'] ) );
+		$activity->add_to( object_to_id( $activity_object['actor'] ) );
 
 		add_to_outbox( $activity, null, $user_id, ACTIVITYPUB_CONTENT_VISIBILITY_PRIVATE );
 	}

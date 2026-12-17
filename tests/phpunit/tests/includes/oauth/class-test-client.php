@@ -7,6 +7,7 @@
 
 namespace Activitypub\Tests\OAuth;
 
+use Activitypub\Http;
 use Activitypub\OAuth\Client;
 use Activitypub\OAuth\Scope;
 use Activitypub\OAuth\Token;
@@ -413,57 +414,6 @@ class Test_Client extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Test that auto-discovery via Client::get() fails closed when no client
-	 * IP can be determined.
-	 *
-	 * The discover_and_register() rate limiter must reject the request
-	 * rather than share a single bucket across every unidentifiable caller.
-	 *
-	 * @covers ::get
-	 */
-	public function test_discovery_fails_closed_without_client_ip() {
-		$server_keys = array(
-			'REMOTE_ADDR',
-			'HTTP_CF_CONNECTING_IP',
-			'HTTP_CLIENT_IP',
-			'HTTP_X_FORWARDED_FOR',
-			'HTTP_X_FORWARDED',
-			'HTTP_X_CLUSTER_CLIENT_IP',
-			'HTTP_FORWARDED_FOR',
-			'HTTP_FORWARDED',
-		);
-		$snapshot    = array();
-		foreach ( $server_keys as $key ) {
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Capturing existing test fixture values for restore.
-			$snapshot[ $key ] = \array_key_exists( $key, $_SERVER ) ? $_SERVER[ $key ] : null;
-		}
-
-		$empty_ip_transient = 'ap_oauth_disc_' . \md5( '' );
-		\delete_transient( $empty_ip_transient );
-
-		try {
-			foreach ( $server_keys as $key ) {
-				unset( $_SERVER[ $key ] );
-			}
-
-			// URL-form client_id triggers discover_and_register().
-			$result = Client::get( 'https://unidentifiable.example.com/cimd.json' );
-
-			$this->assertInstanceOf( \WP_Error::class, $result );
-			$this->assertEquals( 'activitypub_rate_limited', $result->get_error_code() );
-			$this->assertFalse( \get_transient( $empty_ip_transient ) );
-		} finally {
-			foreach ( $snapshot as $key => $value ) {
-				if ( null === $value ) {
-					unset( $_SERVER[ $key ] );
-				} else {
-					$_SERVER[ $key ] = $value;
-				}
-			}
-		}
-	}
-
-	/**
 	 * Test get method returns error for non-existent client.
 	 *
 	 * @covers ::get
@@ -473,6 +423,65 @@ class Test_Client extends \WP_UnitTestCase {
 
 		$this->assertInstanceOf( \WP_Error::class, $result );
 		$this->assertEquals( 'activitypub_client_not_found', $result->get_error_code() );
+	}
+
+	/**
+	 * Test get method returns error for an empty client ID, even when clients exist.
+	 *
+	 * @covers ::get
+	 */
+	public function test_get_empty_client_id() {
+		$this->create_client(
+			array(
+				'name'          => 'Test Client',
+				'redirect_uris' => array( 'https://example.com/callback' ),
+			)
+		);
+
+		$result = Client::get( '' );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertEquals( 'activitypub_client_not_found', $result->get_error_code() );
+	}
+
+	/**
+	 * An unknown client is not discovered outside a REST request, a discovered one still loads.
+	 *
+	 * The consent form on wp-login.php is not rate-limited, so it must not fetch client metadata.
+	 * It shows clients that the REST authorize route already discovered.
+	 *
+	 * @covers ::get
+	 */
+	public function test_get_outside_rest_makes_no_request() {
+		$requests = 0;
+		$count    = static function ( $response ) use ( &$requests ) {
+			++$requests;
+			return $response;
+		};
+		\add_filter( 'pre_http_request', $count );
+
+		$unknown = Client::get( 'https://app.example.com/client.json' );
+
+		\wp_insert_post(
+			array(
+				'post_type'   => Client::POST_TYPE,
+				'post_status' => 'publish',
+				'post_title'  => 'Discovered App',
+				'meta_input'  => array(
+					'_activitypub_client_id'     => 'https://discovered.example.com/client.json',
+					'_activitypub_redirect_uris' => array( 'https://discovered.example.com/callback' ),
+					'_activitypub_discovered'    => true,
+				),
+			)
+		);
+		$discovered = Client::get( 'https://discovered.example.com/client.json' );
+
+		\remove_filter( 'pre_http_request', $count );
+
+		$this->assertSame( 'activitypub_client_not_found', $unknown->get_error_code() );
+		$this->assertInstanceOf( Client::class, $discovered );
+		$this->assertSame( 'Discovered App', $discovered->get_name() );
+		$this->assertSame( 0, $requests );
 	}
 
 	/**
@@ -736,6 +745,29 @@ class Test_Client extends \WP_UnitTestCase {
 		// Client should no longer exist.
 		$get_result = Client::get( $client_id );
 		$this->assertInstanceOf( \WP_Error::class, $get_result );
+	}
+
+	/**
+	 * Test that deleting all clients also revokes their tokens.
+	 *
+	 * @covers ::delete_all
+	 */
+	public function test_delete_all_revokes_tokens() {
+		$client  = Client::register(
+			array(
+				'name'          => 'Delete All Test Client',
+				'redirect_uris' => array( 'https://example.com/callback' ),
+			)
+		);
+		$user_id = $this->factory->user->create( array( 'role' => 'editor' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+		$token = Token::create( $user_id, $client['client_id'], array( Scope::READ ) );
+
+		$this->assertNotWPError( Token::validate( $token['access_token'] ) );
+
+		Client::delete_all();
+
+		$this->assertSame( array(), Token::get_all_for_user( $user_id ) );
 	}
 
 	/**
@@ -1003,6 +1035,104 @@ class Test_Client extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The client metadata document is fetched with a size limit, because its name and redirect URIs are stored.
+	 *
+	 * @covers ::fetch_client_metadata
+	 */
+	public function test_fetch_client_metadata_limits_the_response_size() {
+		$limit   = null;
+		$resolve = static function () {
+			return array(
+				'ipv4' => array( '93.184.216.34' ),
+				'ipv6' => array(),
+			);
+		};
+		$capture = static function ( $pre, $args ) use ( &$limit ) {
+			$limit = $args['limit_response_size'] ?? null;
+
+			return array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => '{"client_id":"https://app.example/client.json"}',
+			);
+		};
+
+		$method = new \ReflectionMethod( Client::class, 'fetch_client_metadata' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		\add_filter( 'activitypub_pre_resolve_public_host', $resolve );
+		\add_filter( 'pre_http_request', $capture, 10, 2 );
+		$metadata = $method->invoke( null, 'https://app.example/client.json' );
+		\remove_filter( 'pre_http_request', $capture, 10 );
+		\remove_filter( 'activitypub_pre_resolve_public_host', $resolve );
+
+		$this->assertSame( Http::SMALL_RESPONSE_SIZE, $limit );
+		$this->assertSame( 'https://app.example/client.json', $metadata['client_id'] );
+	}
+
+	/**
+	 * Data provider for client ids that storage would change.
+	 *
+	 * @return array[]
+	 */
+	public function changed_by_storage_provider() {
+		return array(
+			'percent-encoded octet' => array( 'https://app.example/app%41.json' ),
+			'backslash'             => array( 'https://app.example/app\.json' ),
+		);
+	}
+
+	/**
+	 * A client id that would be stored differently is not registered.
+	 *
+	 * The id is stored unslashed and through sanitize_text_field(), which removes percent-encoded
+	 * octets, so a lookup for the requested id would not find it, and another id would.
+	 *
+	 * @dataProvider changed_by_storage_provider
+	 * @covers ::discover_and_register
+	 *
+	 * @param string $client_id The requested client id.
+	 */
+	public function test_discover_refuses_an_id_that_would_be_stored_differently( $client_id ) {
+		$resolve = static function () {
+			return array(
+				'ipv4' => array( '93.184.216.34' ),
+				'ipv6' => array(),
+			);
+		};
+		$respond = static function () use ( $client_id ) {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+				'body'     => \wp_json_encode(
+					array(
+						'client_id'     => $client_id,
+						'client_name'   => 'App',
+						'redirect_uris' => array( 'https://app.example/callback' ),
+					)
+				),
+			);
+		};
+
+		$method = new \ReflectionMethod( Client::class, 'discover_and_register' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		\add_filter( 'activitypub_pre_resolve_public_host', $resolve );
+		\add_filter( 'pre_http_request', $respond );
+		$result = $method->invoke( null, $client_id );
+		\remove_filter( 'pre_http_request', $respond );
+		\remove_filter( 'activitypub_pre_resolve_public_host', $resolve );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_client_id_mismatch', $result->get_error_code() );
+		$this->assertWPError( Client::get( 'https://app.example/app.json' ), 'No client is stored under the shortened id.' );
+	}
+
+	/**
 	 * Helper to call the private normalize_client_metadata method.
 	 *
 	 * @param array $data The raw metadata.
@@ -1010,7 +1140,9 @@ class Test_Client extends \WP_UnitTestCase {
 	 */
 	private function call_normalize_client_metadata( $data ) {
 		$method = new \ReflectionMethod( Client::class, 'normalize_client_metadata' );
-		$method->setAccessible( true );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
 
 		return $method->invoke( null, $data );
 	}

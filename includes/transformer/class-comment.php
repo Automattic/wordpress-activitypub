@@ -58,12 +58,6 @@ class Comment extends Base {
 			$object->set_updated( \gmdate( ACTIVITYPUB_DATE_TIME_RFC3339, $updated ) );
 		}
 
-		$object->set_content_map(
-			array(
-				$this->get_locale() => $this->get_content(),
-			)
-		);
-
 		return $object;
 	}
 
@@ -180,12 +174,12 @@ class Comment extends Base {
 		}
 
 		if ( $parent_comment ) {
-			$in_reply_to = Comment_Utils::get_source_id( $parent_comment->comment_ID );
+			$in_reply_to = Comment_Utils::get_source_id( (int) $parent_comment->comment_ID );
 			if ( ! $in_reply_to && ! empty( $parent_comment->user_id ) ) {
 				$in_reply_to = Comment_Utils::generate_id( $parent_comment );
 			}
 		} else {
-			$in_reply_to = \get_permalink( $comment->comment_post_ID );
+			$in_reply_to = \get_permalink( (int) $comment->comment_post_ID );
 		}
 
 		return $in_reply_to;
@@ -223,7 +217,7 @@ class Comment extends Base {
 			return $blog_user;
 		}
 
-		$user = Actors::get_by_id( $this->item->user_id );
+		$user = Actors::get_by_id( (int) $this->item->user_id );
 
 		if ( $user && ! \is_wp_error( $user ) ) {
 			$this->actor_object = $user;
@@ -292,6 +286,12 @@ class Comment extends Base {
 		foreach ( $ancestors as $comment_id ) {
 			$comment = \get_comment( $comment_id );
 			if ( $comment && ! empty( $comment->comment_author_url ) ) {
+				// The inbox stores the handle as the email once it is confirmed, so no request is needed.
+				if ( \is_email( $comment->comment_author_email ) ) {
+					$mentions[ '@' . $comment->comment_author_email ] = $comment->comment_author_url;
+					continue;
+				}
+
 				$acct = Webfinger::uri_to_acct( $comment->comment_author_url );
 				if ( $acct && ! \is_wp_error( $acct ) ) {
 					$acct              = \str_replace( 'acct:', '@', $acct );

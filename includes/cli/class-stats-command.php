@@ -57,6 +57,8 @@ class Stats_Command extends \WP_CLI_Command {
 	 *
 	 * @param array $args       The positional arguments (unused).
 	 * @param array $assoc_args The associative arguments.
+	 *
+	 * @return void
 	 */
 	public function collect( $args, $assoc_args ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable
 		$user_id       = isset( $assoc_args['user_id'] ) ? (int) $assoc_args['user_id'] : null;
@@ -66,7 +68,7 @@ class Stats_Command extends \WP_CLI_Command {
 		$current_year  = (int) \gmdate( 'Y' );
 		$current_month = (int) \gmdate( 'n' );
 
-		if ( $year < 2000 || $year > $current_year + 1 ) {
+		if ( $year < Statistics::FIRST_YEAR || $year > $current_year + 1 ) {
 			\WP_CLI::error( "Invalid year: {$year}." );
 		}
 
@@ -136,6 +138,8 @@ class Stats_Command extends \WP_CLI_Command {
 	 *
 	 * @param array $args       The positional arguments (unused).
 	 * @param array $assoc_args The associative arguments.
+	 *
+	 * @return void
 	 */
 	public function compile( $args, $assoc_args ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable
 		$user_id = isset( $assoc_args['user_id'] ) ? (int) $assoc_args['user_id'] : null;
@@ -186,6 +190,8 @@ class Stats_Command extends \WP_CLI_Command {
 	 *
 	 * @param array $args       The positional arguments (unused).
 	 * @param array $assoc_args The associative arguments.
+	 *
+	 * @return void
 	 */
 	public function send( $args, $assoc_args ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable
 		$user_id    = isset( $assoc_args['user_id'] ) ? (int) $assoc_args['user_id'] : null;

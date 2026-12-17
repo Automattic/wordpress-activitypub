@@ -9,13 +9,20 @@ namespace Activitypub\Collection;
 
 use Activitypub\Activity\Actor;
 use Activitypub\Emoji;
-use Activitypub\Http;
+use Activitypub\Proxy;
 use Activitypub\Sanitize;
 use Activitypub\Webfinger;
 
+use function Activitypub\get_id_hash;
+use function Activitypub\get_stored_id_forms;
 use function Activitypub\is_actor;
+use function Activitypub\is_same_actor;
 use function Activitypub\is_same_host;
+use function Activitypub\is_valid_preferred_username;
+use function Activitypub\object_to_id;
 use function Activitypub\object_to_uri;
+use function Activitypub\string_or_empty;
+use function Activitypub\unescape_guid;
 
 /**
  * Remote Actors collection class.
@@ -92,7 +99,7 @@ class Remote_Actors {
 	 * Upsert (insert or update) a remote actor as a custom post type.
 	 *
 	 * The actor is looked up and stored under its own `id`. Callers that obtain
-	 * the actor from an untrusted fetch MUST fetch it via {@see Http::get_remote_object()},
+	 * the actor from an untrusted fetch MUST fetch it via {@see Proxy::get()},
 	 * which self-confirms the document is served under its own id, so a document
 	 * claiming another actor's id can never reach this method.
 	 *
@@ -162,7 +169,7 @@ class Remote_Actors {
 	/**
 	 * Persist prepared remote actor post data.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param array $args Prepared post data. An ID indicates an update.
 	 *
@@ -210,9 +217,58 @@ class Remote_Actors {
 	}
 
 	/**
+	 * Merge a stored remote actor into another one.
+	 *
+	 * The followers, comments and Reader posts of the old actor go to the new one, and the old post
+	 * is deleted. The follows and blocks of our users do not carry over; use `Move::remote()` for that.
+	 *
+	 * @since 9.5.0
+	 *
+	 * @param int $from The post ID of the old actor.
+	 * @param int $to   The post ID of the new actor.
+	 *
+	 * @return void
+	 */
+	public static function merge( $from, $to ) {
+		global $wpdb;
+
+		foreach ( \array_diff( self::get_follower_ids( $from ), self::get_follower_ids( $to ) ) as $user_id ) {
+			\add_post_meta( $to, Followers::FOLLOWER_META_KEY, $user_id );
+		}
+
+		// Comments and Reader posts of the old actor belong to the new one now.
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.SlowDBQuery.slow_db_query_meta_key, WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+		$where = array(
+			'meta_key'   => '_activitypub_remote_actor_id',
+			'meta_value' => (string) $from,
+		);
+
+		// The meta type and the cache group of its queries, which core names differently.
+		$types = array(
+			'comment' => 'comment',
+			'post'    => 'posts',
+		);
+
+		foreach ( $types as $type => $cache_group ) {
+			$table = $wpdb->{ \sprintf( '%smeta', $type ) };
+			$ids   = $wpdb->get_col( $wpdb->prepare( 'SELECT %i FROM %i WHERE meta_key = %s AND meta_value = %s', \sprintf( '%s_id', $type ), $table, $where['meta_key'], $where['meta_value'] ) );
+
+			if ( $ids ) {
+				$wpdb->update( $table, array( 'meta_value' => (string) $to ), $where );
+				\wp_cache_delete_multiple( $ids, \sprintf( '%s_meta', $type ) );
+				\wp_cache_set_last_changed( $cache_group );
+			}
+		}
+		// phpcs:enable
+
+		// Clears the inbox caches of the followers, which now include the new actor.
+		self::delete( $from );
+	}
+
+	/**
 	 * Get the IDs of the local users a remote actor follows.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param int $post_id The remote actor post ID.
 	 *
@@ -234,9 +290,11 @@ class Remote_Actors {
 	 * Every write to an actor post or its follower meta has to end up here; a bare
 	 * `wp_delete_post()` or `add_post_meta()` elsewhere leaves a stale inbox list behind.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param int[] $user_ids The local users whose follower inbox lists include the actor.
+	 *
+	 * @return void
 	 */
 	private static function clear_inbox_caches( $user_ids ) {
 		$keys = array( self::CACHE_KEY_INBOXES );
@@ -250,6 +308,22 @@ class Remote_Actors {
 	}
 
 	/**
+	 * Check whether a stored remote actor is the actor with the given URI.
+	 *
+	 * The guid of a remote actor post is its actor URI, see get_by_uri().
+	 *
+	 * @since 9.5.0
+	 *
+	 * @param int          $post_id The ID of the remote actor post.
+	 * @param array|string $actor   The actor.
+	 *
+	 * @return bool True if the post belongs to the actor.
+	 */
+	public static function has_uri( $post_id, $actor ) {
+		return $post_id && is_same_actor( unescape_guid( \get_post_field( 'guid', $post_id, 'raw' ) ), $actor );
+	}
+
+	/**
 	 * Get a remote actor post by actor URI (guid).
 	 *
 	 * @param string $actor_uri The actor URI.
@@ -258,12 +332,17 @@ class Remote_Actors {
 	 */
 	public static function get_by_uri( $actor_uri ) {
 		global $wpdb;
+
+		list( $inserted, $updated, $raw, $updated_in_admin ) = get_stored_id_forms( $actor_uri );
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$post_id = $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT ID FROM $wpdb->posts WHERE guid=%s AND post_type=%s",
-				// Normalize the way upsert() stores the GUID; prepare() handles the SQL escaping.
-				\esc_url_raw( $actor_uri ),
+				"SELECT ID FROM $wpdb->posts WHERE CAST(guid AS BINARY) IN (%s, %s, %s, %s) AND post_type=%s ORDER BY ID ASC",
+				$inserted,
+				$updated,
+				$raw,
+				$updated_in_admin,
 				self::POST_TYPE
 			)
 		);
@@ -313,8 +392,11 @@ class Remote_Actors {
 
 		// Match the actor URI only for URL-like queries, so short terms don't match every https:// guid.
 		if ( \str_contains( $query, '://' ) ) {
-			$conditions .= ' OR p.guid LIKE %s';
-			$params[]    = $like;
+			// An escaped form is empty when the query is no URL, and `%%` would match every actor.
+			foreach ( \array_unique( \array_filter( get_stored_id_forms( $query ) ) ) as $form ) {
+				$conditions .= ' OR p.guid LIKE %s';
+				$params[]    = '%' . $wpdb->esc_like( $form ) . '%';
+			}
 		}
 
 		$params[] = $number;
@@ -363,19 +445,29 @@ class Remote_Actors {
 		$existing = array();
 
 		foreach ( \array_chunk( \array_values( \array_unique( $uris ) ), 200 ) as $chunk ) {
-			$placeholders = \implode( ', ', \array_fill( 0, \count( $chunk ), '%s' ) );
+			// Map each stored spelling back to the URIs the caller asked for, the same values get_by_uri() matches.
+			$guids = array();
+			foreach ( $chunk as $uri ) {
+				foreach ( \array_unique( get_stored_id_forms( $uri ) ) as $guid ) {
+					$guids[ $guid ][] = $uri;
+				}
+			}
+
+			$placeholders = \implode( ', ', \array_fill( 0, \count( $guids ), '%s' ) );
 
 			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			$found = $wpdb->get_col(
 				$wpdb->prepare(
-					"SELECT guid FROM $wpdb->posts WHERE post_type = %s AND guid IN ( $placeholders )",
-					\array_merge( array( self::POST_TYPE ), $chunk )
+					"SELECT guid FROM $wpdb->posts WHERE post_type = %s AND CAST(guid AS BINARY) IN ( $placeholders )",
+					\array_merge( array( self::POST_TYPE ), \array_map( 'strval', \array_keys( $guids ) ) )
 				)
 			);
 			// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
-			foreach ( $found as $uri ) {
-				$existing[ $uri ] = true;
+			foreach ( $found as $guid ) {
+				foreach ( $guids[ $guid ] ?? array() as $uri ) {
+					$existing[ $uri ] = true;
+				}
 			}
 		}
 
@@ -419,8 +511,8 @@ class Remote_Actors {
 			return $post;
 		}
 
-		// get_remote_object() self-confirms the actor is served under its own id, so it is safe to cache.
-		$object = Http::get_remote_object( $actor_uri, false );
+		// Proxy::get() self-confirms the actor is served under its own id, so it is safe to cache.
+		$object = Proxy::get( $actor_uri, array( 'cached' => false ) );
 
 		if ( \is_wp_error( $object ) ) {
 			return $object;
@@ -462,12 +554,21 @@ class Remote_Actors {
 	public static function fetch_by_acct( $acct ) {
 		$acct = Sanitize::webfinger( $acct );
 
+		// Actors without a verified acct are stored with an empty one, so only a handle may be looked up.
+		if ( ! Webfinger::is_acct( $acct ) ) {
+			return new \WP_Error(
+				'activitypub_actor_not_found',
+				\__( 'Actor not found', 'activitypub' ),
+				array( 'status' => 404 )
+			);
+		}
+
 		// Check local DB for acct post meta.
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$post_id = $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT post_id FROM $wpdb->postmeta WHERE meta_key='_activitypub_acct' AND meta_value=%s",
+				"SELECT post_id FROM $wpdb->postmeta WHERE meta_key='_activitypub_acct' AND CAST(LOWER(meta_value) AS BINARY)=LOWER(%s)",
 				$acct
 			)
 		);
@@ -491,13 +592,8 @@ class Remote_Actors {
 			return $profile_uri;
 		}
 
-		$post = self::fetch_by_uri( $profile_uri );
-
-		if ( ! \is_wp_error( $post ) ) {
-			\update_post_meta( $post->ID, '_activitypub_acct', $acct );
-		}
-
-		return $post;
+		// The acct is not stored here: only its own host has named the actor, the actor's host has not named the acct.
+		return self::fetch_by_uri( $profile_uri );
 	}
 
 	/**
@@ -653,9 +749,9 @@ class Remote_Actors {
 			return $actor;
 		}
 
-		if ( ! $actor->get_webfinger() ) {
-			$actor->set_webfinger( self::get_acct( $post->ID ) );
-		}
+		// Use the stored acct or a guess, not the handle the actor declares.
+		$acct = self::get_acct( $post->ID );
+		$actor->set_webfinger( $acct ? $acct : null );
 
 		return $actor;
 	}
@@ -676,8 +772,17 @@ class Remote_Actors {
 		 * Reject non-actor objects here, the single chokepoint every
 		 * create/update/upsert funnels through, so callers do not each have to
 		 * guard against accidentally caching a Note or other non-actor object.
+		 * An actor is stored under its id, and other servers decide the types in their documents.
 		 */
-		if ( ! $actor instanceof Actor || ! is_actor( $actor ) ) {
+		if ( ! $actor instanceof Actor || ! is_actor( $actor ) || ! \is_string( $actor->get_id() ) ) {
+			return new \WP_Error(
+				'activitypub_invalid_actor_data',
+				\__( 'Invalid actor data', 'activitypub' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		if ( ! is_valid_preferred_username( $actor->get_preferred_username() ) ) {
 			return new \WP_Error(
 				'activitypub_invalid_actor_data',
 				\__( 'Invalid actor data', 'activitypub' ),
@@ -697,12 +802,7 @@ class Remote_Actors {
 			);
 		}
 
-		if ( $actor->get_webfinger() ) {
-			$webfinger = Sanitize::webfinger( $actor->get_webfinger() );
-		} else {
-			$webfinger = Webfinger::uri_to_acct( $actor->get_id() );
-			$webfinger = \is_wp_error( $webfinger ) ? Webfinger::guess( $actor ) : Sanitize::webfinger( $webfinger );
-		}
+		$webfinger = self::get_verified_acct( $actor );
 
 		list( $actor_json, $actor_array ) = self::serialize_for_storage( $actor );
 
@@ -715,13 +815,17 @@ class Remote_Actors {
 		$emoji_meta = Emoji::prepare_actor_meta( $actor_array );
 		$meta_input = \array_merge( $meta_input, $emoji_meta );
 
+		// Other servers decide the types in their documents, so only strings are stored as text.
+		$name = string_or_empty( $actor->get_name() );
+
 		return array(
 			'guid'         => \esc_url_raw( $actor->get_id() ),
-			'post_title'   => \wp_slash( \wp_strip_all_tags( $actor->get_name() ?: $actor->get_preferred_username() ) ),
+			'post_name'    => get_id_hash( $actor->get_id() ),
+			'post_title'   => \wp_slash( \wp_strip_all_tags( '' !== $name ? $name : $actor->get_preferred_username() ) ),
 			'post_author'  => 0,
 			'post_type'    => self::POST_TYPE,
 			'post_content' => \wp_slash( $actor_json ),
-			'post_excerpt' => \wp_slash( \wp_kses( (string) $actor->get_summary(), 'user_description' ) ),
+			'post_excerpt' => \wp_slash( \wp_kses( string_or_empty( $actor->get_summary() ), 'user_description' ) ),
 			'post_status'  => 'publish',
 			'meta_input'   => $meta_input,
 		);
@@ -735,7 +839,7 @@ class Remote_Actors {
 	 * stopgap for a missing incoming/outgoing serialization-context split; until that exists, every
 	 * storage path (see also Inbox storage) needs the same treatment.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param Actor $actor The actor to serialize.
 	 *
@@ -775,7 +879,7 @@ class Remote_Actors {
 	 * @return string|null Normalized actor URI or null if unable to resolve.
 	 */
 	public static function normalize_identifier( $actor ) {
-		$actor = object_to_uri( $actor );
+		$actor = object_to_id( $actor );
 		if ( ! \is_string( $actor ) ) {
 			return null;
 		}
@@ -785,7 +889,7 @@ class Remote_Actors {
 		// If it's an email-like webfinger address, resolve it.
 		if ( \filter_var( $actor, FILTER_VALIDATE_EMAIL ) ) {
 			$resolved = Webfinger::resolve( $actor );
-			return \is_wp_error( $resolved ) ? null : object_to_uri( $resolved );
+			return \is_wp_error( $resolved ) ? null : object_to_id( $resolved );
 		}
 
 		// If it's a URL without scheme, add https://.
@@ -799,11 +903,14 @@ class Remote_Actors {
 	/**
 	 * Get public key from key_id.
 	 *
-	 * @param string $key_id The URL to the public key.
+	 * @since 9.4.0 Added the `$owner` parameter.
+	 *
+	 * @param string      $key_id The URL to the public key.
+	 * @param string|null $owner  Optional. Set to the id of the actor the key was taken from.
 	 *
 	 * @return resource|\WP_Error The public key resource or WP_Error.
 	 */
-	public static function get_public_key( $key_id ) {
+	public static function get_public_key( $key_id, &$owner = null ) {
 		$no_profile_error = new \WP_Error( 'activitypub_no_remote_profile_found', 'No Profile found or Profile not accessible', array( 'status' => 401 ) );
 		$no_key_error     = new \WP_Error( 'activitypub_no_remote_key_found', 'No Public-Key found', array( 'status' => 401 ) );
 
@@ -812,7 +919,7 @@ class Remote_Actors {
 		if ( ! \is_wp_error( $actor ) ) {
 			$actor = \json_decode( $actor->post_content, true );
 		} else {
-			$data = Http::get_remote_object( $key_id );
+			$data = Proxy::get( $key_id );
 
 			if ( \is_wp_error( $data ) ) {
 				return $no_profile_error;
@@ -825,7 +932,7 @@ class Remote_Actors {
 					return $no_key_error;
 				}
 
-				$data = Http::get_remote_object( $data['owner'] );
+				$data = Proxy::get( $data['owner'] );
 			}
 
 			$actor = $data;
@@ -833,6 +940,11 @@ class Remote_Actors {
 
 		if ( \is_wp_error( $actor ) ) {
 			return $no_profile_error;
+		}
+
+		// Authorization uses the requested key's host, even after actor discovery redirects.
+		if ( ! \is_string( $actor['id'] ?? null ) || ! is_same_host( $key_id, $actor['id'] ) ) {
+			return $no_key_error;
 		}
 
 		$public_key_pem = self::extract_public_key_pem( $actor );
@@ -847,7 +959,62 @@ class Remote_Actors {
 			return $no_key_error;
 		}
 
+		// The actor this key belongs to, so the caller can bind it to the activity's actor.
+		$owner = $actor['id'];
+
 		return $key_resource;
+	}
+
+	/**
+	 * Refresh a stored actor from its own host after its key failed to verify.
+	 *
+	 * The key of a stored actor is read from the stored record first, so an actor that rotates its
+	 * key would stay locked out until something refreshes that record. A key taken from the proxy
+	 * is at most as old as the proxy's cache, so only stored actors are refreshed.
+	 *
+	 * Each actor is refreshed at most once every few minutes, so failing signatures cannot cause a
+	 * fetch every time. The throttle is a transient, not the record's modified date, so the
+	 * scheduler still refreshes, counts errors for and cleans up this actor as before.
+	 *
+	 * @since 9.4.0
+	 *
+	 * @param string $key_id The keyId whose key did not verify.
+	 *
+	 * @return bool True if the stored actor changed, false otherwise.
+	 */
+	public static function refresh_public_key( $key_id ) {
+		$post = self::get_by_uri( \strip_fragment_from_url( $key_id ) );
+		if ( \is_wp_error( $post ) ) {
+			return false;
+		}
+
+		// The stored document's id, not the post's guid, which core may rewrite on save.
+		$stored = \json_decode( $post->post_content, true );
+		$id     = $stored['id'] ?? null;
+		if ( ! \is_string( $id ) ) {
+			return false;
+		}
+
+		$throttle = 'activitypub_key_refresh_' . \md5( $id );
+		if ( \get_transient( $throttle ) ) {
+			return false;
+		}
+		\set_transient( $throttle, 1, 5 * MINUTE_IN_SECONDS );
+
+		// Proxy::get() only answers with the document its own host serves under this id.
+		$actor = Proxy::get( $id, array( 'cached' => false ) );
+		if ( ! \is_array( $actor ) || ( $actor['id'] ?? null ) !== $id ) {
+			return false;
+		}
+
+		$fresh = Actor::init_from_array( $actor );
+
+		// Only a changed document is worth a write, compared the way it would be stored.
+		if ( ! $fresh instanceof Actor || \json_decode( self::serialize_for_storage( $fresh )[0], true ) === $stored ) {
+			return false;
+		}
+
+		return ! \is_wp_error( self::update( $post, $fresh ) );
 	}
 
 	/**
@@ -867,7 +1034,7 @@ class Remote_Actors {
 	private static function extract_public_key_pem( $data ) {
 		// Standard actor with nested publicKey.
 		if ( isset( $data['publicKey']['publicKeyPem'] ) ) {
-			return $data['publicKey']['publicKeyPem'];
+			return string_or_empty( $data['publicKey']['publicKeyPem'] );
 		}
 
 		// Actor with publicKey as a URL reference (e.g. tags.pub).
@@ -880,9 +1047,14 @@ class Remote_Actors {
 			return false;
 		}
 
-		$key_data = Http::get_remote_object( $data['publicKey'] );
+		$key_data = Proxy::get( $data['publicKey'] );
 
 		if ( \is_wp_error( $key_data ) || ! isset( $key_data['publicKeyPem'] ) ) {
+			return false;
+		}
+
+		// Check the resolved key as well as its original URL before trusting its owner claim.
+		if ( ! \is_string( $key_data['id'] ?? null ) || ! is_same_host( $data['id'], $key_data['id'] ) ) {
 			return false;
 		}
 
@@ -891,48 +1063,58 @@ class Remote_Actors {
 			return false;
 		}
 
-		return $key_data['publicKeyPem'];
+		return string_or_empty( $key_data['publicKeyPem'] );
 	}
 
 	/**
 	 * Get the acct of a remote actor.
 	 *
-	 * @uses Webfinger::uri_to_acct to resolve the acct by the actor URI.
-	 * @uses Webfinger::guess       to guess a acct if the actors acct is not resolvable.
-	 *
 	 * @param int $id The ID of the remote actor.
 	 *
-	 * @return string The acct of the remote actor or empty string on failure.
+	 * @return string The stored acct, a guess, or an empty string on failure.
 	 */
 	public static function get_acct( $id ) {
 		$acct = \get_post_meta( $id, '_activitypub_acct', true );
-
 		if ( $acct ) {
 			return $acct;
 		}
 
 		$post = \get_post( $id );
-
 		if ( ! $post ) {
 			return '';
 		}
 
-		$acct = Webfinger::uri_to_acct( $post->guid );
+		// A guess is for display only and must not be stored for handle lookups.
+		return Sanitize::webfinger( Webfinger::guess( $post ) );
+	}
 
+	/**
+	 * Get the acct of an actor from WebFinger, verified from both sides.
+	 *
+	 * WebFinger for the actor names the acct, and WebFinger for the acct has to name the actor.
+	 * Every acct that is stored comes from here.
+	 *
+	 * @param Actor $actor The remote actor.
+	 *
+	 * @return string The acct, or an empty string when it is not verified.
+	 */
+	private static function get_verified_acct( $actor ) {
+		$actor_id = $actor->get_id();
+		$acct     = Webfinger::uri_to_acct( $actor_id );
+
+		// Some servers answer WebFinger only for acct: resources.
 		if ( \is_wp_error( $acct ) ) {
-			$actor = Actor::init_from_json( $post->post_content );
-			if ( \is_wp_error( $actor ) ) {
+			$candidate = $actor->get_preferred_username() . '@' . \wp_parse_url( $actor_id, PHP_URL_HOST );
+			if ( ! Webfinger::is_acct( $candidate ) ) {
 				return '';
 			}
 
-			$acct = Webfinger::guess( $actor );
+			$acct = Webfinger::uri_to_acct( $candidate );
 		}
 
-		$acct = Sanitize::webfinger( $acct );
+		$acct = \is_wp_error( $acct ) ? '' : Sanitize::webfinger( $acct );
 
-		\update_post_meta( $id, '_activitypub_acct', $acct );
-
-		return $acct;
+		return Webfinger::is_acct( $acct ) && Webfinger::resolve( $acct ) === $actor_id ? $acct : '';
 	}
 
 	/**
@@ -973,11 +1155,11 @@ class Remote_Actors {
 		 *
 		 * @since 5.6.0
 		 *
-		 * @param string      $url       The remote avatar URL.
-		 * @param string      $context   The context ('avatar', 'media', 'emoji').
-		 * @param int|null    $entity_id The entity ID (actor post ID, post ID, or null for emoji).
-		 * @param array       $options   Optional. Additional options like 'updated' timestamp.
+		 * @param string          $url       The remote avatar URL.
+		 * @param string          $context   The context ('avatar', 'media', 'emoji').
+		 * @param string|int|null $entity_id The entity identifier (the id of the actor, a post ID, or null for emoji).
+		 * @param array           $options   Optional. Additional options like 'updated' timestamp.
 		 */
-		return \apply_filters( 'activitypub_remote_media_url', $remote_avatar_url, 'avatar', $id, array() );
+		return \apply_filters( 'activitypub_remote_media_url', $remote_avatar_url, 'avatar', unescape_guid( $post->guid ), array() );
 	}
 }

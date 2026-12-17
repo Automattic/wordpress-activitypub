@@ -15,6 +15,8 @@ namespace Activitypub\Integration;
 class Buddypress {
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_filter( 'activitypub_json_author_array', array( self::class, 'add_user_metadata' ), 11, 2 );
@@ -79,15 +81,11 @@ class Buddypress {
 		$author->attachment['profile_url'] = array(
 			'type'  => 'PropertyValue',
 			'name'  => \__( 'Profile', 'activitypub' ),
-			'value' => \html_entity_decode(
-				\sprintf(
-					'<a rel="me" title="%s" target="_blank" href="%s">%s</a>',
-					\esc_attr( $author->url ),
-					\esc_url( $author->url ),
-					\wp_parse_url( $author->url, \PHP_URL_HOST )
-				),
-				\ENT_QUOTES,
-				'UTF-8'
+			'value' => \sprintf(
+				'<a rel="me" title="%s" target="_blank" href="%s">%s</a>',
+				\esc_attr( $author->url ),
+				\esc_url( $author->url ),
+				\esc_html( (string) \wp_parse_url( $author->url, \PHP_URL_HOST ) )
 			),
 		);
 
@@ -103,15 +101,11 @@ class Buddypress {
 						$author->attachment[] = array(
 							'type'  => 'PropertyValue',
 							'name'  => $blog->blogname,
-							'value' => \html_entity_decode(
-								\sprintf(
-									'<a rel="me" title="%s" target="_blank" href="%s">%s</a>',
-									\esc_attr( $blog->siteurl ),
-									$blog->siteurl,
-									\wp_parse_url( $blog->siteurl, \PHP_URL_HOST )
-								),
-								\ENT_QUOTES,
-								'UTF-8'
+							'value' => \sprintf(
+								'<a rel="me" title="%s" target="_blank" href="%s">%s</a>',
+								\esc_attr( $blog->siteurl ),
+								\esc_url( $blog->siteurl ),
+								\esc_html( (string) \wp_parse_url( $blog->siteurl, \PHP_URL_HOST ) )
 							),
 						);
 					}

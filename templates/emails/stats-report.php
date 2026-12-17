@@ -18,6 +18,7 @@
  * - followers_start   (int) Followers at period start (annual only).
  * - followers_end     (int) Followers at period end (annual only).
  * - followers_text    (string) The follower detail text (HTML allowed).
+ * - stats_url         (string) URL of the Fediverse Stats dashboard widget, empty to omit the link.
  * - most_active_month_name (string) Most active month (annual only).
  * - {type}_count   (int)    Per-engagement-type counts.
  *
@@ -42,6 +43,7 @@ $args = wp_parse_args(
 		'top_posts'              => array(),
 		'top_multiplicator'      => null,
 		'supporter_text'         => '',
+		'stats_url'              => '',
 		'user_id'                => 0,
 	)
 );
@@ -52,78 +54,6 @@ $comment_types = Statistics::get_comment_types_for_stats();
 // Load header.
 require __DIR__ . '/parts/header.php';
 ?>
-<style>
-	.stats-grid {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 12px;
-		margin: 20px 0;
-	}
-	.stats-grid .stat {
-		flex: 1 1 calc(50% - 6px);
-		min-width: 100px;
-		background: #fff;
-		border-radius: 8px;
-		padding: 14px;
-		text-align: center;
-		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-	}
-	.stats-grid .stat-value {
-		display: block;
-		font-size: 28px;
-		font-weight: 700;
-		color: #1d2327;
-		line-height: 1.2;
-	}
-	.stats-grid .stat-label {
-		display: block;
-		font-size: 13px;
-		color: #50575e;
-		margin-top: 4px;
-	}
-	.info-box {
-		background: #fff;
-		border-radius: 8px;
-		padding: 16px;
-		margin: 20px 0;
-		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-	}
-	.info-box h3 {
-		margin: 0 0 8px;
-		font-size: 16px;
-		color: #1d2327;
-	}
-	.info-box p {
-		margin: 0;
-		font-size: 14px;
-		color: #50575e;
-	}
-	.follower-change {
-		font-size: 24px;
-		font-weight: 700;
-		color: #00a32a;
-		margin: 4px 0 8px;
-	}
-	.follower-change.negative {
-		color: #d63638;
-	}
-	.top-posts ol {
-		margin: 8px 0 0;
-		padding-left: 20px;
-	}
-	.top-posts li {
-		margin: 6px 0;
-		font-size: 14px;
-	}
-	.top-posts a {
-		color: #2271b1;
-		text-decoration: none;
-	}
-	.top-posts .engagement {
-		font-size: 12px;
-		color: #50575e;
-	}
-</style>
 
 <h1><?php echo esc_html( $args['title'] ); ?></h1>
 
@@ -206,6 +136,14 @@ if ( null !== $net_change ) :
 <?php endif; ?>
 
 <p><?php echo esc_html( $args['closing'] ?? '' ); ?></p>
+
+<?php if ( ! empty( $args['stats_url'] ) ) : ?>
+<p>
+	<a class="button" href="<?php echo esc_url( $args['stats_url'] ); ?>">
+		<?php esc_html_e( 'View your stats', 'activitypub' ); ?>
+	</a>
+</p>
+<?php endif; ?>
 
 <?php
 /**

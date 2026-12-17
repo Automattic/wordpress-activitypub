@@ -12,8 +12,8 @@ use Activitypub\OAuth\Client;
 use Activitypub\OAuth\Scope;
 use Activitypub\OAuth\Server as OAuth_Server;
 use Activitypub\OAuth\Token;
+use Activitypub\Rest\Rate_Limit;
 
-use function Activitypub\get_client_ip;
 
 /**
  * Token_Controller class for handling OAuth 2.0 token endpoints.
@@ -26,6 +26,8 @@ use function Activitypub\get_client_ip;
  * @since 8.1.0
  */
 class Token_Controller extends \WP_REST_Controller {
+	use Rate_Limit;
+
 	/**
 	 * The namespace of this controller's route.
 	 *
@@ -42,6 +44,8 @@ class Token_Controller extends \WP_REST_Controller {
 
 	/**
 	 * Register routes.
+	 *
+	 * @return void
 	 */
 	public function register_routes() {
 		// Token endpoint.
@@ -151,19 +155,14 @@ class Token_Controller extends \WP_REST_Controller {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function token( \WP_REST_Request $request ) {
-		// Rate-limit token requests to prevent brute-force attacks (max 20 per minute per IP).
-		$ip = get_client_ip();
-		if ( '' === $ip ) {
+		/*
+		 * Counted like every other limited endpoint, but answered here rather than in the
+		 * permission callback: RFC 6749 prescribes the error body for this endpoint, and only
+		 * `token_error()` speaks it.
+		 */
+		if ( \is_wp_error( $this->rate_limit( 'oauth_token', 20, $request ) ) ) {
 			return $this->token_error( 'rate_limited', 'Too many token requests. Please try again later.', 429 );
 		}
-		$transient_key = 'ap_oauth_tok_' . \md5( $ip );
-		$count         = (int) \get_transient( $transient_key );
-
-		if ( $count >= 20 ) {
-			return $this->token_error( 'rate_limited', 'Too many token requests. Please try again later.', 429 );
-		}
-
-		\set_transient( $transient_key, $count + 1, MINUTE_IN_SECONDS );
 
 		$grant_type = $request->get_param( 'grant_type' );
 
@@ -274,8 +273,8 @@ class Token_Controller extends \WP_REST_Controller {
 	public function revoke( \WP_REST_Request $request ) {
 		$token = $request->get_param( 'token' );
 
-		if ( \current_user_can( 'manage_options' ) ) {
-			// Site admins may revoke any token. Null-null disables the ownership check.
+		if ( \current_user_can( 'manage_options' ) && ! OAuth_Server::is_oauth_request() ) {
+			// Site admins may revoke any token, a client only its own. Null-null disables the ownership check.
 			Token::revoke( $token );
 		} else {
 			/*
@@ -314,13 +313,13 @@ class Token_Controller extends \WP_REST_Controller {
 		$response = Token::introspect( $token );
 
 		/*
-		 * Scope introspection for non-admins. An OAuth-authenticated caller may only
+		 * Scope introspection for non-admins and for every token caller, an admin's included. An OAuth-authenticated caller may only
 		 * introspect tokens issued to its own client; a cookie-authenticated caller may
 		 * only introspect its own tokens. Without the cookie branch, any logged-in user
 		 * could read metadata for any token string, because get_current_token() is null
 		 * for cookie sessions and the same-client check was skipped entirely.
 		 */
-		if ( $response['active'] && ! \current_user_can( 'manage_options' ) ) {
+		if ( $response['active'] && ( ! \current_user_can( 'manage_options' ) || OAuth_Server::is_oauth_request() ) ) {
 			$current_token = OAuth_Server::get_current_token();
 
 			if ( $current_token ) {
@@ -340,24 +339,15 @@ class Token_Controller extends \WP_REST_Controller {
 	 * Permission check for token revocation.
 	 *
 	 * Per RFC 7009, the revocation endpoint must be protected.
-	 * Requires either a logged-in user or a valid Bearer token.
+	 * Requires either a logged-in user or a valid Bearer token. A Bearer token is
+	 * checked by `OAuth_Server::authenticate_oauth()`, which sets the user together
+	 * with the token, so the callback can tell which client is asking.
 	 *
 	 * @return bool|\WP_Error True if allowed, error otherwise.
 	 */
 	public function revoke_permissions_check() {
 		if ( \is_user_logged_in() ) {
 			return true;
-		}
-
-		$token = OAuth_Server::get_bearer_token();
-
-		if ( $token ) {
-			$validated = Token::validate( $token );
-
-			if ( ! \is_wp_error( $validated ) ) {
-				\wp_set_current_user( $validated->get_user_id() );
-				return true;
-			}
 		}
 
 		return new \WP_Error(
@@ -370,32 +360,13 @@ class Token_Controller extends \WP_REST_Controller {
 	/**
 	 * Permission check for token introspection.
 	 *
-	 * Per RFC 7662, the introspection endpoint must be protected.
+	 * Per RFC 7662, the introspection endpoint must be protected. Public OAuth
+	 * clients use a Bearer token, see {@see self::revoke_permissions_check()}.
 	 *
 	 * @return bool|\WP_Error True if allowed, error otherwise.
 	 */
 	public function introspect_permissions_check() {
-		if ( \is_user_logged_in() ) {
-			return true;
-		}
-
-		// Support Bearer token auth for public OAuth clients.
-		$token = OAuth_Server::get_bearer_token();
-
-		if ( $token ) {
-			$validated = Token::validate( $token );
-
-			if ( ! \is_wp_error( $validated ) ) {
-				\wp_set_current_user( $validated->get_user_id() );
-				return true;
-			}
-		}
-
-		return new \WP_Error(
-			'activitypub_unauthorized',
-			\__( 'Authentication required.', 'activitypub' ),
-			array( 'status' => 401 )
-		);
+		return $this->revoke_permissions_check();
 	}
 
 	/**
@@ -414,11 +385,6 @@ class Token_Controller extends \WP_REST_Controller {
 			'Cache-Control' => 'no-store',
 			'Pragma'        => 'no-cache',
 		);
-
-		// RFC 6585 §4: send Retry-After with rate-limit responses so clients can back off.
-		if ( 429 === $status ) {
-			$headers['Retry-After'] = (string) MINUTE_IN_SECONDS;
-		}
 
 		return new \WP_REST_Response(
 			array(

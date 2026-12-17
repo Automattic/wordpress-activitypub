@@ -11,6 +11,9 @@ use Activitypub\Activity\Activity;
 use Activitypub\Activity\Base_Object;
 use Activitypub\Collection\Inbox;
 use Activitypub\Post_Types;
+use Activitypub\Tests\Uri_Test_Cases;
+
+use function Activitypub\get_id_hash;
 
 /**
  * Test class for Inbox collection.
@@ -18,6 +21,8 @@ use Activitypub\Post_Types;
  * @coversDefaultClass \Activitypub\Collection\Inbox
  */
 class Test_Inbox extends \WP_UnitTestCase {
+	use Uri_Test_Cases;
+
 	/**
 	 * Set up the test environment.
 	 */
@@ -28,7 +33,7 @@ class Test_Inbox extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * An activity whose ID contains an ampersand must be found again by that ID.
+	 * An activity ID containing special characters must be found after saving.
 	 *
 	 * Every WordPress peer federates activity IDs of the form `?post_type=ap_outbox&p=123`,
 	 * so the round trip has to survive the escaping WordPress applies to the GUID column.
@@ -36,10 +41,11 @@ class Test_Inbox extends \WP_UnitTestCase {
 	 *
 	 * @covers ::add
 	 * @covers ::get_by_guid
+	 * @dataProvider uri_provider
+	 * @group uri-lookup
+	 * @param string $activity_id Original activity ID.
 	 */
-	public function test_get_by_guid_with_ampersand() {
-		$activity_id = 'https://remote.example.com/?post_type=ap_outbox&p=123';
-
+	public function test_get_by_guid_with_special_characters( $activity_id ) {
 		$activity = new Activity();
 		$activity->set_id( $activity_id );
 		$activity->set_type( 'Like' );
@@ -51,8 +57,105 @@ class Test_Inbox extends \WP_UnitTestCase {
 
 		$found = Inbox::get_by_guid( $activity_id );
 
-		$this->assertInstanceOf( 'WP_Post', $found, 'An activity ID containing an ampersand must be found again.' );
+		$this->assertInstanceOf( 'WP_Post', $found, 'The original activity ID must find the saved inbox item.' );
 		$this->assertSame( $inbox_id, $found->ID );
+
+		// An update wrote the guid back in its esc_url() form.
+		$this->with_rewritten_guid(
+			static function () use ( $inbox_id ) {
+				\wp_update_post(
+					array(
+						'ID'         => $inbox_id,
+						'post_title' => 'Updated',
+					)
+				);
+			}
+		);
+		$found = Inbox::get_by_guid( $activity_id );
+		$this->assertInstanceOf( 'WP_Post', $found, 'The inbox item must still be found after an update.' );
+		$this->assertSame( $inbox_id, $found->ID );
+
+		// An update in wp-admin also runs it through wp_kses_data().
+		$this->with_admin_guid_filters(
+			static function () use ( $inbox_id ) {
+				\wp_update_post(
+					array(
+						'ID'         => $inbox_id,
+						'post_title' => 'Updated in wp-admin',
+					)
+				);
+			}
+		);
+		$found = Inbox::get_by_guid( $activity_id );
+		$this->assertInstanceOf( 'WP_Post', $found, 'The inbox item must still be found after an update in wp-admin.' );
+		$this->assertSame( $inbox_id, $found->ID );
+		$primary = Inbox::deduplicate( $activity_id );
+		$this->assertInstanceOf( 'WP_Post', $primary, 'Deduplication must find the item after an update in wp-admin.' );
+		$this->assertSame( $inbox_id, $primary->ID );
+	}
+
+	/**
+	 * Inbox items saved by older releases must still be found by their original ID.
+	 *
+	 * Releases before #3612 saved the raw ID, and #3612 saved it through `esc_url()`;
+	 * the save filters then stored `&amp;` and `&#038;` respectively.
+	 *
+	 * @covers ::get_by_guid
+	 * @covers ::deduplicate
+	 * @dataProvider uri_provider
+	 * @group uri-lookup
+	 * @param string $uri Original activity ID.
+	 */
+	public function test_get_by_guid_finds_legacy_guids( $uri ) {
+		global $wpdb;
+
+		$activity = new Activity();
+		$activity->set_id( $uri );
+		$activity->set_type( 'Like' );
+		$activity->set_actor( 'https://remote.example.com/users/testuser' );
+		$activity->set_object( 'https://remote.example.com/objects/456' );
+
+		$inbox_id = Inbox::add( $activity, 1 );
+		$this->assertIsInt( $inbox_id );
+
+		$legacy_guids = array(
+			'esc_url' => \esc_url( $uri ),
+			'raw'     => \wp_unslash( \sanitize_post_field( 'guid', $uri, 0, 'db' ) ),
+		);
+
+		foreach ( $legacy_guids as $label => $legacy_guid ) {
+			$wpdb->update( $wpdb->posts, array( 'guid' => $legacy_guid ), array( 'ID' => $inbox_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			\clean_post_cache( $inbox_id );
+
+			$found = Inbox::get_by_guid( $uri );
+			$this->assertInstanceOf( 'WP_Post', $found, "A {$label} GUID saved by an older release must be found." );
+			$this->assertSame( $inbox_id, $found->ID );
+
+			$primary = Inbox::deduplicate( $uri );
+			$this->assertInstanceOf( 'WP_Post', $primary, "Deduplication must find a {$label} GUID saved by an older release." );
+			$this->assertSame( $inbox_id, $primary->ID );
+		}
+	}
+
+	/**
+	 * Deduplication must find an activity after saving its original ID.
+	 *
+	 * @covers ::deduplicate
+	 * @dataProvider uri_provider
+	 * @group uri-lookup
+	 * @param string $uri Original activity ID.
+	 */
+	public function test_deduplicate_with_special_characters( $uri ) {
+		$activity = new Activity();
+		$activity->set_id( $uri );
+		$activity->set_type( 'Like' );
+		$activity->set_actor( 'https://example.com/actor' );
+		$activity->set_object( 'https://example.com/object' );
+		$post_id = Inbox::add( $activity, 1 );
+		$this->assertIsInt( $post_id );
+		$found = Inbox::deduplicate( $uri );
+		$this->assertInstanceOf( 'WP_Post', $found );
+		$this->assertSame( $post_id, $found->ID );
 	}
 
 	/**
@@ -68,6 +171,7 @@ class Test_Inbox extends \WP_UnitTestCase {
 		$actor       = 'https://remote.example.com/users/testuser';
 
 		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => self::factory()->post->create() ) );
+		\add_comment_meta( $comment_id, 'protocol', 'activitypub' );
 		\add_comment_meta( $comment_id, 'source_id', \esc_url_raw( $activity_id ) );
 
 		$activity = new Activity();
@@ -82,6 +186,137 @@ class Test_Inbox extends \WP_UnitTestCase {
 
 		$this->assertNotWPError( $result, 'Undo must find the comment behind an activity ID containing an ampersand.' );
 		$this->assertNull( \get_comment( $comment_id ), 'The comment should be deleted.' );
+	}
+
+	/**
+	 * An item without a recorded actor can only be undone from the host of its activity id.
+	 *
+	 * @covers ::undo
+	 */
+	public function test_undo_without_stored_actor_requires_same_host() {
+		$activity_id = 'https://remote.example.com/activities/legacy-like';
+
+		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => self::factory()->post->create() ) );
+		\add_comment_meta( $comment_id, 'protocol', 'activitypub' );
+		\add_comment_meta( $comment_id, 'source_id', $activity_id );
+
+		$activity = new Activity();
+		$activity->set_id( $activity_id );
+		$activity->set_type( 'Like' );
+		$activity->set_actor( 'https://remote.example.com/users/testuser' );
+		$activity->set_object( 'https://remote.example.com/objects/456' );
+
+		$inbox_id = Inbox::add( $activity, 1 );
+		$this->assertIsInt( $inbox_id );
+
+		// As for items stored before the actor was recorded.
+		\delete_post_meta( $inbox_id, '_activitypub_activity_remote_actor' );
+
+		$result = Inbox::undo( $activity_id, 'https://attacker.example/users/evil' );
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_inbox_undo_forbidden', $result->get_error_code() );
+		$this->assertNotNull( \get_comment( $comment_id ), 'The comment should survive a foreign Undo.' );
+
+		$this->assertNotWPError( Inbox::undo( $activity_id, 'https://remote.example.com/users/testuser' ) );
+		$this->assertNull( \get_comment( $comment_id ), 'The comment should be deleted.' );
+	}
+
+	/**
+	 * An inbox item is only found by its exact ID.
+	 *
+	 * @covers ::get_by_guid
+	 * @covers ::deduplicate
+	 * @dataProvider lookalike_uri_provider
+	 *
+	 * @param string $stored    The stored ID.
+	 * @param string $requested The requested ID.
+	 */
+	public function test_get_by_guid_matches_exact_id( $stored, $requested ) {
+		$inbox_id = Inbox::add( $this->like_activity( $stored, 'https://remote.example.com/users/testuser' ), 1 );
+		$this->assertIsInt( $inbox_id );
+
+		$this->assertWPError( Inbox::get_by_guid( $requested ) );
+		$this->assertFalse( Inbox::deduplicate( $requested ) );
+
+		// The other host's own activity is stored separately and both stay.
+		$other_id = Inbox::add( $this->like_activity( $requested, 'https://remote.example.com/users/testuser' ), 1 );
+		$this->assertIsInt( $other_id );
+		$this->assertNotSame( $inbox_id, $other_id );
+
+		$this->assertSame( $other_id, Inbox::get_by_guid( $requested )->ID );
+		$this->assertSame( $other_id, Inbox::deduplicate( $requested )->ID );
+		$this->assertSame( $inbox_id, Inbox::get_by_guid( $stored )->ID );
+		$this->assertNotNull( \get_post( $inbox_id ), 'Deduplication must not delete the item of the other host.' );
+	}
+
+	/**
+	 * Undoing an activity only removes the comment stored under its exact ID.
+	 *
+	 * @covers ::undo
+	 * @dataProvider lookalike_uri_provider
+	 *
+	 * @param string $stored    The stored ID.
+	 * @param string $requested The requested ID.
+	 */
+	public function test_undo_removes_comment_with_exact_id( $stored, $requested ) {
+		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => self::factory()->post->create() ) );
+		\add_comment_meta( $comment_id, 'protocol', 'activitypub' );
+		\add_comment_meta( $comment_id, 'source_id', \esc_url_raw( $stored ) );
+
+		$actor = \sprintf( 'https://%s/users/testuser', \wp_parse_url( $requested, PHP_URL_HOST ) );
+		$this->assertIsInt( Inbox::add( $this->like_activity( $requested, $actor ), 1 ) );
+
+		$result = Inbox::undo( $requested, $actor );
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_inbox_undo_comment_not_found', $result->get_error_code() );
+		$this->assertNotNull( \get_comment( $comment_id ) );
+
+		// The other host's own comment is the one removed.
+		$other_id = self::factory()->comment->create( array( 'comment_post_ID' => self::factory()->post->create() ) );
+		\add_comment_meta( $other_id, 'protocol', 'activitypub' );
+		\add_comment_meta( $other_id, 'source_id', \esc_url_raw( $requested ) );
+
+		$this->assertNotWPError( Inbox::undo( $requested, $actor ) );
+		$this->assertNull( \get_comment( $other_id ) );
+		$this->assertNotNull( \get_comment( $comment_id ) );
+	}
+
+	/**
+	 * Undoing an activity never removes a comment that was not received over ActivityPub.
+	 *
+	 * @covers ::undo
+	 */
+	public function test_undo_ignores_comments_that_were_not_received() {
+		// Stored the way the Mastodon importer stores a self-reply: only the ID it had on the other server.
+		$source_id  = 'https://old.example/users/author/statuses/1';
+		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => self::factory()->post->create() ) );
+		\add_comment_meta( $comment_id, 'source_id', $source_id );
+
+		$actor = 'https://old.example/users/other';
+		$this->assertIsInt( Inbox::add( $this->like_activity( $source_id, $actor ), 1 ) );
+
+		$result = Inbox::undo( $source_id, $actor );
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_inbox_undo_comment_not_found', $result->get_error_code() );
+		$this->assertNotNull( \get_comment( $comment_id ) );
+	}
+
+	/**
+	 * Build a Like activity.
+	 *
+	 * @param string $id    The activity ID.
+	 * @param string $actor The actor.
+	 *
+	 * @return Activity The activity.
+	 */
+	private function like_activity( $id, $actor ) {
+		$activity = new Activity();
+		$activity->set_id( $id );
+		$activity->set_type( 'Like' );
+		$activity->set_actor( $actor );
+		$activity->set_object( 'https://remote.example.com/objects/456' );
+
+		return $activity;
 	}
 
 	/**
@@ -1339,5 +1574,103 @@ class Test_Inbox extends \WP_UnitTestCase {
 
 		// Should return exact count of deleted posts.
 		$this->assertEquals( 15, $deleted );
+	}
+
+	/**
+	 * An inbox item is only found by its exact object ID.
+	 *
+	 * @covers ::get_by_type_and_object
+	 * @dataProvider lookalike_uri_provider
+	 *
+	 * @param string $stored    The stored ID.
+	 * @param string $requested The requested ID.
+	 */
+	public function test_get_by_type_and_object_matches_exact_id( $stored, $requested ) {
+		$inbox_id = Inbox::add( $this->like_activity( 'https://remote.example.com/activities/quote-1', 'https://remote.example.com/users/testuser' ), 1 );
+		\update_post_meta( $inbox_id, '_activitypub_activity_type', 'QuoteRequest' );
+		\update_post_meta( $inbox_id, '_activitypub_object_id', $stored );
+
+		$this->assertWPError( Inbox::get_by_type_and_object( 'QuoteRequest', $requested ) );
+
+		// The other host's own item.
+		$other_id = Inbox::add( $this->like_activity( 'https://remote.example.com/activities/quote-2', 'https://remote.example.com/users/testuser' ), 1 );
+		\update_post_meta( $other_id, '_activitypub_activity_type', 'QuoteRequest' );
+		\update_post_meta( $other_id, '_activitypub_object_id', $requested );
+
+		$this->assertSame( $other_id, Inbox::get_by_type_and_object( 'QuoteRequest', $requested )->ID );
+		$this->assertSame( $inbox_id, Inbox::get_by_type_and_object( 'QuoteRequest', $stored )->ID );
+	}
+
+	/**
+	 * An inbox item stores the hash of its ID.
+	 *
+	 * @covers ::add
+	 * @dataProvider uri_provider
+	 * @group uri-lookup
+	 *
+	 * @param string $uri The activity ID.
+	 */
+	public function test_add_stores_id_hash( $uri ) {
+		$inbox_id = Inbox::add( $this->like_activity( $uri, 'https://remote.example.com/users/testuser' ), 1 );
+
+		$this->assertSame( get_id_hash( $uri ), \get_post_field( 'post_name', $inbox_id ) );
+	}
+
+	/**
+	 * Race duplicates of an inbox item: the post names the rows have before deduplication.
+	 *
+	 * @return array<string, array> Test cases: post name of the primary, post name of the duplicate ('hash' is the ID hash).
+	 */
+	public function duplicate_post_name_provider() {
+		return array(
+			'duplicate with suffix'  => array( 'hash', 'hash-2' ),
+			'both with the hash'     => array( 'hash', 'hash' ),
+			'primary with suffix'    => array( 'hash-2', 'hash' ),
+			'primary without a hash' => array( 'legacy-item', 'hash' ),
+		);
+	}
+
+	/**
+	 * After deduplication the remaining inbox item has the plain hash of its ID.
+	 *
+	 * @covers ::deduplicate
+	 * @dataProvider duplicate_post_name_provider
+	 *
+	 * @param string $primary_name   The post name of the primary.
+	 * @param string $duplicate_name The post name of the duplicate.
+	 */
+	public function test_deduplicate_keeps_id_hash( $primary_name, $duplicate_name ) {
+		global $wpdb;
+
+		$id   = 'https://remote.example.com/activities/race';
+		$hash = get_id_hash( $id );
+
+		$primary_id   = Inbox::add( $this->like_activity( $id, 'https://remote.example.com/users/testuser' ), 1 );
+		$duplicate_id = \wp_insert_post(
+			array(
+				'post_type'   => Inbox::POST_TYPE,
+				'post_status' => 'publish',
+				'guid'        => \esc_url_raw( $id ),
+			)
+		);
+		\add_post_meta( $duplicate_id, '_activitypub_user_id', 2 );
+
+		// The post names a race leaves, set directly as wp_unique_post_slug() would not give them.
+		$names = array(
+			$primary_id   => $primary_name,
+			$duplicate_id => $duplicate_name,
+		);
+		foreach ( $names as $post_id => $name ) {
+			$wpdb->update( $wpdb->posts, array( 'post_name' => \str_replace( 'hash', $hash, $name ) ), array( 'ID' => $post_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			\clean_post_cache( $post_id );
+		}
+
+		$primary = Inbox::deduplicate( $id );
+
+		$this->assertSame( $primary_id, $primary->ID );
+		$this->assertSame( $hash, $primary->post_name );
+		$this->assertSame( $hash, \get_post_field( 'post_name', $primary_id, 'raw' ) );
+		$this->assertNull( \get_post( $duplicate_id ) );
+		$this->assertEqualsCanonicalizing( array( 1, 2 ), Inbox::get_recipients( $primary_id ) );
 	}
 }

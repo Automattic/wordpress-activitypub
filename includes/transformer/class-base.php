@@ -10,10 +10,15 @@ namespace Activitypub\Transformer;
 use Activitypub\Activity\Activity;
 use Activitypub\Activity\Base_Object;
 use Activitypub\Collection\Actors;
-use Activitypub\Http;
+use Activitypub\Proxy;
 
+use function Activitypub\get_target_post_id;
 use function Activitypub\get_upload_baseurl;
+use function Activitypub\is_local_url;
+use function Activitypub\is_post_publicly_queryable;
+use function Activitypub\object_to_id;
 use function Activitypub\object_to_uri;
+use function Activitypub\url_to_commentid;
 
 /**
  * WordPress Base Transformer.
@@ -89,6 +94,15 @@ abstract class Base {
 		// Save activity in the context of an activitypub request.
 		\add_filter( 'activitypub_is_activitypub_request', '__return_true' );
 
+		/*
+		 * Render as a logged-out visitor. The object is federated and served to everyone, so it
+		 * must not show what plugins only show the current user.
+		 */
+		$current_user_id = \get_current_user_id();
+		// Switching the user re-runs `kses_init()`, so keep what the caller had set up.
+		$has_kses = false !== \has_filter( 'content_save_pre', 'wp_filter_post_kses' );
+		\wp_set_current_user( 0 );
+
 		$vars = $activity_object->get_object_var_keys();
 
 		foreach ( $vars as $var ) {
@@ -121,6 +135,9 @@ abstract class Base {
 				}
 			}
 		}
+
+		\wp_set_current_user( $current_user_id );
+		$has_kses ? \kses_init_filters() : \kses_remove_filters();
 
 		// Remove activity in the context of an activitypub request.
 		\remove_filter( 'activitypub_is_activitypub_request', '__return_true' );
@@ -161,6 +178,8 @@ abstract class Base {
 	 * Set the content visibility.
 	 *
 	 * @param string $content_visibility The content visibility.
+	 *
+	 * @return static
 	 */
 	public function set_content_visibility( $content_visibility ) {
 		$this->content_visibility = $content_visibility;
@@ -192,9 +211,19 @@ abstract class Base {
 
 		// The authors of the replied-to and the quoted object are addressed like mentions.
 		foreach ( \array_filter( $referenced ) as $uri ) {
-			$object = Http::get_remote_object( $uri );
+			if ( is_local_url( $uri ) ) {
+				$author = self::get_local_author( $uri );
+
+				if ( $author ) {
+					$referenced_authors[] = $author;
+				}
+
+				continue;
+			}
+
+			$object = Proxy::get( $uri );
 			if ( $object && ! \is_wp_error( $object ) && isset( $object['attributedTo'] ) ) {
-				$referenced_authors[] = object_to_uri( $object['attributedTo'] );
+				$referenced_authors[] = object_to_id( $object['attributedTo'] );
 			}
 		}
 		$referenced_authors = $referenced_authors ? \array_values( \array_unique( $referenced_authors ) ) : null;
@@ -370,6 +399,31 @@ abstract class Base {
 	}
 
 	/**
+	 * Get the author of a public post or approved comment of this site from the database.
+	 *
+	 * A reply to or a quote of the site's own content needs no request: the site has the author.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @param string $url A URL that {@see is_local_url()} accepts.
+	 *
+	 * @return string|null The ID of the author, or null if the URL names no public post or comment.
+	 */
+	public static function get_local_author( $url ) {
+		$query = array();
+		\wp_parse_str( (string) \wp_parse_url( $url, PHP_URL_QUERY ), $query );
+
+		// Only `?c=` names a comment of this site. Anything else is looked up as a post.
+		$is_comment = ! empty( $query['c'] );
+		$id         = $is_comment ? url_to_commentid( $url ) : get_target_post_id( $url );
+		$item       = $id ? ( $is_comment ? \get_comment( $id ) : \get_post( $id ) ) : null;
+		$is_public  = $item instanceof \WP_Comment ? '1' === $item->comment_approved : ( $item && is_post_publicly_queryable( $item ) );
+		$target     = $is_public ? Factory::get_transformer( $item ) : null;
+
+		return $target instanceof self ? $target->get_attributed_to() : null;
+	}
+
+	/**
 	 * Extracts mentions from the content.
 	 *
 	 * @return array The mentions.
@@ -414,7 +468,7 @@ abstract class Base {
 	/**
 	 * Returns the URI of the quoted object.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @return string|null The quoted object URI or null if the item is not a quote post.
 	 */
@@ -451,7 +505,7 @@ abstract class Base {
 
 		// This linter warning is a false positive - we have to re-count each time here as we modify $images.
 		// phpcs:ignore Squiz.PHP.DisallowSizeFunctionsInLoops.Found
-		while ( $tags->next_tag( 'img' ) && ( \count( $images ) <= $max_images ) ) {
+		while ( $tags->next_tag( array( 'tag_name' => 'img' ) ) && ( \count( $images ) <= $max_images ) ) {
 			/**
 			 * Filter the image source URL.
 			 *

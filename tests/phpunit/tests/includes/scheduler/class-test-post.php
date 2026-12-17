@@ -8,7 +8,11 @@
 namespace Activitypub\Tests\Scheduler;
 
 use Activitypub\Collection\Actors;
+use Activitypub\Collection\Outbox;
 use Activitypub\Scheduler\Post;
+
+use function Activitypub\get_object_id;
+use function Activitypub\get_post_id;
 
 /**
  * Test Post scheduler class.
@@ -16,6 +20,14 @@ use Activitypub\Scheduler\Post;
  * @coversDefaultClass \Activitypub\Scheduler\Post
  */
 class Test_Post extends \Activitypub\Tests\ActivityPub_Outbox_TestCase {
+	/**
+	 * Restore rewrite state after permalink tests.
+	 */
+	public function tear_down() {
+		parent::tear_down();
+		self::flush_cache();
+		$GLOBALS['wp_rewrite']->init();
+	}
 
 	/**
 	 * Test post activity scheduling for attachments.
@@ -65,6 +77,90 @@ class Test_Post extends \Activitypub\Tests\ActivityPub_Outbox_TestCase {
 		$this->assertSame( 'Delete', \get_post_meta( $outbox_item->ID, '_activitypub_activity_type', true ) );
 
 		remove_post_type_support( 'attachment', 'activitypub' );
+	}
+
+	/**
+	 * Test that attachments and sticky posts queue nothing during an import.
+	 *
+	 * @covers ::transition_attachment_status
+	 * @covers ::schedule_featured_update
+	 */
+	public function test_no_activity_during_import() {
+		\add_post_type_support( 'attachment', 'activitypub' );
+		\wp_set_current_user( self::$user_id );
+
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$outbox  = \wp_count_posts( Outbox::POST_TYPE );
+
+		\do_action( 'import_start' );
+
+		self::factory()->attachment->create_upload_object( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		\stick_post( $post_id );
+
+		\do_action( 'import_end' );
+
+		\wp_cache_delete( \_count_posts_cache_key( Outbox::POST_TYPE ), 'counts' );
+		$this->assertEquals( $outbox, \wp_count_posts( Outbox::POST_TYPE ) );
+
+		\remove_post_type_support( 'attachment', 'activitypub' );
+	}
+
+	/**
+	 * Test that imported posts are marked "Do not federate" and queue nothing.
+	 *
+	 * @covers ::triage
+	 * @covers ::skip_imported_federation_state
+	 */
+	public function test_triage_marks_imported_posts_local() {
+		$existing_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$outbox      = \wp_count_posts( Outbox::POST_TYPE );
+
+		\do_action( 'import_start' );
+
+		// The federation state and the visibility of the source site do not come along.
+		$post_id = self::factory()->post->create(
+			array(
+				'post_author' => self::$user_id,
+				'meta_input'  => array(
+					'activitypub_status'             => 'federated',
+					'activitypub_content_visibility' => ACTIVITYPUB_CONTENT_VISIBILITY_QUIET_PUBLIC,
+				),
+			)
+		);
+		$this->assertSame( ACTIVITYPUB_CONTENT_VISIBILITY_LOCAL, \get_post_meta( $post_id, 'activitypub_content_visibility', true ) );
+		\add_post_meta( $post_id, 'activitypub_status', 'federated' );
+		$this->assertSame( '', \get_post_meta( $post_id, 'activitypub_status', true ) );
+
+		// A draft or scheduled post is new content once it goes live.
+		$draft_id = self::factory()->post->create(
+			array(
+				'post_author' => self::$user_id,
+				'post_status' => 'draft',
+			)
+		);
+		$this->assertSame( '', \get_post_meta( $draft_id, 'activitypub_content_visibility', true ) );
+
+		// An update during an import leaves a post that may already be federated alone.
+		\wp_update_post(
+			array(
+				'ID'           => $existing_id,
+				'post_content' => 'Updated during import.',
+			)
+		);
+		$this->assertSame( '', \get_post_meta( $existing_id, 'activitypub_content_visibility', true ) );
+
+		\do_action( 'import_end' );
+
+		// A save after the import, for example by a link checker, does not federate the imported post.
+		\wp_update_post(
+			array(
+				'ID'           => $post_id,
+				'post_content' => 'Fixed a broken link.',
+			)
+		);
+
+		\wp_cache_delete( \_count_posts_cache_key( Outbox::POST_TYPE ), 'counts' );
+		$this->assertEquals( $outbox, \wp_count_posts( Outbox::POST_TYPE ) );
 	}
 
 	/**
@@ -861,6 +957,79 @@ class Test_Post extends \Activitypub\Tests\ActivityPub_Outbox_TestCase {
 	}
 
 	/**
+	 * Test that saving an old post that was never federated only federates it from an editor.
+	 *
+	 * @covers ::triage
+	 */
+	public function test_old_unfederated_post_federates_only_from_an_editor() {
+		$date    = \gmdate( 'Y-m-d H:i:s', \time() - 2 * MONTH_IN_SECONDS );
+		$post_id = self::factory()->post->create(
+			array(
+				'post_author'   => self::$user_id,
+				'post_date'     => $date,
+				'post_date_gmt' => $date,
+			)
+		);
+
+		// The newest outbox item for a post. A new Create deletes the pending one it supersedes, so compare IDs, not counts.
+		$latest = function ( $id ) {
+			$items = \get_posts(
+				array(
+					'post_type'   => Outbox::POST_TYPE,
+					'post_status' => 'any',
+					'fields'      => 'ids',
+					'orderby'     => 'ID',
+					'order'       => 'DESC',
+					'numberposts' => 1,
+					'meta_query'  => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+						array(
+							'key'   => '_activitypub_object_id',
+							'value' => get_post_id( $id ),
+						),
+					),
+				)
+			);
+
+			return $items ? $items[0] : 0;
+		};
+
+		// Save the post as one that was never federated.
+		$resave = function ( $id ) {
+			\delete_post_meta( $id, 'activitypub_status' );
+			\wp_update_post(
+				array(
+					'ID'           => $id,
+					'post_content' => \uniqid( 'content ', true ),
+				)
+			);
+		};
+
+		// A link checker, cron or WP-CLI: no visibility in the request.
+		$item = $latest( $post_id );
+		$resave( $post_id );
+		$this->assertSame( $item, $latest( $post_id ), 'A save without a visibility must not federate an old post.' );
+
+		// The classic editor sends the field with every save, "Public" as an empty value.
+		$_POST['activitypub_content_visibility'] = '';
+		$resave( $post_id );
+		unset( $_POST['activitypub_content_visibility'] );
+		$this->assertGreaterThan( $item, $latest( $post_id ), 'A save from the classic editor federates the post.' );
+
+		// The block editor sends the meta in the JSON body, which core reads through WP_REST_Server::get_raw_data().
+		$item                          = $latest( $post_id );
+		$GLOBALS['HTTP_RAW_POST_DATA'] = \wp_json_encode( array( 'meta' => array( 'activitypub_content_visibility' => 'public' ) ) ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The raw body get_raw_data() reads.
+		$resave( $post_id );
+		unset( $GLOBALS['HTTP_RAW_POST_DATA'] );
+		$this->assertGreaterThan( $item, $latest( $post_id ), 'A save from the block editor federates the post.' );
+
+		// A recent post federates without a visibility, as before.
+		$recent_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$item      = $latest( $recent_id );
+		$resave( $recent_id );
+		$this->assertGreaterThan( $item, $latest( $recent_id ), 'A recent post federates on save.' );
+	}
+
+	/**
 	 * Test that changing visibility does not create Delete activity for unfederated posts.
 	 *
 	 * @covers ::triage
@@ -1050,6 +1219,413 @@ class Test_Post extends \Activitypub\Tests\ActivityPub_Outbox_TestCase {
 				),
 			),
 		);
+	}
+
+	/**
+	 * Withdrawal transitions with legacy and modern IDs and both permalink modes.
+	 *
+	 * @return array[] Test cases.
+	 */
+	public function data_withdrawal_states() {
+		$states = $this->data_hidden_states();
+		foreach ( array( 'trash', 'auto-draft', 'inherit', 'withdrawn_test' ) as $status ) {
+			$states[ $status ] = array( array( 'hide' => array( 'post' => array( 'post_status' => $status ) ) ) );
+		}
+		$states['disabled post type']        = array( array( 'hide' => array( 'disable' => true ) ) );
+		$states['private with changed slug'] = array(
+			array(
+				'hide' => array(
+					'post' => array(
+						'post_status' => 'private',
+						'post_name'   => 'changed-slug',
+					),
+				),
+			),
+		);
+
+		$cases = array();
+		foreach ( $states as $name => $state ) {
+			foreach ( array( true, false ) as $legacy ) {
+				foreach ( array( '/%postname%/', '/%category%/%postname%/', '' ) as $structure ) {
+					$key           = $name . ( $legacy ? ' legacy ' : ' modern ' ) . $structure;
+					$cases[ $key ] = array( $state[0]['hide'], $legacy, $structure );
+				}
+			}
+		}
+		return $cases;
+	}
+
+	/**
+	 * Withdrawal must target the published ID and remove its complete outbox history.
+	 *
+	 * @dataProvider data_withdrawal_states
+	 * @covers ::triage
+	 *
+	 * @param array  $state     The withdrawal state.
+	 * @param bool   $legacy    Whether to use a legacy permalink ID.
+	 * @param string $structure The permalink structure.
+	 */
+	public function test_withdrawal_preserves_object_id_and_removes_history( $state, $legacy, $structure ) {
+		$this->set_permalink_structure( $structure );
+		\update_option( 'activitypub_last_post_with_permalink_as_id', $legacy ? PHP_INT_MAX : 0 );
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
+		\wp_set_current_user( 0 );
+		\register_post_status( 'withdrawn_test', array( 'public' => false ) );
+		$category = self::factory()->category->create( array( 'slug' => 'original-category' ) );
+
+		$post_id = self::factory()->post->create(
+			array(
+				'post_author'   => self::$user_id,
+				'post_status'   => 'publish',
+				'post_name'     => 'withdrawal-test',
+				'post_content'  => 'Previously public content.',
+				'post_category' => array( $category ),
+			)
+		);
+		$id      = get_object_id( \get_post( $post_id ) );
+		$creates = $this->get_outbox_items_for( $id, 'Create' );
+		$this->assertCount( 1, $creates );
+		\wp_update_post(
+			array(
+				'ID'          => $creates[0]->ID,
+				'post_status' => 'publish',
+			)
+		);
+		\wp_update_post(
+			array(
+				'ID'           => $post_id,
+				'post_content' => 'Updated public content.',
+			)
+		);
+		$updates = $this->get_outbox_items_for( $id, 'Update' );
+		$this->assertCount( 1, $updates );
+		$this->assertNotWPError( Outbox::maybe_get_activity( $creates[0] ) );
+
+		$state['post']['post_category'] = array( self::factory()->category->create( array( 'slug' => 'changed-category' ) ) );
+
+		if ( ! empty( $state['disable'] ) ) {
+			\remove_post_type_support( 'post', 'activitypub' );
+		}
+		if ( 'trash' === ( $state['post']['post_status'] ?? '' ) ) {
+			\wp_trash_post( $post_id );
+		} else {
+			$this->apply_post_state( $post_id, $state );
+		}
+		\add_post_type_support( 'post', 'activitypub' );
+		unset( $GLOBALS['wp_post_statuses']['withdrawn_test'] );
+
+		$deletes = $this->get_outbox_items_for( $id, 'Delete' );
+		$this->assertCount( 1, $deletes, 'The Delete must target the original published ID.' );
+		$stored = \json_decode( $deletes[0]->post_content, true );
+		$this->assertSame( $id, $stored['object']['id'] );
+		$this->assertSame( $stored['object']['id'], get_object_id( \get_post( $post_id ) ) );
+		$this->assertSame( 'Tombstone', $stored['object']['type'] );
+		$this->assertArrayNotHasKey( 'content', $stored['object'] );
+		$this->assertNull( \get_post( $creates[0]->ID ), 'Already-sent snapshots must be removed.' );
+		$this->assertNull( \get_post( $updates[0]->ID ), 'Pending snapshots must be removed.' );
+		$this->assertWPError( Outbox::maybe_get_activity( $creates[0] ) );
+
+		// Republishing must clear the saved URL, including before a later withdrawal.
+		if ( 'trash' === \get_post_status( $post_id ) ) {
+			\wp_untrash_post( $post_id );
+		}
+		$this->apply_post_state(
+			$post_id,
+			array(
+				'post' => array(
+					'post_status'   => 'publish',
+					'post_password' => '',
+					'post_name'     => 'republished-test',
+				),
+				'meta' => array( 'activitypub_content_visibility' => ACTIVITYPUB_CONTENT_VISIBILITY_PUBLIC ),
+			)
+		);
+		$this->assertSame( '', \get_post_meta( $post_id, '_activitypub_canonical_url', true ) );
+		$republished_id = get_object_id( \get_post( $post_id ) );
+		$this->assertSame( $legacy ? \get_permalink( $post_id ) : $id, $republished_id );
+		$this->assertCount( 1, $this->get_outbox_items_for( $republished_id, 'Create' ) );
+		\wp_update_post(
+			array(
+				'ID'          => $post_id,
+				'post_status' => 'private',
+			)
+		);
+		$this->assertCount( 1, $this->get_outbox_items_for( $republished_id, 'Delete' ) );
+	}
+
+	/**
+	 * REST updates apply terms after updating the post fields.
+	 *
+	 * @covers ::save_canonical_url
+	 * @covers ::triage
+	 */
+	public function test_rest_withdrawal_preserves_category_permalink() {
+		$this->set_permalink_structure( '/%category%/%postname%/' );
+		\update_option( 'activitypub_last_post_with_permalink_as_id', PHP_INT_MAX );
+		\wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$old_category = self::factory()->category->create( array( 'slug' => 'old-category' ) );
+		$new_category = self::factory()->category->create( array( 'slug' => 'new-category' ) );
+		$post_id      = self::factory()->post->create(
+			array(
+				'post_author'   => self::$user_id,
+				'post_status'   => 'publish',
+				'post_category' => array( $old_category ),
+			)
+		);
+		$id           = get_object_id( \get_post( $post_id ) );
+		$this->assertCount( 1, $this->get_outbox_items_for( $id, 'Create' ) );
+
+		$request = new \WP_REST_Request( 'POST', '/wp/v2/posts/' . $post_id );
+		$request->set_param( 'status', 'private' );
+		$request->set_param( 'categories', array( $new_category ) );
+		$response = \rest_get_server()->dispatch( $request );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array( $new_category ), \wp_get_post_categories( $post_id ) );
+		$this->assertSame( $id, get_object_id( \get_post( $post_id ) ) );
+		$this->assertCount( 1, $this->get_outbox_items_for( $id, 'Delete' ) );
+		$this->assertCount( 0, $this->get_outbox_items_for( $id, 'Create' ) );
+	}
+
+	/**
+	 * Public edits must release the saved URL before the next withdrawal.
+	 *
+	 * @covers ::save_canonical_url
+	 * @covers ::triage
+	 */
+	public function test_public_category_edit_does_not_keep_stale_canonical_url() {
+		$this->set_permalink_structure( '/%category%/%postname%/' );
+		\update_option( 'activitypub_last_post_with_permalink_as_id', PHP_INT_MAX );
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$old_id  = get_object_id( \get_post( $post_id ) );
+		\wp_update_post(
+			array(
+				'ID'            => $post_id,
+				'post_category' => array( self::factory()->category->create( array( 'slug' => 'updated-category' ) ) ),
+			)
+		);
+
+		$id = get_object_id( \get_post( $post_id ) );
+		$this->assertNotSame( $old_id, $id );
+		$this->assertSame( \get_permalink( $post_id ), $id );
+		$this->assertSame( '', \get_post_meta( $post_id, '_activitypub_canonical_url', true ) );
+		$this->assertCount( 1, $this->get_outbox_items_for( $id, 'Update' ) );
+
+		\wp_update_post(
+			array(
+				'ID'          => $post_id,
+				'post_status' => 'pending',
+			)
+		);
+		$this->assertSame( $id, get_object_id( \get_post( $post_id ) ) );
+		$this->assertCount( 1, $this->get_outbox_items_for( $id, 'Delete' ) );
+		$this->assertCount( 0, $this->get_outbox_items_for( $id, 'Update' ) );
+	}
+
+	/**
+	 * Skipped public edits must not leave a saved URL behind.
+	 *
+	 * @covers ::save_canonical_url
+	 */
+	public function test_disabled_federation_does_not_save_canonical_url() {
+		$this->set_permalink_structure( '/%postname%/' );
+		\update_option( 'activitypub_last_post_with_permalink_as_id', PHP_INT_MAX );
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$old_id  = get_object_id( \get_post( $post_id ) );
+
+		\add_filter( 'activitypub_is_post_disabled', '__return_true' );
+		\wp_update_post(
+			array(
+				'ID'        => $post_id,
+				'post_name' => 'edited-with-federation-disabled',
+			)
+		);
+		\remove_filter( 'activitypub_is_post_disabled', '__return_true' );
+
+		$this->assertSame( '', \get_post_meta( $post_id, '_activitypub_canonical_url', true ) );
+		$this->assertNotSame( $old_id, get_object_id( \get_post( $post_id ) ) );
+		$this->assertSame( \get_permalink( $post_id ), get_object_id( \get_post( $post_id ) ) );
+	}
+
+	/**
+	 * Post save paths with federation disabled.
+	 *
+	 * @return array[] Test cases.
+	 */
+	public function data_disabled_republication() {
+		return array(
+			'post'      => array( false ),
+			'post REST' => array( true ),
+		);
+	}
+
+	/**
+	 * A skipped withdrawal must retain the URL for a later Delete.
+	 *
+	 * @dataProvider data_disabled_republication
+	 * @covers ::save_canonical_url
+	 *
+	 * @param bool $rest Whether to withdraw through REST.
+	 */
+	public function test_disabled_withdrawal_preserves_canonical_url( $rest ) {
+		$this->set_permalink_structure( '/%postname%/' );
+		\update_option( 'activitypub_last_post_with_permalink_as_id', PHP_INT_MAX );
+		\wp_set_current_user( self::$user_id );
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$id      = get_object_id( \get_post( $post_id ) );
+		\add_filter( 'activitypub_is_post_disabled', '__return_true' );
+		if ( $rest ) {
+			$request = new \WP_REST_Request( 'POST', '/wp/v2/posts/' . $post_id );
+			$request->set_param( 'status', 'private' );
+			$request->set_param( 'slug', 'withdrawn-while-disabled' );
+			$result = \rest_get_server()->dispatch( $request )->get_status();
+		} else {
+			$result = \wp_update_post(
+				array(
+					'ID'          => $post_id,
+					'post_status' => 'private',
+					'post_name'   => 'withdrawn-while-disabled',
+				)
+			);
+		}
+		\remove_filter( 'activitypub_is_post_disabled', '__return_true' );
+		$this->assertSame( $rest ? 200 : $post_id, $result );
+		$this->assertCount( 0, $this->get_outbox_items_for( $id, 'Delete' ) );
+
+		\wp_update_post( array( 'ID' => $post_id ) );
+		$this->assertSame( $id, get_object_id( \get_post( $post_id ) ) );
+		$this->assertCount( 1, $this->get_outbox_items_for( $id, 'Delete' ) );
+		$this->assertCount( 0, $this->get_outbox_items_for( $id, 'Create' ) );
+	}
+
+	/**
+	 * Preview access must not discard a withdrawn post's identity.
+	 *
+	 * @dataProvider data_non_public_status_transitions
+	 * @covers ::triage
+	 *
+	 * @param string $status The withdrawn status.
+	 */
+	public function test_preview_save_preserves_canonical_url( $status ) {
+		$this->set_permalink_structure( '/%postname%/' );
+		\update_option( 'activitypub_last_post_with_permalink_as_id', PHP_INT_MAX );
+		\wp_set_current_user( self::$user_id );
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$id      = get_object_id( \get_post( $post_id ) );
+		\add_filter( 'activitypub_is_post_disabled', '__return_true' );
+		\wp_update_post(
+			array(
+				'ID'          => $post_id,
+				'post_status' => $status,
+				'post_name'   => 'withdrawn-before-preview',
+			)
+		);
+		\remove_filter( 'activitypub_is_post_disabled', '__return_true' );
+
+		\set_query_var( 'preview', true );
+		\wp_update_post(
+			array(
+				'ID'        => $post_id,
+				'post_name' => 'edited-in-preview',
+			)
+		);
+		$preview_id = get_object_id( \get_post( $post_id ) );
+		\set_query_var( 'preview', false );
+
+		$this->assertSame( $id, $preview_id );
+		$this->assertSame( $id, \get_post_meta( $post_id, '_activitypub_canonical_url', true ) );
+		\wp_update_post( array( 'ID' => $post_id ) );
+		$this->assertCount( 1, $this->get_outbox_items_for( $id, 'Delete' ) );
+	}
+
+	/**
+	 * URL cleanup must not depend on outgoing federation being enabled.
+	 *
+	 * @dataProvider data_disabled_republication
+	 * @covers ::triage
+	 *
+	 * @param bool $rest Whether to republish through REST.
+	 */
+	public function test_disabled_republication_clears_canonical_url( $rest ) {
+		$this->set_permalink_structure( '/%postname%/' );
+		\update_option( 'activitypub_last_post_with_permalink_as_id', PHP_INT_MAX );
+		\wp_set_current_user( self::$user_id );
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$id      = get_object_id( \get_post( $post_id ) );
+		\wp_update_post(
+			array(
+				'ID'          => $post_id,
+				'post_status' => 'private',
+			)
+		);
+		$this->assertSame( $id, \get_post_meta( $post_id, '_activitypub_canonical_url', true ) );
+		$this->assertCount( 1, $this->get_outbox_items_for( $id, 'Delete' ) );
+
+		\add_filter( 'activitypub_is_post_disabled', '__return_true' );
+		\wp_update_post(
+			array(
+				'ID'        => $post_id,
+				'post_name' => 'still-private',
+			)
+		);
+		$hidden_url = \get_post_meta( $post_id, '_activitypub_canonical_url', true );
+		if ( $rest ) {
+			$request = new \WP_REST_Request( 'POST', '/wp/v2/posts/' . $post_id );
+			$request->set_param( 'status', 'publish' );
+			$request->set_param( 'slug', 'republished-with-federation-disabled' );
+			$result = \rest_get_server()->dispatch( $request )->get_status();
+		} else {
+			$result = \wp_update_post(
+				array(
+					'ID'          => $post_id,
+					'post_status' => 'publish',
+					'post_name'   => 'republished-with-federation-disabled',
+				)
+			);
+		}
+		\remove_filter( 'activitypub_is_post_disabled', '__return_true' );
+
+		$this->assertSame( $rest ? 200 : $post_id, $result );
+		$this->assertSame( $id, $hidden_url, 'An edit that stays private must retain the saved URL.' );
+		$this->assertSame( '', \get_post_meta( $post_id, '_activitypub_canonical_url', true ) );
+		$new_id = get_object_id( \get_post( $post_id ) );
+		$this->assertNotSame( $id, $new_id );
+		$this->assertSame( \get_permalink( $post_id ), $new_id );
+		$this->assertCount( 0, $this->get_outbox_items_for( $new_id ), 'Disabled federation must not enqueue activities.' );
+		$this->assertCount( 1, $this->get_outbox_items_for( $id ), 'Disabled federation must leave the existing Delete untouched.' );
+	}
+
+	/**
+	 * Rescheduling must retain the published URL for a later withdrawal.
+	 *
+	 * @covers ::save_canonical_url
+	 * @covers ::triage
+	 */
+	public function test_rescheduled_legacy_post_withdrawal_preserves_published_id() {
+		$this->set_permalink_structure( '/%year%/%monthnum%/%postname%/' );
+		\update_option( 'activitypub_last_post_with_permalink_as_id', PHP_INT_MAX );
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$id      = get_object_id( \get_post( $post_id ) );
+		\wp_update_post(
+			array(
+				'ID'            => $post_id,
+				'post_status'   => 'future',
+				'post_date'     => \gmdate( 'Y-m-d H:i:s', \time() + YEAR_IN_SECONDS ),
+				'post_date_gmt' => \gmdate( 'Y-m-d H:i:s', \time() + YEAR_IN_SECONDS ),
+			)
+		);
+		$this->assertCount( 0, $this->get_outbox_items_for( $id, 'Delete' ) );
+		$this->assertSame( $id, get_object_id( \get_post( $post_id ) ) );
+
+		\wp_update_post(
+			array(
+				'ID'          => $post_id,
+				'post_status' => 'pending',
+			)
+		);
+		$this->assertSame( $id, get_object_id( \get_post( $post_id ) ) );
+		$this->assertCount( 1, $this->get_outbox_items_for( $id, 'Delete' ) );
+		$this->assertCount( 0, $this->get_outbox_items_for( $id, 'Create' ) );
 	}
 
 	/**

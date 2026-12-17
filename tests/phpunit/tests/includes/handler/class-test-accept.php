@@ -11,7 +11,10 @@ use Activitypub\Collection\Following;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Handler\Accept;
 use Activitypub\Handler\Reject;
+use Activitypub\Proxy;
 use Activitypub\Tests\Quote_Post_Fixtures;
+use Activitypub\Tests\Remote_Request_Stub;
+use Activitypub\Tests\Uri_Test_Cases;
 
 use function Activitypub\get_object_id;
 use function Activitypub\object_to_uri;
@@ -23,6 +26,8 @@ use function Activitypub\object_to_uri;
  */
 class Test_Accept extends \WP_UnitTestCase {
 	use Quote_Post_Fixtures;
+	use Remote_Request_Stub;
+	use Uri_Test_Cases;
 
 	/**
 	 * Test user ID.
@@ -199,6 +204,49 @@ class Test_Accept extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * An Accept confirms a Follow that was sent from wp-admin.
+	 *
+	 * In wp-admin, the update in `Outbox::add()` writes the outbox guid back through
+	 * `wp_kses_data()`, which writes `&` as `&#38;` since WordPress 7.2. The Accept names the
+	 * Follow by the ID it was sent with, so the follow stayed pending.
+	 *
+	 * @covers ::handle_accept
+	 */
+	public function test_handle_accept_for_follow_sent_from_admin() {
+		$actor_uri = 'https://example.com/users/followed';
+		$actor_id  = Remote_Actors::create( $this->actor_for_uri( $actor_uri ) );
+		$this->assertIsInt( $actor_id );
+
+		$outbox_id = $this->with_admin_guid_filters(
+			static function () use ( $actor_id ) {
+				return Following::follow( $actor_id, self::$user_id );
+			}
+		);
+		$this->assertIsInt( $outbox_id );
+		$this->assertSame( Following::PENDING, Following::check_status( self::$user_id, $actor_id ) );
+
+		// The Follow as it was sent, with the ID the remote server answers with.
+		$follow = \json_decode( \get_post_field( 'post_content', $outbox_id ), true );
+
+		Accept::handle_accept(
+			array(
+				'type'   => 'Accept',
+				'actor'  => $actor_uri,
+				'object' => array(
+					'id'     => $follow['id'],
+					'type'   => 'Follow',
+					'actor'  => $follow['actor'],
+					'object' => $actor_uri,
+				),
+			),
+			self::$user_id
+		);
+
+		\clean_post_cache( $actor_id );
+		$this->assertSame( Following::ACCEPTED, Following::check_status( self::$user_id, $actor_id ) );
+	}
+
+	/**
 	 * An Accept whose sender is not the followed actor must be ignored.
 	 *
 	 * Guards against a same-instance actor accepting a Follow that targeted a
@@ -329,6 +377,47 @@ class Test_Accept extends \WP_UnitTestCase {
 		$this->assertSame( 'https://remote.example/stamps/1', \get_post_meta( $post_id, '_activitypub_quote_authorization', true ) );
 		$this->assertSame( $before + 1, $this->count_updates( $post_id ) );
 		$this->assertSame( array( array( $post_id, 'https://remote.example/stamps/1' ) ), $authorized );
+	}
+
+	/**
+	 * The one-shot stamp check does not populate the shared cache.
+	 *
+	 * @covers ::accept_quote_request
+	 */
+	public function test_accept_does_not_cache_the_stamp() {
+		$this->stub_remote_requests();
+		$id                            = 'https://example.com/stamps/1';
+		$actor                         = 'https://example.com/users/alice';
+		$quoted_id                     = 'https://example.com/notes/1';
+		$this->responses[ $quoted_id ] = array(
+			'id'           => $quoted_id,
+			'type'         => 'Note',
+			'attributedTo' => $actor,
+		);
+		$this->responses[ $actor ]     = array(
+			'id'    => $actor,
+			'type'  => 'Person',
+			'inbox' => $actor . '/inbox',
+		);
+		$post_id                       = $this->create_quote_post( $quoted_id );
+		$accept                        = $this->build_accept( $post_id, $id, $actor );
+		$this->responses[ $id ]        = array(
+			'id'                => $id,
+			'type'              => 'QuoteAuthorization',
+			'attributedTo'      => $accept['actor'],
+			'interactingObject' => get_object_id( \get_post( $post_id ) ),
+			'interactionTarget' => $quoted_id,
+		);
+
+		Accept::handle_accept( $accept, self::$user_id );
+		$this->assertSame( $id, \get_post_meta( $post_id, '_activitypub_quote_authorization', true ) );
+		$before                 = $this->requests;
+		$this->responses[ $id ] = 410;
+		$result                 = Proxy::get( $id );
+		$this->unstub_remote_requests();
+
+		$this->assertWPError( $result );
+		$this->assertSame( $before + 1, $this->requests, 'The stamp is fetched again instead of serving the accepted copy.' );
 	}
 
 	/**

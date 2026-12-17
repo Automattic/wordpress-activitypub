@@ -7,6 +7,11 @@
 
 namespace Activitypub;
 
+use Activitypub\Cache\Avatar;
+use Activitypub\Cache\Comment_Media;
+use Activitypub\Cache\Emoji as Emoji_Cache;
+use Activitypub\Cache\File;
+use Activitypub\Cache\Media;
 use Activitypub\Collection\Actors;
 use Activitypub\Collection\Extra_Fields;
 use Activitypub\Collection\Followers;
@@ -14,7 +19,12 @@ use Activitypub\Collection\Following;
 use Activitypub\Collection\Inbox;
 use Activitypub\Collection\Outbox;
 use Activitypub\Collection\Remote_Actors;
+use Activitypub\Handler\Feature_Request;
+use Activitypub\OAuth\Client;
+use Activitypub\OAuth\Token;
 use Activitypub\Transformer\Factory;
+
+use function Activitypub\unescape_guid;
 
 /**
  * ActivityPub Migration Class
@@ -24,6 +34,8 @@ use Activitypub\Transformer\Factory;
 class Migration {
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		self::maybe_migrate();
@@ -36,6 +48,8 @@ class Migration {
 		Scheduler::register_async_batch_callback( 'activitypub_migrate_actor_emoji', array( self::class, 'migrate_actor_emoji' ) );
 		Scheduler::register_async_batch_callback( 'activitypub_backfill_statistics', array( Statistics::class, 'backfill_historical_stats' ) );
 		Scheduler::register_async_batch_callback( 'activitypub_tombstone_migrate', array( self::class, 'migrate_tombstones_to_cpt' ) );
+		Scheduler::register_async_batch_callback( 'activitypub_remove_duplicate_cache_files', array( self::class, 'remove_duplicate_cache_files' ) );
+		Scheduler::register_async_batch_callback( 'activitypub_delete_unused_statistics', array( self::class, 'delete_unused_statistics' ) );
 	}
 
 	/**
@@ -67,6 +81,8 @@ class Migration {
 
 	/**
 	 * Unlocks the database migration process.
+	 *
+	 * @return void
 	 */
 	public static function unlock() {
 		\delete_option( 'activitypub_migration_lock' );
@@ -109,6 +125,8 @@ class Migration {
 
 	/**
 	 * Updates the database structure if necessary.
+	 *
+	 * @return void
 	 */
 	public static function maybe_migrate() {
 		if ( self::is_latest_version() ) {
@@ -224,6 +242,33 @@ class Migration {
 			self::migrate_application_keypair_option();
 			self::delete_application_outbox_items();
 		}
+		if ( \version_compare( $version_from_db, '9.4.0', '<' ) && ! \wp_next_scheduled( 'activitypub_remove_duplicate_cache_files' ) ) {
+			// A filesystem walk, so off the upgrade request and onto cron.
+			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, 'activitypub_remove_duplicate_cache_files' );
+		}
+		if ( \version_compare( $version_from_db, '9.4.4', '<' ) ) {
+			self::clear_remote_media_caches();
+		}
+
+		if ( \version_compare( $version_from_db, '9.4.4', '<' ) ) {
+			self::migrate_oauth_token_keys();
+		}
+
+		if ( \version_compare( $version_from_db, '9.5.0', '<' ) ) {
+			// Files cached before may not be readable for the web server, they are downloaded again.
+			self::clear_remote_media_caches();
+
+			// Older handles were cached without verification and cannot be trusted for lookups.
+			\delete_post_meta_by_key( '_activitypub_acct' );
+		}
+
+		if ( \version_compare( $version_from_db, '9.6.0', '<' ) ) {
+			self::migrate_feature_stamp_keys();
+		}
+
+		if ( \version_compare( $version_from_db, '9.6.0', '<' ) && ! \wp_next_scheduled( 'activitypub_delete_unused_statistics' ) ) {
+			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, 'activitypub_delete_unused_statistics' );
+		}
 
 		/*
 		 * Defer the flush to late in the `init` cycle (priority 20). Migration::init
@@ -263,6 +308,8 @@ class Migration {
 
 	/**
 	 * Updates the custom template to use shortcodes instead of the deprecated templates.
+	 *
+	 * @return void
 	 */
 	private static function migrate_from_0_16() {
 		// Get the custom template.
@@ -300,6 +347,8 @@ class Migration {
 
 	/**
 	 * Updates the DB-schema of the followers-list.
+	 *
+	 * @return void
 	 */
 	public static function migrate_from_0_17() {
 		// Migrate followers.
@@ -316,6 +365,8 @@ class Migration {
 
 	/**
 	 * Clear the cache after updating to 1.3.0.
+	 *
+	 * @return void
 	 */
 	private static function migrate_from_1_2_0() {
 		$user_ids = \get_users(
@@ -332,6 +383,8 @@ class Migration {
 
 	/**
 	 * Unschedule Hooks after updating to 2.0.0.
+	 *
+	 * @return void
 	 */
 	private static function migrate_from_2_0_0() {
 		\wp_clear_scheduled_hook( 'activitypub_send_post_activity' );
@@ -351,6 +404,8 @@ class Migration {
 	/**
 	 * Add the ActivityPub capability to all users that can publish posts
 	 * Delete old meta to store followers.
+	 *
+	 * @return void
 	 */
 	private static function migrate_from_2_2_0() {
 		// Add the ActivityPub capability to all users that can publish posts.
@@ -359,6 +414,8 @@ class Migration {
 
 	/**
 	 * Rename DB fields.
+	 *
+	 * @return void
 	 */
 	private static function migrate_from_2_6_0() {
 		\wp_cache_flush();
@@ -372,6 +429,8 @@ class Migration {
 	/**
 	 * * Update actor-mode settings.
 	 * * Get the ID of the latest blog post and save it to the options table.
+	 *
+	 * @return void
 	 */
 	private static function migrate_to_4_0_0() {
 		$latest_post_id = 0;
@@ -420,6 +479,8 @@ class Migration {
 	 * Update to 4.1.0
 	 *
 	 * * Migrate the `activitypub_post_content_type` to only use `activitypub_custom_post_content`.
+	 *
+	 * @return void
 	 */
 	public static function migrate_to_4_1_0() {
 		$content_type = \get_option( 'activitypub_post_content_type' );
@@ -462,6 +523,8 @@ class Migration {
 
 	/**
 	 * Updates post meta keys to be prefixed with an underscore.
+	 *
+	 * @return void
 	 */
 	public static function migrate_to_4_7_1() {
 		global $wpdb;
@@ -482,6 +545,8 @@ class Migration {
 
 	/**
 	 * Clears the post cache for Followers, we should have done this in 4.7.1 when we renamed those keys.
+	 *
+	 * @return void
 	 */
 	public static function migrate_to_4_7_2() {
 		global $wpdb;
@@ -560,11 +625,11 @@ class Migration {
 		foreach ( $posts as $post ) {
 			$visibility = \get_post_meta( $post->ID, 'activitypub_content_visibility', true );
 
-			self::add_to_outbox( $post, 'Create', $post->post_author, $visibility );
+			self::add_to_outbox( $post, 'Create', (int) $post->post_author, $visibility );
 
 			// Add Update activity when the post has been modified.
 			if ( $post->post_modified !== $post->post_date ) {
-				self::add_to_outbox( $post, 'Update', $post->post_author, $visibility );
+				self::add_to_outbox( $post, 'Update', (int) $post->post_author, $visibility );
 			}
 		}
 
@@ -602,7 +667,7 @@ class Migration {
 		);
 
 		foreach ( $comments as $comment ) {
-			self::add_to_outbox( $comment, 'Create', $comment->user_id );
+			self::add_to_outbox( $comment, 'Create', (int) $comment->user_id );
 		}
 
 		if ( \count( $comments ) === $batch_size ) {
@@ -715,6 +780,8 @@ class Migration {
 	 * Set the defaults needed for the plugin to work.
 	 *
 	 * Add the ActivityPub capability to all users that can publish posts.
+	 *
+	 * @return void
 	 */
 	public static function add_default_settings() {
 		self::add_activitypub_capability();
@@ -727,6 +794,8 @@ class Migration {
 	 * @param string               $activity_type The type of activity.
 	 * @param int                  $user_id       The user ID.
 	 * @param string               $visibility    Optional. The visibility of the content. Default 'public'.
+	 *
+	 * @return void
 	 */
 	private static function add_to_outbox( $comment, $activity_type, $user_id, $visibility = ACTIVITYPUB_CONTENT_VISIBILITY_PUBLIC ) {
 		$transformer = Factory::get_transformer( $comment );
@@ -756,6 +825,8 @@ class Migration {
 
 	/**
 	 * Add the ActivityPub capability to all users that can publish posts.
+	 *
+	 * @return void
 	 */
 	private static function add_activitypub_capability() {
 		// Get all WP_User objects that can publish posts.
@@ -776,6 +847,8 @@ class Migration {
 	 *
 	 * @param string $old_key The old comment meta key.
 	 * @param string $new_key The new comment meta key.
+	 *
+	 * @return void
 	 */
 	private static function update_usermeta_key( $old_key, $new_key ) {
 		global $wpdb;
@@ -794,6 +867,8 @@ class Migration {
 	 *
 	 * @param string $old_key The old post meta key.
 	 * @param string $new_key The new post meta key.
+	 *
+	 * @return void
 	 */
 	private static function update_postmeta_key( $old_key, $new_key ) {
 		global $wpdb;
@@ -812,6 +887,8 @@ class Migration {
 	 *
 	 * @param string $old_key The old option key.
 	 * @param string $new_key The new option key.
+	 *
+	 * @return void
 	 */
 	private static function update_options_key( $old_key, $new_key ) {
 		global $wpdb;
@@ -827,6 +904,8 @@ class Migration {
 
 	/**
 	 * Migrate the actor mode settings.
+	 *
+	 * @return void
 	 */
 	public static function migrate_actor_mode() {
 		$blog_profile    = \get_option( 'activitypub_enable_blog_user', '0' );
@@ -859,6 +938,8 @@ class Migration {
 	 * for non-existent users. The result is a number of user extra fields with no author.
 	 *
 	 * @ticket https://github.com/Automattic/wordpress-activitypub/pull/1554
+	 *
+	 * @return void
 	 */
 	public static function delete_mastodon_api_orphaned_extra_fields() {
 		global $wpdb;
@@ -875,6 +956,8 @@ class Migration {
 
 	/**
 	 * Update notification options.
+	 *
+	 * @return void
 	 */
 	public static function update_notification_options() {
 		$new_dm       = \get_option( 'activitypub_mailer_new_dm', '1' );
@@ -906,6 +989,8 @@ class Migration {
 
 	/**
 	 * Migrate followers to the new CPT.
+	 *
+	 * @return void
 	 */
 	public static function migrate_followers_to_ap_actor_cpt() {
 		global $wpdb;
@@ -956,7 +1041,7 @@ class Migration {
 			$post_content = \json_decode( $meta->meta_value, true );
 
 			if ( \json_last_error() !== JSON_ERROR_NONE ) {
-				$post_content = Http::get_remote_object( $post->guid );
+				$post_content = Proxy::get( unescape_guid( $post->guid ) );
 
 				if ( \is_wp_error( $post_content ) ) {
 					\delete_post_meta( $post->ID, '_activitypub_actor_json' );
@@ -988,6 +1073,8 @@ class Migration {
 
 	/**
 	 * Removes pending follow requests for the application user.
+	 *
+	 * @return void
 	 */
 	public static function remove_pending_application_user_follow_requests() {
 		global $wpdb;
@@ -1006,6 +1093,8 @@ class Migration {
 	 * Sync Jetpack meta for all followings.
 	 *
 	 * Replays the added_post_meta sync action for Jetpack with the Following::FOLLOWING_META_KEY meta key.
+	 *
+	 * @return void
 	 */
 	public static function sync_jetpack_following_meta() {
 		if ( ! \class_exists( 'Jetpack' ) || ! \Jetpack::is_connection_ready() ) {
@@ -1042,6 +1131,8 @@ class Migration {
 	 *
 	 * Deletes all existing inbox items to prepare for the new shared inbox structure
 	 * where activities are stored once with multiple recipients as metadata.
+	 *
+	 * @return void
 	 */
 	private static function clean_up_inbox() {
 		global $wpdb;
@@ -1307,6 +1398,8 @@ class Migration {
 	 * activitypub_application_user_private_key) are migrated lazily on first read.
 	 *
 	 * @since 9.1.0
+	 *
+	 * @return void
 	 */
 	public static function migrate_application_keypair_option() {
 		self::update_options_key( 'activitypub_keypair_for_-1', Application::KEYPAIR_OPTION_KEY );
@@ -1327,6 +1420,112 @@ class Migration {
 	}
 
 	/**
+	 * Remove the numbered copies earlier versions left next to cached images.
+	 *
+	 * A cached image used to be re-downloaded on every request under some conditions, leaving a
+	 * `<hash>-N` copy each time; see {@see File::remove_duplicates()}. Running this twice is
+	 * harmless, the second pass finds nothing.
+	 *
+	 * @since 9.4.0
+	 *
+	 * @return void
+	 */
+	public static function remove_duplicate_cache_files() {
+		$upload_dir = \wp_upload_dir();
+
+		foreach ( array( Avatar::class, Media::class, Emoji_Cache::class ) as $cache ) {
+			File::remove_duplicates( $upload_dir['basedir'] . $cache::get_base_dir(), true );
+		}
+	}
+
+	/**
+	 * Delete the stored statistics nothing reads: years before the plugin existed and months without activity.
+	 *
+	 * The backfill started at the date of the earliest interaction, which is the date its sender
+	 * gave, so it could store one option per month for years without any ActivityPub data. A month
+	 * without activity was stored too, and is no longer.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @param int $batch_size Optional. The number of options to check per run. Default 100.
+	 * @param int $last_id    Optional. The ID of the last option the run before checked. Default 0.
+	 *
+	 * @return array|null The arguments of the next run, or null when nothing is left.
+	 */
+	public static function delete_unused_statistics( $batch_size = 100, $last_id = 0 ) {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$options = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT option_id, option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s AND option_id > %d ORDER BY option_id ASC LIMIT %d",
+				$wpdb->esc_like( Statistics::OPTION_PREFIX ) . '%',
+				$last_id,
+				$batch_size
+			)
+		);
+
+		foreach ( $options as $option ) {
+			$last_id = (int) $option->option_id;
+
+			// Only the monthly and annual statistics, other options share the prefix.
+			if ( ! \preg_match( '/^' . Statistics::OPTION_PREFIX . '-?\d+_(-?\d+)_(\d{2}|annual)$/', $option->option_name, $matches ) ) {
+				continue;
+			}
+
+			$is_early = (int) $matches[1] < Statistics::FIRST_YEAR;
+			$is_empty = 'annual' !== $matches[2] && ! Statistics::has_activity( \maybe_unserialize( $option->option_value ) );
+
+			if ( $is_early || $is_empty ) {
+				\delete_option( $option->option_name );
+			}
+		}
+
+		if ( \count( $options ) < $batch_size ) {
+			return null;
+		}
+
+		return array( $batch_size, $last_id );
+	}
+
+	/**
+	 * Delete the cached copies of remote media.
+	 *
+	 * Avatars, emoji, comment images and remote post media are downloaded again the next time
+	 * they are shown. Two kinds of older content link to the files directly and lose those
+	 * images: remote posts stored before 8.0, whose attachments are in `ap_posts/`, and emoji in
+	 * comments received with 7.9. The stats images are made on this site and stay.
+	 *
+	 * This runs on the upgrade request, so the caches are gone even where cron doesn't run, and
+	 * whether caching is on or not. A site without a cache folder does no work. A request that
+	 * runs out of time before the end never stores the new database version, so the migration
+	 * runs this again once its lock expires; what was deleted stays deleted.
+	 *
+	 * @since 9.4.4
+	 *
+	 * @return void
+	 */
+	public static function clear_remote_media_caches() {
+		// Without creating the year/month upload folder, as wp_upload_dir() does by default.
+		$basedir = \wp_upload_dir( null, false )['basedir'];
+		if ( ! \is_dir( $basedir . '/activitypub' ) ) {
+			return;
+		}
+
+		$directories = array(
+			Avatar::get_base_dir(),
+			Emoji_Cache::get_base_dir(),
+			Comment_Media::get_base_dir(),
+			Media::get_base_dir(),
+			'/activitypub/ap_posts/',
+		);
+
+		foreach ( $directories as $directory ) {
+			File::delete_directory( $basedir . $directory );
+		}
+	}
+
+	/**
 	 * Delete outbox items that belonged to the Application actor.
 	 *
 	 * The Application used to queue Reject activities through the Outbox as user
@@ -1334,6 +1533,8 @@ class Migration {
 	 * undeliverable and are removed.
 	 *
 	 * @since 9.1.0
+	 *
+	 * @return void
 	 */
 	public static function delete_application_outbox_items() {
 		$items = \get_posts(
@@ -1355,5 +1556,117 @@ class Migration {
 		foreach ( $items as $item_id ) {
 			\wp_delete_post( $item_id, true );
 		}
+	}
+
+	/**
+	 * Move OAuth tokens to keys that carry the site's table prefix.
+	 *
+	 * On a single site the tokens move, so connected apps keep working. On a multisite network,
+	 * or when sites share the user tables, the user meta is shared by all sites and a token does
+	 * not name the site it was issued on, so the tokens are deleted and apps have to be connected
+	 * again.
+	 *
+	 * @since 9.4.4
+	 *
+	 * @return void
+	 */
+	public static function migrate_oauth_token_keys() {
+		global $wpdb;
+
+		$shared = \is_multisite() || \defined( 'CUSTOM_USER_META_TABLE' );
+
+		if ( $shared ) {
+			// The first site deletes the tokens of all sites, so every site removes its own user tracking.
+			$client_post_ids = \get_posts(
+				array(
+					'post_type'   => Client::POST_TYPE,
+					'post_status' => 'any',
+					'numberposts' => -1,
+					'fields'      => 'ids',
+				)
+			);
+
+			foreach ( $client_post_ids as $client_post_id ) {
+				\delete_post_meta( $client_post_id, Token::USER_META_KEY );
+			}
+		}
+
+		$token_like   = $wpdb->esc_like( Token::META_PREFIX ) . '%';
+		$refresh_like = $wpdb->esc_like( Token::REFRESH_INDEX_PREFIX ) . '%';
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$user_ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT DISTINCT user_id FROM {$wpdb->usermeta} WHERE meta_key LIKE %s OR meta_key LIKE %s",
+				$token_like,
+				$refresh_like
+			)
+		);
+
+		if ( empty( $user_ids ) ) {
+			return;
+		}
+
+		if ( $shared ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->query(
+				$wpdb->prepare(
+					"DELETE FROM {$wpdb->usermeta} WHERE meta_key LIKE %s OR meta_key LIKE %s",
+					$token_like,
+					$refresh_like
+				)
+			);
+		} else {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->query(
+				$wpdb->prepare(
+					"UPDATE {$wpdb->usermeta} SET meta_key = CONCAT( %s, meta_key ) WHERE meta_key LIKE %s OR meta_key LIKE %s",
+					$wpdb->get_blog_prefix(),
+					$token_like,
+					$refresh_like
+				)
+			);
+		}
+
+		\wp_cache_delete_multiple( $user_ids, 'user_meta' );
+	}
+
+	/**
+	 * Move the feature stamps of user actors to the key that carries the site's table prefix.
+	 *
+	 * On a single site the stamps move and keep their IDs, so their URLs stay valid. On a
+	 * multisite network, or when sites share the user tables, the user meta is shared by all
+	 * sites and a stamp does not name the site it was issued on, so the stamps are deleted and
+	 * have to be requested again.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @return void
+	 */
+	public static function migrate_feature_stamp_keys() {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$user_ids = $wpdb->get_col(
+			$wpdb->prepare( "SELECT DISTINCT user_id FROM {$wpdb->usermeta} WHERE meta_key = %s", Feature_Request::STAMP_META_KEY )
+		);
+
+		if ( empty( $user_ids ) ) {
+			return;
+		}
+
+		if ( \is_multisite() || \defined( 'CUSTOM_USER_META_TABLE' ) ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->query(
+				$wpdb->prepare( "DELETE FROM {$wpdb->usermeta} WHERE meta_key = %s", Feature_Request::STAMP_META_KEY )
+			);
+		} else {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->query(
+				$wpdb->prepare( "UPDATE {$wpdb->usermeta} SET meta_key = %s WHERE meta_key = %s", Feature_Request::get_stamp_key(), Feature_Request::STAMP_META_KEY )
+			);
+		}
+
+		\wp_cache_delete_multiple( $user_ids, 'user_meta' );
 	}
 }

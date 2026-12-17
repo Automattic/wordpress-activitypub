@@ -80,6 +80,8 @@ class Test_Webfinger extends \WP_UnitTestCase {
 			array( 'https://example.org/@pfefferle', 'https://example.org/@pfefferle', 'example.org' ),
 			array( 'mailto:pfefferle@example.org', 'mailto:pfefferle@example.org', 'example.org' ),
 			array( 'xmpp:pfefferle@example.com', 'xmpp:pfefferle@example.com', 'example.com' ),
+			// A handle's port is kept for the lookup URL.
+			array( 'author@example.org:8443', 'acct:author@example.org:8443', 'example.org:8443' ),
 			array( '//example.org/@pfefferle', '//example.org/@pfefferle', 'example.org' ),
 			// Brackets are kept: this host is also used to build WebFinger and intent URLs.
 			array( 'https://[2001:db8::1]/@pfefferle', 'https://[2001:db8::1]/@pfefferle', '[2001:db8::1]' ),
@@ -87,6 +89,14 @@ class Test_Webfinger extends \WP_UnitTestCase {
 			// A digit or hyphen in the scheme must not make this read as a handle.
 			array( 'web3://example.org/@pfefferle', 'web3://example.org/@pfefferle', 'example.org' ),
 			array( 'view-source://example.org/x', 'view-source://example.org/x', 'example.org' ),
+			// Internationalized handles: the userpart is percent-encoded and the host is the A-label.
+			array( 'ελπίδα@ఉదాహరణ.example', 'acct:%CE%B5%CE%BB%CF%80%CE%AF%CE%B4%CE%B1@xn--noc6ci4b4b3a.example', 'xn--noc6ci4b4b3a.example' ),
+			array( 'acct:小明@example.中国', 'acct:%E5%B0%8F%E6%98%8E@example.xn--fiqs8s', 'example.xn--fiqs8s' ),
+			array( 'user1@café.example', 'acct:user1@xn--caf-dma.example', 'xn--caf-dma.example' ),
+			// Already in that form, or ASCII that is allowed as it is: unchanged.
+			array( 'acct:ren%C3%A9e@xn--d5b6ci4b4b3a.example', 'acct:ren%C3%A9e@xn--d5b6ci4b4b3a.example', 'xn--d5b6ci4b4b3a.example' ),
+			array( "anne.o'neill+notes@example.org", "acct:anne.o'neill+notes@example.org", 'example.org' ),
+			array( 'https://ఉదాహరణ.example/@user1', 'https://ఉదాహరణ.example/@user1', 'xn--noc6ci4b4b3a.example' ),
 		);
 	}
 
@@ -218,13 +228,7 @@ class Test_Webfinger extends \WP_UnitTestCase {
 				new \WP_Error(
 					'webfinger_missing_links',
 					__( 'No valid Link elements found.', 'activitypub' ),
-					array(
-						'status' => 400,
-						'data'   => array(
-							'subject' => 'acct:test@example.org',
-							'aliases' => array( 'https://example.org/?author=1' ),
-						),
-					)
+					array( 'status' => 400 )
 				),
 			),
 			array(
@@ -238,14 +242,7 @@ class Test_Webfinger extends \WP_UnitTestCase {
 				new \WP_Error(
 					'webfinger_missing_links',
 					__( 'No valid Link elements found.', 'activitypub' ),
-					array(
-						'status' => 400,
-						'data'   => array(
-							'subject' => 'acct:test@example.org',
-							'aliases' => array( 'https://example.org/?author=1' ),
-							'links'   => array(),
-						),
-					)
+					array( 'status' => 400 )
 				),
 			),
 			array(
@@ -259,19 +256,7 @@ class Test_Webfinger extends \WP_UnitTestCase {
 				new \WP_Error(
 					'webfinger_url_no_activitypub',
 					__( 'The Site supports WebFinger but not ActivityPub', 'activitypub' ),
-					array(
-						'status' => 400,
-						'data'   => array(
-							'subject' => 'acct:test@example.org',
-							'aliases' => array( 'https://example.org/?author=1' ),
-							'links'   => array(
-								array(
-									'rel'  => 'http://webfinger.net/rel/profile-page',
-									'href' => 'https://example.org/?author=1',
-								),
-							),
-						),
-					)
+					array( 'status' => 400 )
 				),
 			),
 			array(
@@ -307,6 +292,38 @@ class Test_Webfinger extends \WP_UnitTestCase {
 	 */
 	public function the_guess_provider() {
 		return array(
+			array(
+				array(
+					'id'                => 'https://example.org/users/alice%40victim.example',
+					'preferredUsername' => 'alice%40victim.example',
+				),
+				'example.org@example.org',
+			),
+			array(
+				array( 'id' => 'https://example.org/users/ren%C3%A9e' ),
+				'renée@example.org',
+			),
+			array(
+				array(
+					'id'                => 'https://example.org/users/42',
+					'preferredUsername' => '@alice',
+				),
+				'42@example.org',
+			),
+			array(
+				array(
+					'id'                => 'https://example.org/users/42',
+					'preferredUsername' => 'alïce',
+				),
+				'alïce@example.org',
+			),
+			array(
+				array(
+					'id'                => 'https://example.org/users/42',
+					'preferredUsername' => 'alice',
+				),
+				'alice@example.org',
+			),
 			array(
 				'http://example.org/?author=1',
 				'example.org@example.org',
@@ -400,6 +417,52 @@ class Test_Webfinger extends \WP_UnitTestCase {
 		$this->assertEquals( 'https://example.com/authorize_interaction?uri={uri}', $result );
 
 		\remove_filter( 'pre_http_request', $filter );
+	}
+
+	/**
+	 * Data provider for failed lookups of the remote host.
+	 *
+	 * @return array[]
+	 */
+	public function failed_lookup_provider() {
+		return array(
+			'transport error' => array( 'refused.example', new \WP_Error( 'http_request_failed', 'cURL error 7: Failed to connect to refused.example port 443' ) ),
+			'not found'       => array(
+				'missing.example',
+				array(
+					'response' => array( 'code' => 404 ),
+					'headers'  => array(),
+					'body'     => 'Not Found',
+				),
+			),
+		);
+	}
+
+	/**
+	 * A failed lookup gives visitors a fixed error, not the details of the request to the other host.
+	 *
+	 * @dataProvider failed_lookup_provider
+	 * @covers ::get_intent_endpoint
+	 *
+	 * @param string          $host     The host of the looked up account.
+	 * @param array|\WP_Error $response The response of the other host.
+	 */
+	public function test_get_intent_endpoint_hides_lookup_details( $host, $response ) {
+		$filter = static function () use ( $response ) {
+			return $response;
+		};
+		\add_filter( 'pre_http_request', $filter );
+
+		$result = Webfinger::get_intent_endpoint( 'user@' . $host, 'follow', true );
+
+		\remove_filter( 'pre_http_request', $filter );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'webfinger_lookup_failed', $result->get_error_code() );
+		$this->assertSame( array( 'status' => 400 ), $result->get_error_data() );
+
+		$invalid = Webfinger::get_intent_endpoint( 'not an identifier', 'follow', true );
+		$this->assertSame( 'webfinger_invalid_identifier', $invalid->get_error_code(), 'The input check is still passed on.' );
 	}
 
 	/**
@@ -767,6 +830,15 @@ class Test_Webfinger extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A username that starts with `@` keeps it in the `acct:` URI.
+	 *
+	 * @covers ::get_acct
+	 */
+	public function test_get_acct_keeps_leading_at_in_username() {
+		$this->assertSame( 'acct:@alice@example.org', Webfinger::get_acct( '@alice@example.org' ) );
+	}
+
+	/**
 	 * Test that valid acct identifiers are recognized.
 	 *
 	 * @covers ::is_acct
@@ -793,6 +865,19 @@ class Test_Webfinger extends \WP_UnitTestCase {
 			'dots in local part'  => array( 'first.last@example.com' ),
 			'underscore in local' => array( 'first_last@example.com' ),
 			'dash in local'       => array( 'first-last@example.com' ),
+			'plus in local'       => array( 'anne.notes+news@example.com' ),
+			'accented local'      => array( 'renée@example.com' ),
+			'cyrillic local'      => array( 'иван@example.com' ),
+			'greek local'         => array( 'ελπίδα@example.com' ),
+			'chinese local'       => array( '小明@example.com' ),
+			'devanagari local'    => array( 'किरण@example.com' ),
+			'arabic local'        => array( 'ليلى@example.com' ),
+			'encoded local'       => array( 'ren%C3%A9e@example.com' ),
+			'unicode host'        => array( 'user1@ఉదాహరణ.example' ),
+			'unicode tld'         => array( 'user1@example.中国' ),
+			'a-label host'        => array( 'user1@xn--caf-dma.example' ),
+			'a-label tld'         => array( 'user1@example.xn--fiqs8s' ),
+			'mixed-script tld'    => array( 'user1@example.vermögensberater' ),
 		);
 	}
 
@@ -815,21 +900,25 @@ class Test_Webfinger extends \WP_UnitTestCase {
 	 */
 	public function data_invalid_accts() {
 		return array(
-			'empty string'   => array( '' ),
-			'plain word'     => array( 'user' ),
-			'url'            => array( 'https://example.com/users/user' ),
-			'mailto uri'     => array( 'mailto:user@example.com' ),
-			'host only'      => array( '@example.com' ),
-			'no tld'         => array( 'user@host' ),
-			'trailing slash' => array( 'user@example.com/' ),
-			'null'           => array( null ),
-			'integer'        => array( 42 ),
-			'array'          => array( array( 'user@example.com' ) ),
+			'cjk after tld'   => array( 'user@example.com今日は' ),
+			'kana after tld'  => array( 'user@example.comです' ),
+			'trailing hyphen' => array( 'user@example.com-' ),
+			'empty string'    => array( '' ),
+			'plain word'      => array( 'user' ),
+			'url'             => array( 'https://example.com/users/user' ),
+			'mailto uri'      => array( 'mailto:user@example.com' ),
+			'host only'       => array( '@example.com' ),
+			'no tld'          => array( 'user@host' ),
+			'trailing slash'  => array( 'user@example.com/' ),
+			'trailing line'   => array( "user@example.com\n" ),
+			'null'            => array( null ),
+			'integer'         => array( 42 ),
+			'array'           => array( array( 'user@example.com' ) ),
 		);
 	}
 
 	/**
-	 * Test that a handle's host stops at a query or fragment.
+	 * Test that a handle's host stops at a path, query or fragment.
 	 *
 	 * The host is taken off the string itself for `acct:`-style identifiers, so without cutting
 	 * there `acct:user@example.com#x` carries `#x` into the host and misses a domain block on
@@ -842,22 +931,29 @@ class Test_Webfinger extends \WP_UnitTestCase {
 	 * @param string $identifier The identifier.
 	 * @param string $expected   The expected host.
 	 */
-	public function test_get_host_cuts_query_and_fragment( $identifier, $expected ) {
+	public function test_get_host_cuts_handle_suffixes( $identifier, $expected ) {
 		$this->assertSame( $expected, Webfinger::get_host( $identifier ) );
 	}
 
 	/**
-	 * Data provider for handle hosts with a query or fragment.
+	 * Data provider for handle hosts with a path, query or fragment.
 	 *
 	 * @return array<string, array{0:string, 1:string}>
 	 */
 	public function handle_host_suffix_provider() {
 		return array(
-			'fragment'     => array( 'acct:user@example.com#x', 'example.com' ),
-			'query'        => array( 'user@example.com?a=1', 'example.com' ),
-			'both'         => array( 'acct:user@example.com?a=1#x', 'example.com' ),
-			'plain'        => array( 'acct:user@example.com', 'example.com' ),
-			'nothing left' => array( 'user@#x', '' ),
+			'path'          => array( 'acct:user@example.com/x', 'example.com' ),
+			'path, query'   => array( 'user@example.com/x?a=1', 'example.com' ),
+			// An `@` after the host starts the host that is looked up, so that is the one checked.
+			'@ in path'     => array( 'acct:user@example.com/@evil.com', 'evil.com' ),
+			'@ in fragment' => array( 'acct:user@example.com#@evil.com', 'evil.com' ),
+			'# in local'    => array( 'acct:user#x@evil.com', 'evil.com' ),
+			'authority'     => array( 'xmpp://guest@example.com', 'example.com' ),
+			'fragment'      => array( 'acct:user@example.com#x', 'example.com' ),
+			'query'         => array( 'user@example.com?a=1', 'example.com' ),
+			'both'          => array( 'acct:user@example.com?a=1#x', 'example.com' ),
+			'plain'         => array( 'acct:user@example.com', 'example.com' ),
+			'nothing left'  => array( 'user@#x', '' ),
 		);
 	}
 
@@ -1191,5 +1287,102 @@ class Test_Webfinger extends \WP_UnitTestCase {
 		\remove_filter( 'pre_http_request', $filter );
 
 		$this->assertSame( 'https://example.com/intent/object?uri={uri}', $result );
+	}
+
+	/**
+	 * Test that a lookup refusing the remote document hands on its status and nothing of the document.
+	 *
+	 * Every lookup that checks the document is listed here, so a new one has to decide what its
+	 * error carries.
+	 *
+	 * @dataProvider the_refused_document_provider
+	 * @covers ::resolve
+	 * @covers ::uri_to_acct
+	 * @covers ::get_intent_endpoint
+	 * @covers ::get_remote_follow_endpoint
+	 *
+	 * @param callable $lookup The lookup to run.
+	 * @param string   $body   The document the remote server answers with.
+	 */
+	public function test_refused_document_carries_only_the_status( $lookup, $body ) {
+		$filter = static function () use ( $body ) {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => $body,
+			);
+		};
+		\add_filter( 'pre_http_request', $filter );
+
+		try {
+			$result = $lookup();
+		} finally {
+			\remove_filter( 'pre_http_request', $filter );
+		}
+
+		$this->assertWPError( $result );
+		$this->assertSame( array( 'status' => 400 ), $result->get_error_data() );
+	}
+
+	/**
+	 * Every lookup that checks the document, with one that is not what it asked for.
+	 *
+	 * @return array[]
+	 */
+	public function the_refused_document_provider() {
+		$document   = \wp_json_encode( array( 'key' => 'value' ) );
+		$no_ap_link = \wp_json_encode(
+			array(
+				'subject' => 'https://remote.example/users/a',
+				'links'   => array(
+					array(
+						'rel'  => 'http://webfinger.net/rel/profile-page',
+						'href' => 'https://remote.example/@a',
+					),
+				),
+			)
+		);
+
+		return array(
+			'resolve, no links'                => array( static fn() => Webfinger::resolve( 'a@remote.example' ), $document ),
+			'resolve, no ActivityPub link'     => array( static fn() => Webfinger::resolve( 'b@remote.example' ), $no_ap_link ),
+			'uri_to_acct, no acct'             => array( static fn() => Webfinger::uri_to_acct( 'c@remote.example' ), $document ),
+			'intent endpoint, no links'        => array( static fn() => Webfinger::get_intent_endpoint( 'd@remote.example', 'like' ), $document ),
+			'intent endpoint, no intent'       => array( static fn() => Webfinger::get_intent_endpoint( 'e@remote.example', 'like' ), $no_ap_link ),
+			'remote follow endpoint, no links' => array( static fn() => Webfinger::get_remote_follow_endpoint( 'f@remote.example' ), $document ),
+		);
+	}
+
+	/**
+	 * A WebFinger lookup asks for a small document and keeps the response for a day.
+	 *
+	 * @covers ::get_data
+	 */
+	public function test_get_data_limits_the_response_size() {
+		$limit   = null;
+		$lookup  = null;
+		$capture = static function ( $pre, $args, $url ) use ( &$limit, &$lookup ) {
+			if ( \str_contains( $url, '/.well-known/webfinger' ) ) {
+				$limit  = $args['limit_response_size'] ?? null;
+				$lookup = $url;
+
+				return array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => '{}',
+				);
+			}
+
+			return $pre;
+		};
+		\add_filter( 'pre_http_request', $capture, 10, 3 );
+
+		Webfinger::get_data( 'acct:alice@remote.example' );
+
+		\remove_filter( 'pre_http_request', $capture, 10 );
+
+		$this->assertSame( Http::SMALL_RESPONSE_SIZE, $limit );
+
+		$expires = (int) \get_option( '_transient_timeout_' . Http::generate_cache_key( $lookup ) );
+		$this->assertEqualsWithDelta( \time() + DAY_IN_SECONDS, $expires, 5 );
 	}
 }

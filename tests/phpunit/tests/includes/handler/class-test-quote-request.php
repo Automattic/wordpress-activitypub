@@ -8,11 +8,15 @@
 namespace Activitypub\Tests\Handler;
 
 use Activitypub\Activity\Activity;
+use Activitypub\Collection\Actors;
 use Activitypub\Collection\Followers;
 use Activitypub\Collection\Inbox;
 use Activitypub\Collection\Outbox;
 use Activitypub\Handler\Quote_Request;
 use Activitypub\Tests\ActivityPub_Outbox_TestCase;
+use Activitypub\Tests\Uri_Test_Cases;
+
+use function Activitypub\is_activity_public;
 
 /**
  * Test class for Quote Request Handler.
@@ -20,6 +24,8 @@ use Activitypub\Tests\ActivityPub_Outbox_TestCase;
  * @coversDefaultClass \Activitypub\Handler\Quote_Request
  */
 class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
+	use Uri_Test_Cases;
+
 	/**
 	 * Test post ID.
 	 *
@@ -65,6 +71,432 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 
 		// Initialize the Quote Request handler.
 		Quote_Request::init();
+
+		// The quote post of the sample request belongs to the requesting actor.
+		\add_filter( 'activitypub_pre_http_get_remote_object', array( self::class, 'mock_instrument' ), 10, 2 );
+	}
+
+	/**
+	 * Serve the quote posts used in these tests.
+	 *
+	 * @param mixed  $pre The pre-filtered value.
+	 * @param string $id  The requested ID.
+	 *
+	 * @return mixed The quote post, or the pre-filtered value for other IDs.
+	 */
+	public static function mock_instrument( $pre, $id ) {
+		// An alias that resolves to the requesting actor's own post.
+		if ( 'https://remote.example.com/posts/alias' === $id ) {
+			return self::mock_instrument( $pre, 'https://remote.example.com/posts/456' );
+		}
+
+		// The requesting actor's own post, requested with a trailing slash.
+		if ( 'https://remote.example.com/posts/456/' === $id ) {
+			return self::mock_instrument( $pre, 'https://remote.example.com/posts/456' );
+		}
+
+		// A video, whose `url` is its watch page rather than its id.
+		if ( 'https://remote.example.com/videos/1' === $id ) {
+			return array(
+				'id'           => $id,
+				'type'         => 'Video',
+				'url'          => 'https://remote.example.com/w/1',
+				'attributedTo' => 'https://remote.example.com/users/remote_user',
+			);
+		}
+
+		$authors = array(
+			'https://remote.example.com/posts/456'  => 'https://remote.example.com/users/remote_user',
+			'https://remote.example.com/posts/b'    => 'https://remote.example.com/users/b',
+			'https://remote.example.com/posts/gone' => 410,
+			'https://remote.example.com/posts/none' => 404,
+			'https://remote.example.com/posts/down' => 503,
+			'https://remote.example.com/posts/slow' => 0,
+		);
+
+		if ( ! \array_key_exists( $id, $authors ) ) {
+			return $pre;
+		}
+
+		if ( \is_int( $authors[ $id ] ) ) {
+			// A network error, like a timeout, carries no status.
+			return new \WP_Error( 'activitypub_http_error', 'Error', $authors[ $id ] ? array( 'status' => $authors[ $id ] ) : null );
+		}
+
+		return array(
+			'id'           => $id,
+			'type'         => 'Note',
+			'attributedTo' => $authors[ $id ],
+		);
+	}
+
+	/**
+	 * A quote is only approved for the requesting actor's own post.
+	 *
+	 * The instrument only has to share the actor's host to pass validation, so another account on
+	 * that host could otherwise get an approval for a post that is not theirs.
+	 *
+	 * @dataProvider instrument_owner_data
+	 * @covers ::handle_quote_request
+	 *
+	 * @param string      $instrument The quote post.
+	 * @param string|null $expected   The expected response type, or null for no answer.
+	 */
+	public function test_handle_quote_request_requires_instrument_owner( $instrument, $expected ) {
+		$activity               = $this->create_quote_request_activity();
+		$activity['instrument'] = $instrument;
+
+		Quote_Request::handle_quote_request( $activity, self::$user_id );
+
+		$outbox = \get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				'author'      => self::$user_id,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'     => '_activitypub_activity_type',
+						'value'   => array( 'Accept', 'Reject' ),
+						'compare' => 'IN',
+					),
+				),
+			)
+		);
+
+		if ( null === $expected ) {
+			$this->assertEmpty( $outbox, 'A quote post that cannot be fetched is not answered.' );
+			return;
+		}
+
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( $expected, \json_decode( $outbox[0]->post_content, true )['type'] );
+
+		$quoted_by = \get_post_meta( self::$post_id, '_activitypub_quoted_by', false );
+		if ( 'Accept' === $expected ) {
+			$this->assertSame( array( $instrument ), $quoted_by );
+		} else {
+			$this->assertEmpty( $quoted_by );
+		}
+	}
+
+	/**
+	 * A request in another actor's inbox did not ask the post author, so that actor declines it.
+	 *
+	 * @covers ::handle_quote_request
+	 */
+	public function test_handle_quote_request_rejects_request_not_sent_to_author() {
+		$recipient = self::factory()->user->create( array( 'role' => 'author' ) );
+
+		Quote_Request::handle_quote_request( $this->create_quote_request_activity(), $recipient, null, Inbox::CONTEXT_INBOX );
+
+		$outbox = $this->get_quote_responses();
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( 'Reject', \json_decode( $outbox[0]->post_content, true )['type'] );
+		$this->assertSame( $recipient, (int) $outbox[0]->post_author );
+		$this->assertEmpty( \get_post_meta( self::$post_id, '_activitypub_quoted_by', false ) );
+	}
+
+	/**
+	 * The shared inbox runs the handler once per recipient; only the author answers.
+	 *
+	 * @covers ::handle_quote_request
+	 */
+	public function test_handle_quote_request_shared_inbox_answers_once() {
+		$recipient = self::factory()->user->create( array( 'role' => 'author' ) );
+		$activity  = $this->create_quote_request_activity();
+
+		\do_action( 'activitypub_inbox_quote_request', $activity, $recipient, null, Inbox::CONTEXT_SHARED_INBOX );
+		\do_action( 'activitypub_inbox_quote_request', $activity, self::$user_id, null, Inbox::CONTEXT_SHARED_INBOX );
+
+		$outbox = $this->get_quote_responses();
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( 'Accept', \json_decode( $outbox[0]->post_content, true )['type'] );
+		$this->assertSame( self::$user_id, (int) $outbox[0]->post_author );
+	}
+
+	/**
+	 * In blog mode the blog answers for the author's post, so a request in its inbox is accepted.
+	 *
+	 * @covers ::handle_quote_request
+	 */
+	public function test_handle_quote_request_accepts_request_to_blog_for_author() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_BLOG_MODE );
+
+		Quote_Request::handle_quote_request( $this->create_quote_request_activity(), Actors::BLOG_USER_ID );
+
+		$outbox = $this->get_quote_responses();
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( 'Accept', \json_decode( $outbox[0]->post_content, true )['type'] );
+		$this->assertSame( Actors::BLOG_USER_ID, (int) $outbox[0]->post_author );
+
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
+	 * The quoted post is found by the object's id, as the block check finds it, not by its url.
+	 *
+	 * @covers ::handle_quote_request
+	 */
+	public function test_handle_quote_request_finds_the_post_by_its_id() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_BLOG_MODE );
+		$other_id = self::factory()->post->create();
+
+		$activity           = $this->create_quote_request_activity();
+		$activity['object'] = array(
+			'id'   => \get_permalink( self::$post_id ),
+			'type' => 'Image',
+			'url'  => \get_permalink( $other_id ),
+		);
+
+		Quote_Request::handle_quote_request( $activity, Actors::BLOG_USER_ID );
+
+		$this->assertNotEmpty( \get_post_meta( self::$post_id, '_activitypub_quoted_by', false ) );
+		$this->assertEmpty( \get_post_meta( $other_id, '_activitypub_quoted_by', false ) );
+
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
+	 * A post that is not public is answered like a post that does not exist.
+	 *
+	 * The request goes to the post's author, with a policy that accepts anyone, so only the
+	 * visibility of the post decides. A published post is the control case and is accepted.
+	 *
+	 * @dataProvider non_public_post_data
+	 * @covers ::handle_quote_request
+	 *
+	 * @param array  $post_args Arguments for the quoted post.
+	 * @param array  $post_meta Meta for the quoted post.
+	 * @param string $expected  The type of the answer.
+	 */
+	public function test_handle_quote_request_rejects_non_public_post( $post_args, $post_meta, $expected ) {
+		\update_option( 'activitypub_default_quote_policy', ACTIVITYPUB_INTERACTION_POLICY_ANYONE );
+
+		$post_id = self::factory()->post->create(
+			\array_merge(
+				array(
+					'post_author' => self::$user_id,
+					'post_status' => 'publish',
+					'meta_input'  => $post_meta,
+				),
+				$post_args
+			)
+		);
+
+		$activity           = $this->create_quote_request_activity();
+		$activity['object'] = \add_query_arg( 'p', $post_id, \home_url( '/' ) );
+
+		Quote_Request::handle_quote_request( $activity, self::$user_id, null, Inbox::CONTEXT_INBOX );
+
+		\delete_option( 'activitypub_default_quote_policy' );
+
+		$outbox = $this->get_quote_responses();
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( $expected, \json_decode( $outbox[0]->post_content, true )['type'] );
+
+		if ( 'Reject' === $expected ) {
+			$this->assertEmpty( \get_post_meta( $post_id, '_activitypub_quoted_by', false ) );
+		}
+	}
+
+	/**
+	 * Posts that are not public, and a published post as the control case.
+	 *
+	 * @return array[] Post arguments, post meta and the type of the answer.
+	 */
+	public function non_public_post_data() {
+		return array(
+			'published'          => array( array(), array(), 'Accept' ),
+			'draft'              => array( array( 'post_status' => 'draft' ), array(), 'Reject' ),
+			'pending'            => array( array( 'post_status' => 'pending' ), array(), 'Reject' ),
+			'scheduled'          => array(
+				array(
+					'post_status' => 'future',
+					'post_date'   => \gmdate( 'Y-m-d H:i:s', \time() + DAY_IN_SECONDS ),
+				),
+				array(),
+				'Reject',
+			),
+			'private'            => array( array( 'post_status' => 'private' ), array(), 'Reject' ),
+			'trashed'            => array( array( 'post_status' => 'trash' ), array(), 'Reject' ),
+			'password protected' => array( array( 'post_password' => 'secret' ), array(), 'Reject' ),
+			'local visibility'   => array( array(), array( 'activitypub_content_visibility' => ACTIVITYPUB_CONTENT_VISIBILITY_LOCAL ), 'Reject' ),
+			'private visibility' => array( array(), array( 'activitypub_content_visibility' => ACTIVITYPUB_CONTENT_VISIBILITY_PRIVATE ), 'Reject' ),
+			// A type no test enables, post type support is global and outlives a test.
+			'not federated type' => array( array( 'post_type' => 'ap_not_federated' ), array(), 'Reject' ),
+			'cached remote post' => array( array( 'post_type' => 'ap_post' ), array(), 'Reject' ),
+		);
+	}
+
+	/**
+	 * A URL with query arguments the site does not know does not name the static front page.
+	 *
+	 * @covers ::handle_quote_request
+	 */
+	public function test_handle_quote_request_unknown_query_is_not_front_page() {
+		\update_option( 'show_on_front', 'page' );
+		\update_option( 'page_on_front', self::$post_id );
+
+		$activity           = $this->create_quote_request_activity();
+		$activity['object'] = \add_query_arg( 'unknown', '1', \home_url( '/' ) );
+
+		Quote_Request::handle_quote_request( $activity, self::$user_id, null, Inbox::CONTEXT_INBOX );
+
+		$outbox = $this->get_quote_responses();
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( 'Reject', \json_decode( $outbox[0]->post_content, true )['type'] );
+		$this->assertEmpty( \get_post_meta( self::$post_id, '_activitypub_quoted_by', false ) );
+
+		\delete_option( 'show_on_front' );
+		\delete_option( 'page_on_front' );
+	}
+
+	/**
+	 * Get the queued Accept and Reject responses.
+	 *
+	 * @return \WP_Post[] The outbox items.
+	 */
+	private function get_quote_responses() {
+		return \get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'     => '_activitypub_activity_type',
+						'value'   => array( 'Accept', 'Reject' ),
+						'compare' => 'IN',
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * A policy that rejects decides without the quote post, so a failed fetch cannot drop it.
+	 *
+	 * @covers ::handle_quote_request
+	 */
+	public function test_handle_quote_request_policy_reject_skips_fetch() {
+		\update_post_meta( self::$post_id, 'activitypub_interaction_policy_quote', ACTIVITYPUB_INTERACTION_POLICY_ME );
+
+		$activity               = $this->create_quote_request_activity();
+		$activity['instrument'] = 'https://remote.example.com/posts/slow';
+
+		Quote_Request::handle_quote_request( $activity, self::$user_id );
+
+		$outbox = \get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				'author'      => self::$user_id,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'     => '_activitypub_activity_type',
+						'value'   => array( 'Accept', 'Reject' ),
+						'compare' => 'IN',
+					),
+				),
+			)
+		);
+
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( 'Reject', \json_decode( $outbox[0]->post_content, true )['type'] );
+	}
+
+	/**
+	 * Rejecting a quote post by someone else is reported like any other rejection.
+	 *
+	 * @covers ::handle_quote_request
+	 */
+	public function test_handle_quote_request_owner_reject_fires_action() {
+		$states = array();
+		$record = static function ( $activity, $user_ids, $state ) use ( &$states ) {
+			$states[] = $state;
+		};
+		\add_action( 'activitypub_handled_quote_request', $record, 10, 3 );
+
+		$activity               = $this->create_quote_request_activity();
+		$activity['instrument'] = 'https://remote.example.com/posts/b';
+
+		Quote_Request::handle_quote_request( $activity, self::$user_id );
+
+		\remove_action( 'activitypub_handled_quote_request', $record, 10 );
+
+		$this->assertSame( array( false ), $states );
+	}
+
+	/**
+	 * A follower is only approved for their own quote post, too.
+	 *
+	 * @covers ::handle_quote_request
+	 */
+	public function test_handle_quote_request_follower_requires_instrument_owner() {
+		\update_post_meta( self::$post_id, 'activitypub_interaction_policy_quote', ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS );
+
+		$activity               = $this->create_quote_request_activity();
+		$activity['instrument'] = 'https://remote.example.com/posts/b';
+		$actor_url              = $activity['actor'];
+
+		$metadata = static function () use ( $actor_url ) {
+			return array(
+				'id'                => $actor_url,
+				'type'              => 'Person',
+				'preferredUsername' => 'follower',
+				'inbox'             => str_replace( '/users/', '/inbox/', $actor_url ),
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+
+		$remote_actor_id = Followers::add( self::$user_id, $actor_url );
+		$this->assertNotFalse( $remote_actor_id, 'Should successfully add follower' );
+
+		Quote_Request::handle_quote_request( $activity, self::$user_id );
+
+		\wp_delete_post( $remote_actor_id, true );
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+
+		$outbox = \get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				'author'      => self::$user_id,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'     => '_activitypub_activity_type',
+						'value'   => array( 'Accept', 'Reject' ),
+						'compare' => 'IN',
+					),
+				),
+			)
+		);
+
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( 'Reject', \json_decode( $outbox[0]->post_content, true )['type'] );
+		$this->assertEmpty( \get_post_meta( self::$post_id, '_activitypub_quoted_by', false ) );
+	}
+
+	/**
+	 * Quote posts by the requesting actor, by someone else, and ones that cannot be fetched.
+	 *
+	 * @return array Test cases.
+	 */
+	public function instrument_owner_data() {
+		return array(
+			'own post'             => array( 'https://remote.example.com/posts/456', 'Accept' ),
+			'post by someone else' => array( 'https://remote.example.com/posts/b', 'Reject' ),
+			'alias of own post'    => array( 'https://remote.example.com/posts/alias', 'Reject' ),
+			'own post with slash'  => array( 'https://remote.example.com/posts/456/', 'Reject' ),
+			'own video'            => array( 'https://remote.example.com/videos/1', 'Accept' ),
+			'post is gone'         => array( 'https://remote.example.com/posts/gone', null ),
+			'post cannot be found' => array( 'https://remote.example.com/posts/none', null ),
+			'server error'         => array( 'https://remote.example.com/posts/down', null ),
+			'timeout'              => array( 'https://remote.example.com/posts/slow', null ),
+		);
 	}
 
 	/**
@@ -152,10 +584,11 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 		// Mock HTTP requests for actor metadata.
 		$pre_get_remote_metadata_callback = function () use ( $actor_url ) {
 			return array(
-				'id'    => $actor_url,
-				'actor' => $actor_url,
-				'type'  => 'Person',
-				'inbox' => str_replace( '/users/', '/inbox/', $actor_url ),
+				'id'                => $actor_url,
+				'actor'             => $actor_url,
+				'type'              => 'Person',
+				'preferredUsername' => 'follower',
+				'inbox'             => str_replace( '/users/', '/inbox/', $actor_url ),
 			);
 		};
 		add_filter( 'pre_get_remote_metadata_by_actor', $pre_get_remote_metadata_callback );
@@ -684,7 +1117,7 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 				'comment_approved'   => 1,
 			)
 		);
-		\add_comment_meta( $comment_id, 'source_url', $instrument_url );
+		\add_comment_meta( $comment_id, 'source_id', $instrument_url );
 
 		// Track outbox activities.
 		$outbox_activities               = array();
@@ -735,5 +1168,146 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 
 		// Clean up action.
 		\remove_action( 'post_activitypub_add_to_outbox', $track_outbox_for_inbox_callback );
+	}
+
+	/**
+	 * Test that deleting a quote comment only removes its own instrument from the quoted post.
+	 *
+	 * @covers ::handle_quote_delete
+	 * @dataProvider lookalike_uri_provider
+	 *
+	 * @param string $stored    The instrument of another quote.
+	 * @param string $requested The instrument of the deleted quote.
+	 */
+	public function test_delete_quote_comment_removes_exact_instrument( $stored, $requested ) {
+		\add_post_meta( self::$post_id, '_activitypub_quoted_by', $stored );
+		\add_post_meta( self::$post_id, '_activitypub_quoted_by', $requested );
+
+		$comment_id = \wp_insert_comment(
+			array(
+				'comment_post_ID'    => self::$post_id,
+				'comment_author'     => 'Alice',
+				'comment_author_url' => 'https://mastodon.example/users/alice',
+				'comment_content'    => 'Quote comment content',
+				'comment_type'       => 'quote',
+				'comment_approved'   => 1,
+			)
+		);
+		\add_comment_meta( $comment_id, 'source_url', $requested );
+		\add_comment_meta( $comment_id, 'source_id', $requested );
+
+		\wp_delete_comment( $comment_id, true );
+
+		$this->assertSame( array( $stored ), \get_post_meta( self::$post_id, '_activitypub_quoted_by', false ) );
+
+		\delete_post_meta( self::$post_id, '_activitypub_quoted_by' );
+	}
+
+	/**
+	 * Test that deleting a quote comment finds its instrument by the ID, not by the web URL.
+	 *
+	 * @covers ::handle_quote_delete
+	 */
+	public function test_delete_quote_comment_uses_source_id() {
+		$instrument_id = 'https://mastodon.example/users/alice/statuses/123';
+		$other_id      = 'https://other.example/users/bob/statuses/456';
+
+		\add_post_meta( self::$post_id, '_activitypub_quoted_by', $instrument_id );
+		\add_post_meta( self::$post_id, '_activitypub_quoted_by', $other_id );
+
+		$comment_id = \wp_insert_comment(
+			array(
+				'comment_post_ID'    => self::$post_id,
+				'comment_author'     => 'Alice',
+				'comment_author_url' => 'https://mastodon.example/users/alice',
+				'comment_content'    => 'Quote comment content',
+				'comment_type'       => 'quote',
+				'comment_approved'   => 1,
+			)
+		);
+		\add_comment_meta( $comment_id, 'source_id', $instrument_id );
+		\add_comment_meta( $comment_id, 'source_url', $other_id );
+
+		$instruments = array();
+		$callback    = function ( $deleted_id, $post_id, $instrument ) use ( &$instruments ) {
+			$instruments[] = $instrument;
+		};
+		\add_action( 'activitypub_quote_comment_deleted', $callback, 10, 3 );
+
+		\wp_delete_comment( $comment_id, true );
+
+		\remove_action( 'activitypub_quote_comment_deleted', $callback );
+
+		$this->assertSame( array( $instrument_id ), $instruments );
+		$this->assertSame( array( $other_id ), \get_post_meta( self::$post_id, '_activitypub_quoted_by', false ) );
+
+		\delete_post_meta( self::$post_id, '_activitypub_quoted_by' );
+	}
+
+	/**
+	 * Test that every response to a QuoteRequest is addressed only to the requester.
+	 *
+	 * @dataProvider response_methods
+	 * @covers ::queue_accept
+	 * @covers ::queue_reject
+	 *
+	 * @param string $method The responder.
+	 * @param string $type   The response type.
+	 */
+	public function test_response_addresses_only_the_requester( $method, $type ) {
+		$activity           = $this->create_quote_request_activity();
+		$activity['object'] = array(
+			'id'        => \get_permalink( self::$post_id ),
+			'type'      => 'Note',
+			'to'        => array( 'https://one.example/users/a' ),
+			'cc'        => array( 'https://www.w3.org/ns/activitystreams#Public', 'https://two.example/users/b' ),
+			'bto'       => array( 'https://four.example/users/d' ),
+			'bcc'       => array( 'https://five.example/users/e' ),
+			'audience'  => array( 'https://six.example/groups/f' ),
+			'inReplyTo' => 'https://seven.example/notes/g',
+		);
+
+		if ( 'queue_accept' === $method ) {
+			Quote_Request::queue_accept( $activity, self::$user_id, self::$post_id );
+		} else {
+			Quote_Request::queue_reject( $activity, self::$user_id );
+		}
+
+		$outbox = get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				'author'      => self::$user_id,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'   => '_activitypub_activity_type',
+						'value' => $type,
+					),
+				),
+			)
+		);
+		$this->assertCount( 1, $outbox );
+
+		$response = json_decode( $outbox[0]->post_content, true );
+		$this->assertSame( array( $activity['actor'] ), $response['to'] );
+		foreach ( array( 'cc', 'bto', 'bcc', 'audience', 'inReplyTo' ) as $property ) {
+			$this->assertArrayNotHasKey( $property, $response, \sprintf( 'The %s must not carry a %s.', $type, $property ) );
+			$this->assertArrayNotHasKey( $property, $response['object'], \sprintf( 'The answered activity must not carry a %s.', $property ) );
+		}
+		$this->assertFalse( is_activity_public( $response ), 'A response is never public.' );
+		$this->assertSame( $activity['id'], $response['object']['id'] );
+	}
+
+	/**
+	 * Every responder of the handler.
+	 *
+	 * @return array[]
+	 */
+	public function response_methods() {
+		return array(
+			'accept' => array( 'queue_accept', 'Accept' ),
+			'reject' => array( 'queue_reject', 'Reject' ),
+		);
 	}
 }

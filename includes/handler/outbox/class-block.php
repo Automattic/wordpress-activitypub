@@ -10,7 +10,7 @@ namespace Activitypub\Handler\Outbox;
 use Activitypub\Moderation;
 
 use function Activitypub\add_to_outbox;
-use function Activitypub\object_to_uri;
+use function Activitypub\object_to_id;
 
 /**
  * Handle outgoing Block activities.
@@ -18,6 +18,8 @@ use function Activitypub\object_to_uri;
 class Block {
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_filter( 'activitypub_outbox_block', array( self::class, 'handle_block' ), 10, 2 );
@@ -37,7 +39,7 @@ class Block {
 	 * @return array|int|\WP_Error The original data if unhandled, outbox post ID on success, or WP_Error on failure.
 	 */
 	public static function handle_block( $data, $user_id = null ) {
-		$actor_uri = object_to_uri( $data['object'] ?? '' );
+		$actor_uri = object_to_id( $data['object'] ?? '' );
 
 		if ( empty( $actor_uri ) ) {
 			return $data;

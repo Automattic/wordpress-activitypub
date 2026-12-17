@@ -11,6 +11,10 @@ This file provides detailed testing patterns and examples. For basic test comman
 
 ## Test Organization
 
+### PHPStan Extension Tests
+
+Tests for the development-only PHPStan extension live in `tests/phpstan/tests/`, with a `class-test-` file matching the extension's source file. Helpers and fixtures live in `tests/phpstan/data/`. These tests use PHPStan's testing base class rather than WordPress's, and run independently of WordPress and Docker with `composer analyze:test`.
+
 ### PHP Test Structure
 
 ```
@@ -37,6 +41,7 @@ Every test file mirrors the source file it tests: same path below `tests/phpunit
 - Add new tests to the existing test file of the source file they cover. Tests for a REST route go into the test file of the controller that registers it.
 - Do not create test files that span several source files. If a test needs a new kind of file, document the pattern here first.
 - Shared setup belongs in `tests/phpunit/includes/`, not in a test file.
+- Snippet tests mirror `snippets/` below `tests/phpunit/tests/snippets/`. Load the opt-in snippet explicitly and remove its hooks in teardown.
 
 The pre-commit hook enforces this with `bin/precommit/check-test-file-location.js`. A few older test files predate the rule and are listed as exceptions there; do not add to that list.
 
@@ -137,6 +142,30 @@ $this->assertNotEmpty( $value );
 // Exception assertions.
 $this->expectException( Exception::class );
 $this->expectExceptionMessage( 'Error message' );
+```
+
+### HTML Assertions
+
+Since WordPress 7.2, `wp_kses()` runs on the HTML API. It sorts attributes, drops the slash of void elements (`<input />` becomes `<input>`), re-escapes character references and removes the text inside `<script>`. CI runs one job against WordPress trunk, so an exact string compare on kses output fails there while it passes locally.
+
+- Compare whole HTML with `assert_equal_html()` from the `Equal_Html` trait (`tests/phpunit/includes/trait-equal-html.php`). It compares the parsed trees and falls back to `assertSame()` before WordPress 6.9.
+- Check a fragment inside a larger output (a block render) with `WP_HTML_Tag_Processor`: find the tag with `next_tag()` and assert `get_attribute()`. Not `assertStringContainsString()` with several attributes.
+- Test what differs between versions as the property that matters, for example `assertStringNotContainsString( '<script', … )` instead of the text that is left.
+
+```php
+use Activitypub\Tests\Equal_Html;
+
+class Test_Example extends \WP_UnitTestCase {
+	use Equal_Html;
+
+	public function test_markup() {
+		$this->assert_equal_html( '<p><a href="https://example.org" rel="nofollow">Link</a></p>', $content );
+
+		$form = new \WP_HTML_Tag_Processor( $output );
+		$this->assertTrue( $form->next_tag( 'form' ) );
+		$this->assertSame( 'post', $form->get_attribute( 'method' ) );
+	}
+}
 ```
 
 ## Debugging Tests

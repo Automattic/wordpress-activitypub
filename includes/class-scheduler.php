@@ -74,6 +74,8 @@ class Scheduler {
 
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		self::register_schedulers();
@@ -105,6 +107,8 @@ class Scheduler {
 
 	/**
 	 * Register handlers.
+	 *
+	 * @return void
 	 */
 	public static function register_schedulers() {
 		Post::init();
@@ -148,6 +152,8 @@ class Scheduler {
 	 *
 	 * @param string   $hook     The cron event hook name.
 	 * @param callable $callback The callback to execute.
+	 *
+	 * @return void
 	 */
 	public static function register_async_batch_callback( $hook, $callback ) {
 		if ( \did_action( 'init' ) && ! \doing_action( 'init' ) ) {
@@ -167,6 +173,8 @@ class Scheduler {
 
 	/**
 	 * Schedule all ActivityPub schedules.
+	 *
+	 * @return void
 	 */
 	public static function register_schedules() {
 		foreach ( self::SCHEDULES as $hook => $recurrence ) {
@@ -240,6 +248,8 @@ class Scheduler {
 	 * Unschedule events for an outbox item.
 	 *
 	 * @param int $outbox_item_id The outbox item ID.
+	 *
+	 * @return void
 	 */
 	public static function unschedule_events_for_item( $outbox_item_id ) {
 		\delete_post_meta( $outbox_item_id, '_activitypub_outbox_offset' );
@@ -265,6 +275,8 @@ class Scheduler {
 
 	/**
 	 * Update remote Actors.
+	 *
+	 * @return void
 	 */
 	public static function update_remote_actors() {
 		$number = 5;
@@ -283,14 +295,15 @@ class Scheduler {
 
 		foreach ( $actors as $actor ) {
 			/*
-			 * Use Http::get_remote_object() directly here.
+			 * Use Proxy::get() directly here.
 			 * get_remote_metadata_by_actor() short-circuits to the locally
 			 * cached ap_actor CPT via Remote_Actors::fetch_by_uri() and never
 			 * makes an HTTP request when the actor is already cached, so the
 			 * upsert would just rewrite the same stale data and this refresh
 			 * would be a no-op. The Update handler documents the same trap.
 			 */
-			$meta = Http::get_remote_object( $actor->guid, false );
+			$actor_uri = unescape_guid( $actor->guid );
+			$meta      = Proxy::get( $actor_uri, array( 'cached' => false ) );
 
 			if ( empty( $meta ) || ! \is_array( $meta ) || \is_wp_error( $meta ) ) {
 				Remote_Actors::add_error( $actor->ID, 'Failed to fetch or parse metadata' );
@@ -303,8 +316,8 @@ class Scheduler {
 				 * Updating by the known post ID otherwise refreshes it without the
 				 * redundant get_by_uri() lookup upsert() would do.
 				 */
-				$fetched_id = isset( $meta['id'] ) && \is_string( $meta['id'] ) ? \esc_url_raw( $meta['id'] ) : '';
-				if ( $fetched_id !== $actor->guid ) {
+				$fetched_id = \esc_url_raw( (string) object_to_id( $meta ) );
+				if ( \esc_url_raw( $actor_uri ) !== $fetched_id ) {
 					/*
 					 * Bump only the modified date, directly, so the skipped actor
 					 * drops out of the outdated queue and is not re-fetched every
@@ -336,6 +349,8 @@ class Scheduler {
 
 	/**
 	 * Cleanup remote Actors.
+	 *
+	 * @return void
 	 */
 	public static function cleanup_remote_actors() {
 		$number = 5;
@@ -353,7 +368,7 @@ class Scheduler {
 		$actors = Remote_Actors::get_faulty( $number );
 
 		foreach ( $actors as $actor ) {
-			$meta = get_remote_metadata_by_actor( $actor->guid, false );
+			$meta = get_remote_metadata_by_actor( unescape_guid( $actor->guid ), false );
 
 			if ( Tombstone::exists( $meta ) ) {
 				Remote_Actors::delete( $actor->ID );
@@ -381,6 +396,8 @@ class Scheduler {
 	 *
 	 * @param int $id     The ID of the outbox item.
 	 * @param int $offset The offset to add to the scheduled time. Default 3 seconds.
+	 *
+	 * @return void
 	 */
 	public static function schedule_outbox_activity_for_federation( $id, $offset = 3 ) {
 		$hook = 'activitypub_process_outbox';
@@ -397,6 +414,8 @@ class Scheduler {
 
 	/**
 	 * Reprocess the outbox.
+	 *
+	 * @return void
 	 */
 	public static function reprocess_outbox() {
 		$ids = \get_posts(
@@ -427,6 +446,8 @@ class Scheduler {
 
 	/**
 	 * Purge outbox items based on a schedule.
+	 *
+	 * @return void
 	 */
 	public static function purge_outbox() {
 		Outbox::purge( \get_option( 'activitypub_outbox_purge_days', ACTIVITYPUB_OUTBOX_PURGE_DAYS ) );
@@ -434,6 +455,8 @@ class Scheduler {
 
 	/**
 	 * Purge inbox items based on a schedule.
+	 *
+	 * @return void
 	 */
 	public static function purge_inbox() {
 		Inbox::purge( \get_option( 'activitypub_inbox_purge_days', ACTIVITYPUB_INBOX_PURGE_DAYS ) );
@@ -441,6 +464,8 @@ class Scheduler {
 
 	/**
 	 * Purge remote posts based on a schedule.
+	 *
+	 * @return void
 	 */
 	public static function purge_ap_posts() {
 		Remote_Posts::purge( \get_option( 'activitypub_ap_post_purge_days', ACTIVITYPUB_AP_POST_PURGE_DAYS ) );
@@ -453,6 +478,8 @@ class Scheduler {
 	 * drain across multiple daily runs.
 	 *
 	 * @since 8.3.0
+	 *
+	 * @return void
 	 */
 	public static function purge_tombstones() {
 		Tombstone::purge();
@@ -464,6 +491,8 @@ class Scheduler {
 	 * Retrieves all collected user IDs for an activity and processes them together.
 	 *
 	 * @param string $activity_id The activity ID.
+	 *
+	 * @return void
 	 */
 	public static function process_inbox_activity( $activity_id ) {
 		// Deduplicate if multiple inbox items were created due to race condition.
@@ -478,6 +507,29 @@ class Scheduler {
 		$type     = camel_to_snake_case( $activity->get_type() );
 		$context  = Inbox::CONTEXT_INBOX;
 		$user_ids = Inbox::get_recipients( $inbox_item->ID );
+
+		/*
+		 * A block can be added after the activity was stored, so the block decision is made again.
+		 * The disallowed list is not, it reads the sender's address, which a cron run does not have.
+		 */
+		if ( Moderation::activity_is_blocked_site_wide( $activity ) || Moderation::activity_is_blocked_by_content_owner( $activity ) ) {
+			return;
+		}
+
+		$allowed = \array_values(
+			\array_filter(
+				$user_ids,
+				static function ( $user_id ) use ( $activity ) {
+					return ! Moderation::activity_is_blocked_for_user( $activity, $user_id );
+				}
+			)
+		);
+
+		// Only stop when blocks removed every recipient; an item stored without recipients is handled as before.
+		if ( $user_ids && ! $allowed ) {
+			return;
+		}
+		$user_ids = $allowed;
 
 		/**
 		 * Fires after any ActivityPub Inbox activity has been handled, regardless of activity type.
@@ -510,6 +562,8 @@ class Scheduler {
 	 *
 	 * @param int $old_value The old value.
 	 * @param int $value     The new value.
+	 *
+	 * @return void
 	 */
 	public static function update_outbox_purge_schedule( $old_value, $value ) {
 		if ( 0 === (int) $value ) {
@@ -524,6 +578,8 @@ class Scheduler {
 	 *
 	 * @param int $old_value The old value.
 	 * @param int $value     The new value.
+	 *
+	 * @return void
 	 */
 	public static function update_inbox_purge_schedule( $old_value, $value ) {
 		if ( 0 === (int) $value ) {
@@ -538,6 +594,8 @@ class Scheduler {
 	 *
 	 * @param int $old_value The old value.
 	 * @param int $value     The new value.
+	 *
+	 * @return void
 	 */
 	public static function update_ap_post_purge_schedule( $old_value, $value ) {
 		if ( 0 === (int) $value ) {
@@ -554,12 +612,27 @@ class Scheduler {
 	 * Beyond that it's a helper to run a callback asynchronously with locking to prevent simultaneous processing.
 	 *
 	 * @params mixed ...$args Optional. Parameters that get passed to the callback.
+	 *
+	 * @return void
 	 */
 	public static function async_batch() {
-		$args     = \func_get_args(); // phpcs:ignore PHPCompatibility.FunctionUse.ArgumentFunctionsReportCurrentValue
-		$callback = self::$batch_callbacks[ \current_action() ] ?? $args[0] ?? null;
-		if ( ! \is_callable( $callback ) ) {
-			\_doing_it_wrong( __METHOD__, 'There must be a valid callback associated with the current action.', '5.2.0' );
+		$args = \func_get_args(); // phpcs:ignore PHPCompatibility.FunctionUse.ArgumentFunctionsReportCurrentValue
+		$hook = \current_action();
+
+		if ( isset( self::$batch_callbacks[ $hook ] ) ) {
+			$callback = self::$batch_callbacks[ $hook ];
+		} else {
+			/*
+			 * Events from versions before 5.9.0 run on `activitypub_async_batch` and name their
+			 * callback in the first argument. Only a registered callback runs, and from then on
+			 * on its own hook.
+			 */
+			$callback = \array_shift( $args );
+			$hook     = \array_search( $callback, self::$batch_callbacks, true );
+		}
+
+		if ( false === $hook || ! \is_callable( $callback ) ) {
+			\_doing_it_wrong( __METHOD__, 'There must be a registered callback associated with the current action.', '5.2.0' );
 			return;
 		}
 
@@ -567,22 +640,19 @@ class Scheduler {
 
 		// Bail if the existing lock is still valid.
 		if ( self::is_locked( $key ) ) {
-			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, \current_action(), $args );
+			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, $hook, $args );
 			return;
 		}
 
 		self::lock( $key );
 
-		if ( \is_callable( $args[0] ?? null ) ) {
-			$callback = \array_shift( $args ); // Remove $callback from arguments.
-		}
 		$next = \call_user_func_array( $callback, $args );
 
 		self::unlock( $key );
 
 		if ( ! empty( $next ) ) {
 			// Schedule the next run, adding the result to the arguments.
-			\wp_schedule_single_event( \time() + self::get_retry_delay( \current_action() ), \current_action(), \array_values( $next ) );
+			\wp_schedule_single_event( \time() + self::get_retry_delay( $hook ), $hook, \array_values( $next ) );
 		}
 	}
 
@@ -602,6 +672,8 @@ class Scheduler {
 	 * Unschedule all pending delivery batches for an outbox item.
 	 *
 	 * @param int $outbox_item_id The outbox item ID.
+	 *
+	 * @return void
 	 */
 	private static function unschedule_outbox_delivery_batches( $outbox_item_id ) {
 		foreach ( self::get_scheduled_outbox_delivery_batches( $outbox_item_id ) as $event ) {
@@ -672,6 +744,8 @@ class Scheduler {
 	 * Unlocks processing for the async batch callback.
 	 *
 	 * @param string $key Serialized callback name.
+	 *
+	 * @return void
 	 */
 	public static function unlock( $key ) {
 		\delete_option( 'activitypub_async_batch_' . $key );
@@ -707,6 +781,8 @@ class Scheduler {
 	 * @param Activity $activity           The activity object.
 	 * @param int      $actor_id           The actor ID.
 	 * @param int      $content_visibility The content visibility.
+	 *
+	 * @return void
 	 */
 	public static function schedule_announce_activity( $outbox_activity_id, $activity, $actor_id, $content_visibility ) {
 		// Only if we're in both Blog and User modes.
@@ -742,7 +818,7 @@ class Scheduler {
 		$announce->set_type( 'Announce' );
 		$announce->set_actor( Actors::get_by_id( Actors::BLOG_USER_ID )->get_id() );
 		$announce->set_object( $activity );
-		$announce->add_cc( object_to_uri( $activity->get_actor() ) );
+		$announce->add_cc( object_to_id( $activity->get_actor() ) );
 
 		$outbox_activity_id = Outbox::add( $announce, Actors::BLOG_USER_ID );
 

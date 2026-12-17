@@ -17,10 +17,10 @@ use function Activitypub\user_can_activitypub;
 class Settings {
 	/**
 	 * Initialize the class, registering WordPress hooks,
+	 *
+	 * @return void
 	 */
 	public static function init() {
-		\add_action( 'admin_menu', array( self::class, 'add_settings_page' ) );
-
 		\add_action( 'load-settings_page_activitypub', array( self::class, 'handle_welcome_query_arg' ) );
 		\add_action( 'load-settings_page_activitypub', array( self::class, 'handle_switch_object_type' ) );
 		\add_action( 'load-settings_page_activitypub', array( self::class, 'set_page_title' ) );
@@ -30,6 +30,8 @@ class Settings {
 	 * Set the page title to the tab that is being viewed.
 	 *
 	 * Runs on `load-settings_page_activitypub`, before core prints the `<title>` tag.
+	 *
+	 * @return void
 	 */
 	public static function set_page_title() {
 		$active_tab = \wp_filter_object_list( self::get_settings_tabs(), array( 'active' => true ) );
@@ -129,6 +131,8 @@ class Settings {
 
 	/**
 	 * Load settings page.
+	 *
+	 * @return void
 	 */
 	public static function settings_page() {
 		$settings_tabs = self::get_settings_tabs();
@@ -143,9 +147,13 @@ class Settings {
 				\update_option( 'activitypub_checklist_settings_visited', '1' );
 				break;
 			default:
-				if ( isset( $_GET['help-tab'] ) && 'getting-started' === $_GET['help-tab'] ) { // phpcs:ignore WordPress.Security.NonceVerification
+				if ( ! \wp_verify_nonce( \sanitize_text_field( \wp_unslash( $_GET['_wpnonce'] ?? '' ) ), 'activitypub_help_tab' ) ) {
+					break;
+				}
+
+				if ( isset( $_GET['help-tab'] ) && 'getting-started' === $_GET['help-tab'] ) {
 					\update_option( 'activitypub_checklist_fediverse_intro_visited', '1' );
-				} elseif ( isset( $_GET['help-tab'] ) && 'editor-blocks' === $_GET['help-tab'] ) { // phpcs:ignore WordPress.Security.NonceVerification
+				} elseif ( isset( $_GET['help-tab'] ) && 'editor-blocks' === $_GET['help-tab'] ) {
 					\update_option( 'activitypub_checklist_blocks_visited', '1' );
 				}
 				break;
@@ -167,6 +175,8 @@ class Settings {
 
 	/**
 	 * Adds the ActivityPub settings to the Help tab.
+	 *
+	 * @return void
 	 */
 	public static function add_settings_help_tab() {
 		// Getting Started / Introduction to the Fediverse.
@@ -276,6 +286,8 @@ class Settings {
 
 	/**
 	 * Adds the ActivityPub help tab to the users page.
+	 *
+	 * @return void
 	 */
 	public static function add_following_help_tab() {
 		\get_current_screen()->add_help_tab(
@@ -297,6 +309,8 @@ class Settings {
 
 	/**
 	 * Adds the ActivityPub help tab to the users page.
+	 *
+	 * @return void
 	 */
 	public static function add_users_help_tab() {
 		\get_current_screen()->add_help_tab(
@@ -312,11 +326,14 @@ class Settings {
 
 	/**
 	 * Handle 'welcome' query arg.
+	 *
+	 * @return void
 	 */
 	public static function handle_welcome_query_arg() {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		if ( isset( $_GET['welcome'] ) ) {
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			\check_admin_referer( 'activitypub_welcome' );
+
 			$welcome_checked = empty( \sanitize_text_field( \wp_unslash( $_GET['welcome'] ) ) ) ? 0 : 1;
 			\update_user_meta( \get_current_user_id(), 'activitypub_show_welcome_tab', $welcome_checked );
 			\wp_safe_redirect( \admin_url( 'options-general.php?page=activitypub&tab=settings' ) );
@@ -328,6 +345,8 @@ class Settings {
 	 * Handle switching from legacy template mode to automatic object type.
 	 *
 	 * @since 8.0.0
+	 *
+	 * @return void
 	 */
 	public static function handle_switch_object_type() {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
@@ -349,6 +368,8 @@ class Settings {
 
 	/**
 	 * Returns an array of recommended plugins for ActivityPub.
+	 *
+	 * @return array The recommended plugins.
 	 */
 	public static function get_recommended_plugins() {
 		$plugins = array();
@@ -430,6 +451,8 @@ class Settings {
 
 	/**
 	 * Render recommended plugins as a beautiful, rich showcase for the help tab.
+	 *
+	 * @return string|false The rendered list, or false when output buffering is off.
 	 */
 	public static function render_recommended_plugins_list() {
 		$plugins = self::get_recommended_plugins();

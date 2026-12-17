@@ -10,6 +10,10 @@ namespace Activitypub\Collection;
 use Activitypub\Activity\Activity;
 
 use function Activitypub\add_to_outbox;
+use function Activitypub\get_stored_id_forms;
+use function Activitypub\is_ap_actor;
+use function Activitypub\is_same_host;
+use function Activitypub\unescape_guid;
 
 /**
  * ActivityPub Following Collection.
@@ -65,7 +69,8 @@ class Following {
 	public static function follow( $post, $user_id ) {
 		$post = \get_post( $post );
 
-		if ( ! $post ) {
+		// Only a cached remote actor can be followed, not any other row.
+		if ( ! is_ap_actor( $post ) ) {
 			return new \WP_Error( 'activitypub_remote_actor_not_found', 'Remote actor not found' );
 		}
 
@@ -85,8 +90,10 @@ class Following {
 					'order'          => 'DESC',
 					'meta_query'     => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 						array(
-							'key'   => '_activitypub_object_id',
-							'value' => $post->guid,
+							'key'     => '_activitypub_object_id',
+							'value'   => get_stored_id_forms( unescape_guid( $post->guid ) ),
+							'compare' => 'IN',
+							'type'    => 'BINARY',
 						),
 						array(
 							'key'   => '_activitypub_activity_type',
@@ -114,8 +121,9 @@ class Following {
 		$follow = new Activity();
 		$follow->set_type( 'Follow' );
 		$follow->set_actor( $actor->get_id() );
-		$follow->set_object( $post->guid );
-		$follow->set_to( array( $post->guid ) );
+		$actor_uri = unescape_guid( $post->guid );
+		$follow->set_object( $actor_uri );
+		$follow->set_to( array( $actor_uri ) );
 
 		$result = add_to_outbox( $follow, null, $user_id, ACTIVITYPUB_CONTENT_VISIBILITY_PRIVATE );
 
@@ -137,7 +145,8 @@ class Following {
 	public static function accept( $post, $user_id ) {
 		$post = \get_post( $post );
 
-		if ( ! $post ) {
+		// Only a cached remote actor can be followed, not any other row.
+		if ( ! is_ap_actor( $post ) ) {
 			return new \WP_Error( 'activitypub_remote_actor_not_found', 'Remote actor not found' );
 		}
 
@@ -164,7 +173,8 @@ class Following {
 	public static function reject( $post, $user_id ) {
 		$post = \get_post( $post );
 
-		if ( ! $post ) {
+		// Only a cached remote actor can be followed, not any other row.
+		if ( ! is_ap_actor( $post ) ) {
 			return new \WP_Error( 'activitypub_remote_actor_not_found', 'Remote actor not found' );
 		}
 
@@ -189,7 +199,7 @@ class Following {
 	public static function unfollow( $post, $user_id ) {
 		$post = \get_post( $post );
 
-		if ( ! $post ) {
+		if ( ! is_ap_actor( $post ) ) {
 			return new \WP_Error( 'activitypub_remote_actor_not_found', \__( 'Remote actor not found', 'activitypub' ) );
 		}
 
@@ -214,8 +224,10 @@ class Following {
 				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 				'meta_query'     => array(
 					array(
-						'key'   => '_activitypub_object_id',
-						'value' => $post->guid,
+						'key'     => '_activitypub_object_id',
+						'value'   => get_stored_id_forms( unescape_guid( $post->guid ) ),
+						'compare' => 'IN',
+						'type'    => 'BINARY',
 					),
 					array(
 						'key'   => '_activitypub_activity_type',
@@ -400,14 +412,14 @@ class Following {
 	/**
 	 * Get partial followers collection for a specific instance.
 	 *
-	 * Returns only followers whose ID shares the specified URI authority.
+	 * Returns only followers whose inbox is on the host of the specified URI authority.
 	 * Used for FEP-8fcf synchronization.
 	 *
 	 * @param int    $user_id   The user ID whose followers to get.
 	 * @param string $authority The URI authority (scheme + host) to filter by.
 	 * @param string $state     The following state to filter by (accepted or pending). Default is accepted.
 	 *
-	 * @return array Array of follower URLs.
+	 * @return \WP_Post[] Array of WP_Post objects.
 	 */
 	public static function get_by_authority( $user_id, $authority, $state = self::FOLLOWING_META_KEY ) {
 		$posts = new \WP_Query(
@@ -432,7 +444,15 @@ class Following {
 			)
 		);
 
-		return $posts->posts ?? array();
+		// Only actors whose inbox is on the host of the authority are kept.
+		return \array_values(
+			\array_filter(
+				$posts->posts ?? array(),
+				static function ( $post ) use ( $authority ) {
+					return is_same_host( $authority, \get_post_meta( $post->ID, '_activitypub_inbox', true ) );
+				}
+			)
+		);
 	}
 
 	/**
@@ -536,6 +556,8 @@ class Following {
 	 * @param string $value   The blocked actor URI or domain/keyword.
 	 * @param string $type    The block type (actor, domain, keyword).
 	 * @param int    $user_id The user ID.
+	 *
+	 * @return void
 	 */
 	public static function remove_blocked_actors( $value, $type, $user_id ) {
 		if ( 'actor' !== $type ) {

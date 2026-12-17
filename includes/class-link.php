@@ -14,6 +14,8 @@ class Link {
 
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_filter( 'activitypub_extra_field_content', array( self::class, 'the_content' ) );
@@ -34,6 +36,15 @@ class Link {
 
 		if ( ! empty( $activity['content'] ) ) {
 			$activity['content'] = self::the_content( $activity['content'] );
+		}
+
+		// The maps hold the same text in other languages, so they get the same links.
+		if ( ! empty( $activity['summaryMap'] ) && \is_array( $activity['summaryMap'] ) && is_actor( $activity ) ) {
+			$activity['summaryMap'] = \array_map( array( self::class, 'the_content' ), $activity['summaryMap'] );
+		}
+
+		if ( ! empty( $activity['contentMap'] ) && \is_array( $activity['contentMap'] ) ) {
+			$activity['contentMap'] = \array_map( array( self::class, 'the_content' ), $activity['contentMap'] );
 		}
 
 		return $activity;

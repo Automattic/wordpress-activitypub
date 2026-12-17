@@ -8,6 +8,7 @@
 namespace Activitypub\Tests\Rest;
 
 use Activitypub\Collection\Actors;
+use Activitypub\Moderation;
 use Activitypub\Rest\Server;
 use Activitypub\Signature;
 
@@ -39,6 +40,7 @@ class Test_Server extends \WP_Test_REST_TestCase {
 		$this->assertEquals( 10, \has_filter( 'rest_post_dispatch', array( Server::class, 'add_cors_headers' ) ) );
 		$this->assertEquals( 10, \has_filter( 'rest_allowed_cors_headers', array( Server::class, 'allow_cors_headers' ) ) );
 		$this->assertEquals( 10, \has_filter( 'rest_pre_dispatch', array( Server::class, 'maybe_add_actor_from_signature' ) ) );
+		$this->assertEquals( 5, \has_filter( 'rest_pre_dispatch', array( Server::class, 'reject_blocked_sender' ) ) );
 		$this->assertEquals( 1, \has_filter( 'rest_pre_dispatch', array( Server::class, 'normalize_route' ) ), 'The route has to be normalized before any other callback reads it.' );
 	}
 
@@ -100,6 +102,7 @@ class Test_Server extends \WP_Test_REST_TestCase {
 		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
 		$request->set_header( 'content-type', 'application/activity+json' );
 		$request->set_header( 'signature-input', 'sig1=("@method" "@target-uri");keyid="https://remote.example.com/users/curator#main-key";created=1700000000' );
+		$request->set_header( 'signature', 'sig1=:AAAA:' );
 		$request->set_body( \wp_json_encode( array( 'type' => 'FeatureRequest' ) ) );
 
 		Server::maybe_add_actor_from_signature( null, new \WP_REST_Server(), $request );
@@ -203,7 +206,7 @@ class Test_Server extends \WP_Test_REST_TestCase {
 
 		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
 		$request->set_header( 'content-type', 'application/activity+json' );
-		$request->set_header( 'signature', 'keyId="https://victim.example/users/victim#main-key",signature="abc"' );
+		$request->set_header( 'signature', 'sig1=:AAAA:, keyId="https://victim.example/users/victim#main-key",signature="abc"' );
 		$request->set_header( 'signature-input', 'sig1=("@method");keyid="https://attacker.example/users/attacker#main-key";created=1700000000' );
 		$request->set_body( \wp_json_encode( array( 'type' => 'FeatureRequest' ) ) );
 
@@ -224,6 +227,7 @@ class Test_Server extends \WP_Test_REST_TestCase {
 		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
 		$request->set_header( 'content-type', 'application/activity+json' );
 		$request->set_header( 'signature-input', 'sig1=("@method");keyid="https://victim.example/users/victim#main-key", sig2=("@method");keyid="https://attacker.example/users/attacker#main-key";created=1700000000' );
+		$request->set_header( 'signature', 'sig1=:AAAA:, sig2=:BBBB:' );
 		$request->set_body( \wp_json_encode( array( 'type' => 'FeatureRequest' ) ) );
 
 		Server::maybe_add_actor_from_signature( null, new \WP_REST_Server(), $request );
@@ -494,6 +498,112 @@ class Test_Server extends \WP_Test_REST_TestCase {
 		$this->assertEquals( 500, $data['status'] );
 		$this->assertArrayHasKey( 'metadata', $data );
 		$this->assertEquals( 500, $result->get_status() );
+	}
+
+	/**
+	 * An error with a problem type in its data is sent with that type and title, as problem details.
+	 *
+	 * @covers ::filter_output
+	 */
+	public function test_filter_output_problem_type() {
+		$wp_error = new \WP_Error(
+			'test_error',
+			'Test error message',
+			array(
+				'status' => 400,
+				'type'   => 'https://w3id.org/fep/c180#principal-actor-mismatch',
+				'title'  => 'Principal-actor mismatch',
+			)
+		);
+		$request  = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+
+		$result = Server::filter_output( new \WP_REST_Response( $wp_error, 400 ), new \WP_REST_Server(), $request );
+
+		$data = $result->get_data();
+		$this->assertSame( 'https://w3id.org/fep/c180#principal-actor-mismatch', $data['type'] );
+		$this->assertSame( 'Principal-actor mismatch', $data['title'] );
+		$this->assertSame( 'test_error', $data['metadata']['code'], 'The error code stays in the metadata.' );
+		$this->assertStringStartsWith( 'application/problem+json', $result->get_headers()['Content-Type'] );
+	}
+
+	/**
+	 * A problem type that is not a string falls back to about:blank.
+	 *
+	 * @covers ::filter_output
+	 */
+	public function test_filter_output_invalid_problem_type() {
+		$wp_error = new \WP_Error( 'test_error', 'Test error message', array( 'type' => array( 'Note' ) ) );
+		$request  = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+
+		$result = Server::filter_output( new \WP_REST_Response( $wp_error, 400 ), new \WP_REST_Server(), $request );
+
+		$this->assertSame( 'about:blank', $result->get_data()['type'] );
+		$this->assertSame( 'test_error', $result->get_data()['title'] );
+	}
+
+	/**
+	 * Error data that is an object is sent as about:blank and kept in the metadata.
+	 *
+	 * @covers ::filter_output
+	 */
+	public function test_filter_output_object_error_data() {
+		$error_data = (object) array( 'type' => 'https://w3id.org/fep/c180#unsupported-type' );
+		$wp_error   = new \WP_Error( 'test_error', 'Test error message', $error_data );
+		$request    = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+
+		$result = Server::filter_output( new \WP_REST_Response( $wp_error, 500 ), new \WP_REST_Server(), $request );
+
+		$this->assertSame( 'about:blank', $result->get_data()['type'] );
+		$this->assertSame( 'test_error', $result->get_data()['title'] );
+		$this->assertSame( $error_data, $result->get_data()['metadata']['data'] );
+	}
+
+	/**
+	 * Error data for test_filter_output_problem_title.
+	 *
+	 * @return array[] Error data, expected type and expected title.
+	 */
+	public function data_problem_titles() {
+		return array(
+			'title that is not a string' => array(
+				array(
+					'type'  => 'https://w3id.org/fep/c180#unsupported-type',
+					'title' => array( 'Note' ),
+				),
+				'https://w3id.org/fep/c180#unsupported-type',
+				'test_error',
+			),
+			'title without a type'       => array(
+				array( 'title' => 'Unsupported type' ),
+				'about:blank',
+				'test_error',
+			),
+			'type without a title'       => array(
+				array( 'type' => 'https://w3id.org/fep/c180#unsupported-type' ),
+				'https://w3id.org/fep/c180#unsupported-type',
+				'test_error',
+			),
+		);
+	}
+
+	/**
+	 * The title of the error data is used only as a string and only with a problem type.
+	 *
+	 * @dataProvider data_problem_titles
+	 * @covers ::filter_output
+	 *
+	 * @param array  $error_data     The error data.
+	 * @param string $expected_type  The expected problem type.
+	 * @param string $expected_title The expected title.
+	 */
+	public function test_filter_output_problem_title( $error_data, $expected_type, $expected_title ) {
+		$wp_error = new \WP_Error( 'test_error', 'Test error message', $error_data );
+		$request  = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+
+		$result = Server::filter_output( new \WP_REST_Response( $wp_error, 400 ), new \WP_REST_Server(), $request );
+
+		$this->assertSame( $expected_type, $result->get_data()['type'] );
+		$this->assertSame( $expected_title, $result->get_data()['title'] );
 	}
 
 	/**
@@ -826,6 +936,43 @@ class Test_Server extends \WP_Test_REST_TestCase {
 	}
 
 	/**
+	 * WordPress matches a registered route as a pattern. Every spelling it dispatches to an ActivityPub
+	 * handler is normalized to the registered one, so each route check reads the same route.
+	 *
+	 * @covers ::normalize_route
+	 *
+	 * @dataProvider route_spellings
+	 *
+	 * @param string $route The route as requested.
+	 */
+	public function test_normalize_route_follows_the_route_matching_of_core( $route ) {
+		Server::init();
+
+		$request  = new \WP_REST_Request( 'GET', $route );
+		$response = \rest_get_server()->dispatch( $request );
+
+		$this->assertSame( '/' . ACTIVITYPUB_REST_NAMESPACE . '/application', $response->get_matched_route(), 'The spelling is dispatched to the handler.' );
+		$this->assertSame( '/' . ACTIVITYPUB_REST_NAMESPACE . '/application', $request->get_route(), 'The route is the registered one.' );
+	}
+
+	/**
+	 * Spellings of a route that WordPress dispatches to the same handler.
+	 *
+	 * @return array[]
+	 */
+	public function route_spellings() {
+		return array(
+			'as registered'             => array( '/' . ACTIVITYPUB_REST_NAMESPACE . '/application' ),
+			'upper case'                => array( '/' . \strtoupper( ACTIVITYPUB_REST_NAMESPACE ) . '/Application' ),
+			'other character for a dot' => array( '/' . \str_replace( '.', 'x', ACTIVITYPUB_REST_NAMESPACE ) . '/application' ),
+			'path separator for a dot'  => array( '/' . \str_replace( '.', '/', ACTIVITYPUB_REST_NAMESPACE ) . '/application' ),
+			'both, in a different case' => array( '/' . \strtoupper( \str_replace( '.', 'x', ACTIVITYPUB_REST_NAMESPACE ) ) . '/application' ),
+			'closing line break'        => array( '/' . ACTIVITYPUB_REST_NAMESPACE . "/application\n" ),
+			'two closing line breaks'   => array( '/' . ACTIVITYPUB_REST_NAMESPACE . "/application\n\n" ),
+		);
+	}
+
+	/**
 	 * Routes outside the ActivityPub namespace belong to other endpoints, which may well treat their
 	 * own path segments as case-sensitive, so they are left exactly as they arrived.
 	 *
@@ -975,6 +1122,7 @@ class Test_Server extends \WP_Test_REST_TestCase {
 		$keys              = Actors::get_keypair( 1 );
 		$mock_remote_actor = function () use ( $keys ) {
 			return array(
+				'id'        => 'https://example.org/author/admin',
 				'name'      => 'Admin',
 				'url'       => 'https://example.org/author/admin',
 				'publicKey' => array(
@@ -987,6 +1135,7 @@ class Test_Server extends \WP_Test_REST_TestCase {
 		\add_filter( 'activitypub_pre_http_get_remote_object', $mock_remote_actor );
 
 		$route = '/' . \strtoupper( ACTIVITYPUB_REST_NAMESPACE ) . '/Inbox';
+		$host  = \wp_parse_url( \home_url(), \PHP_URL_HOST );
 		$args  = \apply_filters(
 			'http_request_args',
 			array(
@@ -998,10 +1147,10 @@ class Test_Server extends \WP_Test_REST_TestCase {
 				'headers'     => array(
 					'Content-Type' => 'application/activity+json',
 					'Date'         => \gmdate( 'D, d M Y H:i:s T' ),
-					'Host'         => 'example.org',
+					'Host'         => $host,
 				),
 			),
-			'https://example.org/wp-json' . $route
+			'https://' . $host . '/wp-json' . $route
 		);
 
 		$request = new \WP_REST_Request( 'POST', $route );
@@ -1015,5 +1164,173 @@ class Test_Server extends \WP_Test_REST_TestCase {
 		$this->assertWPError( Signature::verify_http_signature( $request ), 'Once the route is normalized, the rebuilt request-target no longer matches what was signed.' );
 
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $mock_remote_actor );
+	}
+
+	/**
+	 * A site-wide blocked sender is stopped before its signature is verified, except to retract.
+	 *
+	 * @dataProvider data_blocked_senders
+	 * @covers ::reject_blocked_sender
+	 *
+	 * @param string   $type   The activity type.
+	 * @param string   $host   The host of the signing key.
+	 * @param int|null $status The expected error status, or null when the request goes on.
+	 */
+	public function test_reject_blocked_sender( $type, $host, $status ) {
+		\update_option( Moderation::OPTION_KEYS[ Moderation::TYPE_DOMAIN ], array( 'blocked.example' ) );
+
+		$request = $this->build_signed_inbox_request(
+			array(
+				'type'   => $type,
+				'actor'  => 'https://' . $host . '/users/test',
+				'object' => 'https://' . $host . '/notes/1',
+			),
+			'https://' . $host . '/users/test#main-key'
+		);
+		$result  = Server::reject_blocked_sender( null, new \WP_REST_Server(), $request );
+
+		\delete_option( Moderation::OPTION_KEYS[ Moderation::TYPE_DOMAIN ] );
+
+		if ( null === $status ) {
+			$this->assertNull( $result );
+		} else {
+			$this->assertEquals( Server::accepted_response(), $result, 'A blocked delivery gets the answer of an accepted one.' );
+			$this->assertSame( $status, $result->get_status() );
+		}
+	}
+
+	/**
+	 * A blocked sender's other requests are refused.
+	 *
+	 * @covers ::reject_blocked_sender
+	 */
+	public function test_reject_blocked_sender_get() {
+		\update_option( Moderation::OPTION_KEYS[ Moderation::TYPE_DOMAIN ], array( 'blocked.example' ) );
+
+		$request = new \WP_REST_Request( 'GET', '/' . ACTIVITYPUB_REST_NAMESPACE . '/actors/1/outbox' );
+		$request->set_header( 'signature', 'keyId="https://blocked.example/users/test#main-key",headers="(request-target)",signature="x"' );
+		$result = Server::reject_blocked_sender( null, new \WP_REST_Server(), $request );
+
+		\delete_option( Moderation::OPTION_KEYS[ Moderation::TYPE_DOMAIN ] );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 403, $result->get_error_data()['status'] );
+	}
+
+	/**
+	 * A blocked sender is refused even when the request names other keys too.
+	 *
+	 * The verifier accepts whichever label validates, so the sender is blocked when any of the
+	 * keys it would try is.
+	 *
+	 * @covers ::reject_blocked_sender
+	 */
+	public function test_reject_blocked_sender_among_several_keys() {
+		\update_option( Moderation::OPTION_KEYS[ Moderation::TYPE_DOMAIN ], array( 'blocked.example' ) );
+
+		$request = new \WP_REST_Request( 'GET', '/' . ACTIVITYPUB_REST_NAMESPACE . '/actors/1/outbox' );
+		$request->set_header( 'signature-input', 'sig1=("@method" "@target-uri");keyid="https://blocked.example/users/test#main-key";created=1700000000, sig2=("@method" "@target-uri");keyid="https://other.example/users/test#main-key";created=1700000000' );
+		$request->set_header( 'signature', 'sig1=:AAAA:, sig2=:BBBB:' );
+		$result = Server::reject_blocked_sender( null, new \WP_REST_Server(), $request );
+
+		\delete_option( Moderation::OPTION_KEYS[ Moderation::TYPE_DOMAIN ] );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 403, $result->get_error_data()['status'] );
+	}
+
+	/**
+	 * A delivery from a blocked actor is stopped early, whatever keys it names.
+	 *
+	 * @covers ::reject_blocked_sender
+	 */
+	public function test_reject_blocked_actor_with_other_keys() {
+		\update_option( Moderation::OPTION_KEYS[ Moderation::TYPE_DOMAIN ], array( 'blocked.example' ) );
+
+		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+		$request->set_header( 'content-type', 'application/activity+json' );
+		$request->set_header( 'signature-input', 'sig1=("@method");keyid="https://one.example/users/test#main-key", sig2=("@method");keyid="https://two.example/users/test#main-key"' );
+		$request->set_header( 'signature', 'sig1=:AAAA:, sig2=:BBBB:' );
+		$request->set_body(
+			\wp_json_encode(
+				array(
+					'type'  => 'Create',
+					'actor' => 'https://blocked.example/users/test',
+				)
+			)
+		);
+		$result = Server::reject_blocked_sender( null, new \WP_REST_Server(), $request );
+
+		\delete_option( Moderation::OPTION_KEYS[ Moderation::TYPE_DOMAIN ] );
+
+		$this->assertEquals( Server::accepted_response(), $result );
+	}
+
+	/**
+	 * Inbox deliveries are answered with an empty 202.
+	 *
+	 * @covers ::accepted_response
+	 */
+	public function test_accepted_response() {
+		$response = Server::accepted_response();
+
+		$this->assertSame( 202, $response->get_status() );
+		$this->assertNull( $response->get_data() );
+	}
+
+	/**
+	 * Activity types and signing hosts for test_reject_blocked_sender.
+	 *
+	 * @return array[] Activity type, key host and expected status.
+	 */
+	public function data_blocked_senders() {
+		return array(
+			'create from a blocked domain' => array( 'Create', 'blocked.example', 202 ),
+			'like from a blocked domain'   => array( 'Like', 'blocked.example', 202 ),
+			'delete from a blocked domain' => array( 'Delete', 'blocked.example', null ),
+			'undo from a blocked domain'   => array( 'Undo', 'blocked.example', null ),
+			'reject from a blocked domain' => array( 'Reject', 'blocked.example', null ),
+			'create from another domain'   => array( 'Create', 'remote.example', null ),
+		);
+	}
+
+	/**
+	 * A blocked sender's delivery is answered without contacting its server.
+	 *
+	 * @covers ::reject_blocked_sender
+	 */
+	public function test_blocked_sender_is_not_fetched() {
+		Server::init();
+		\update_option( Moderation::OPTION_KEYS[ Moderation::TYPE_DOMAIN ], array( 'blocked.example' ) );
+
+		$fetches = 0;
+		$watch   = static function ( $pre, $url ) use ( &$fetches ) {
+			if ( false !== \strpos( (string) $url, 'blocked.example' ) ) {
+				++$fetches;
+			}
+			return $pre;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $watch, 10, 2 );
+
+		$request  = $this->build_signed_inbox_request(
+			array(
+				'id'     => 'https://blocked.example/activities/1',
+				'type'   => 'Create',
+				'actor'  => 'https://blocked.example/users/test',
+				'object' => array(
+					'id'      => 'https://blocked.example/notes/1',
+					'type'    => 'Note',
+					'content' => 'Hello',
+				),
+			),
+			'https://blocked.example/users/test#main-key'
+		);
+		$response = \rest_do_request( $request );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $watch, 10 );
+		\delete_option( Moderation::OPTION_KEYS[ Moderation::TYPE_DOMAIN ] );
+
+		$this->assertSame( 202, $response->get_status() );
+		$this->assertSame( 0, $fetches, 'Nothing may be fetched from a blocked domain.' );
 	}
 }

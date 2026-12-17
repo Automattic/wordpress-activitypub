@@ -10,9 +10,13 @@ namespace Activitypub\Tests\Handler;
 use Activitypub\Application;
 use Activitypub\Collection\Actors;
 use Activitypub\Collection\Followers;
+use Activitypub\Collection\Inbox;
 use Activitypub\Collection\Outbox;
 use Activitypub\Handler\Feature_Request;
 use Activitypub\Tests\ActivityPub_Outbox_TestCase;
+use Activitypub\Tests\Uri_Test_Cases;
+
+use function Activitypub\is_activity_public;
 
 /**
  * Test class for Feature Request Handler.
@@ -22,12 +26,54 @@ use Activitypub\Tests\ActivityPub_Outbox_TestCase;
  * @group activitypub
  */
 class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
+	use Uri_Test_Cases;
+
 	/**
 	 * Set up each test.
 	 */
 	public function set_up() {
 		parent::set_up();
 		Feature_Request::init();
+
+		// The featured collection of the sample request belongs to the requesting actor.
+		\add_filter( 'activitypub_pre_http_get_remote_object', array( self::class, 'mock_instrument' ), 10, 2 );
+	}
+
+	/**
+	 * Serve the featured collections used in these tests.
+	 *
+	 * @param mixed  $pre The pre-filtered value.
+	 * @param string $id  The requested ID.
+	 *
+	 * @return mixed The collection, or the pre-filtered value for other IDs.
+	 */
+	public static function mock_instrument( $pre, $id ) {
+		// An alias that resolves to the requesting actor's own collection.
+		if ( 'https://remote.example.com/users/curator/featured/alias' === $id ) {
+			return self::mock_instrument( $pre, 'https://remote.example.com/users/curator/featured/42' );
+		}
+
+		$owners = array(
+			'https://remote.example.com/users/curator/featured/42' => 'https://remote.example.com/users/curator',
+			'https://remote.example.com/users/other/featured/1'    => 'https://remote.example.com/users/other',
+			'https://remote.example.com/users/curator/featured/gone' => 410,
+			'https://remote.example.com/users/curator/featured/slow' => 0,
+		);
+
+		if ( ! \array_key_exists( $id, $owners ) ) {
+			return $pre;
+		}
+
+		if ( \is_int( $owners[ $id ] ) ) {
+			// A network error, like a timeout, carries no status.
+			return new \WP_Error( 'activitypub_http_error', 'Error', $owners[ $id ] ? array( 'status' => $owners[ $id ] ) : null );
+		}
+
+		return array(
+			'id'           => $id,
+			'type'         => 'FeaturedCollection',
+			'attributedTo' => $owners[ $id ],
+		);
 	}
 
 	/**
@@ -278,9 +324,10 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 
 		$pre = function () use ( $actor ) {
 			return array(
-				'id'    => $actor,
-				'type'  => 'Person',
-				'inbox' => str_replace( '/users/', '/inbox/', $actor ),
+				'id'                => $actor,
+				'type'              => 'Person',
+				'preferredUsername' => 'follower',
+				'inbox'             => str_replace( '/users/', '/inbox/', $actor ),
 			);
 		};
 		add_filter( 'pre_get_remote_metadata_by_actor', $pre );
@@ -312,6 +359,212 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 	}
 
 	/**
+	 * A request in another actor's inbox did not ask the featured actor, so that actor declines it.
+	 *
+	 * @covers ::handle_feature_request
+	 */
+	public function test_handle_feature_request_rejects_request_not_sent_to_target() {
+		\update_option( 'activitypub_default_feature_policy', ACTIVITYPUB_INTERACTION_POLICY_ANYONE );
+		$recipient = self::factory()->user->create( array( 'role' => 'author' ) );
+
+		Feature_Request::handle_feature_request( $this->create_feature_request_activity(), $recipient, null, Inbox::CONTEXT_INBOX );
+
+		$outbox = \get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'     => '_activitypub_activity_type',
+						'value'   => array( 'Accept', 'Reject' ),
+						'compare' => 'IN',
+					),
+				),
+			)
+		);
+
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( 'Reject', \json_decode( $outbox[0]->post_content, true )['type'] );
+		$this->assertSame( $recipient, (int) $outbox[0]->post_author );
+		$this->assertEmpty( \get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false ), 'No stamp is stored for the featured actor.' );
+
+		\delete_option( 'activitypub_default_feature_policy' );
+	}
+
+	/**
+	 * The shared inbox runs the handler once per recipient; only the featured actor answers.
+	 *
+	 * @covers ::handle_feature_request
+	 */
+	public function test_handle_feature_request_shared_inbox_answers_once() {
+		\update_option( 'activitypub_default_feature_policy', ACTIVITYPUB_INTERACTION_POLICY_ANYONE );
+		$recipient = self::factory()->user->create( array( 'role' => 'author' ) );
+		$activity  = $this->create_feature_request_activity();
+
+		\do_action( 'activitypub_inbox_feature_request', $activity, $recipient, null, Inbox::CONTEXT_SHARED_INBOX );
+		\do_action( 'activitypub_inbox_feature_request', $activity, self::$user_id, null, Inbox::CONTEXT_SHARED_INBOX );
+
+		$outbox = \get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'     => '_activitypub_activity_type',
+						'value'   => array( 'Accept', 'Reject' ),
+						'compare' => 'IN',
+					),
+				),
+			)
+		);
+
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( 'Accept', \json_decode( $outbox[0]->post_content, true )['type'] );
+		$this->assertSame( self::$user_id, (int) $outbox[0]->post_author );
+
+		\delete_option( 'activitypub_default_feature_policy' );
+	}
+
+	/**
+	 * A request for the blog in the blog's inbox is answered by the blog.
+	 *
+	 * @covers ::handle_feature_request
+	 */
+	public function test_handle_feature_request_accepts_request_to_blog() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+		\update_option( 'activitypub_default_feature_policy', ACTIVITYPUB_INTERACTION_POLICY_ANYONE );
+
+		$activity           = $this->create_feature_request_activity();
+		$activity['object'] = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+
+		Feature_Request::handle_feature_request( $activity, Actors::BLOG_USER_ID );
+
+		$outbox = \get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'     => '_activitypub_activity_type',
+						'value'   => array( 'Accept', 'Reject' ),
+						'compare' => 'IN',
+					),
+				),
+			)
+		);
+
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( 'Accept', \json_decode( $outbox[0]->post_content, true )['type'] );
+		$this->assertSame( Actors::BLOG_USER_ID, (int) $outbox[0]->post_author );
+
+		\delete_option( 'activitypub_default_feature_policy' );
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
+	 * Featured collections of the requesting actor, of someone else, and ones that cannot be fetched.
+	 *
+	 * @return array Test cases.
+	 */
+	public function instrument_owner_data() {
+		return array(
+			'own collection'             => array( 'https://remote.example.com/users/curator/featured/42', 'Accept' ),
+			'collection of someone else' => array( 'https://remote.example.com/users/other/featured/1', 'Reject' ),
+			'alias of own collection'    => array( 'https://remote.example.com/users/curator/featured/alias', 'Reject' ),
+			'collection is gone'         => array( 'https://remote.example.com/users/curator/featured/gone', null ),
+			'timeout'                    => array( 'https://remote.example.com/users/curator/featured/slow', null ),
+		);
+	}
+
+	/**
+	 * A feature is only approved for the requesting actor's own collection.
+	 *
+	 * The instrument only has to share the actor's host to pass validation, so another account on
+	 * that host could otherwise get an approval for a collection that is not theirs.
+	 *
+	 * @dataProvider instrument_owner_data
+	 * @covers ::handle_feature_request
+	 *
+	 * @param string      $instrument The featured collection.
+	 * @param string|null $expected   The expected response type, or null for no answer.
+	 */
+	public function test_handle_feature_request_requires_instrument_owner( $instrument, $expected ) {
+		\update_option( 'activitypub_default_feature_policy', ACTIVITYPUB_INTERACTION_POLICY_ANYONE );
+
+		$activity               = $this->create_feature_request_activity();
+		$activity['instrument'] = $instrument;
+
+		Feature_Request::handle_feature_request( $activity, self::$user_id );
+
+		$outbox = \get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				'author'      => self::$user_id,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'     => '_activitypub_activity_type',
+						'value'   => array( 'Accept', 'Reject' ),
+						'compare' => 'IN',
+					),
+				),
+			)
+		);
+
+		if ( null === $expected ) {
+			$this->assertEmpty( $outbox, 'A collection that cannot be fetched is not answered.' );
+			return;
+		}
+
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( $expected, \json_decode( $outbox[0]->post_content, true )['type'] );
+
+		$featured_by = \get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false );
+		if ( 'Accept' === $expected ) {
+			$this->assertSame( array( $instrument ), $featured_by );
+		} else {
+			$this->assertEmpty( $featured_by );
+		}
+	}
+
+	/**
+	 * A policy that rejects decides without the collection, so a failed fetch cannot drop it.
+	 *
+	 * @covers ::handle_feature_request
+	 */
+	public function test_handle_feature_request_policy_reject_skips_fetch() {
+		\update_option( 'activitypub_default_feature_policy', ACTIVITYPUB_INTERACTION_POLICY_ME );
+
+		$activity               = $this->create_feature_request_activity();
+		$activity['instrument'] = 'https://remote.example.com/users/curator/featured/slow';
+
+		Feature_Request::handle_feature_request( $activity, self::$user_id );
+
+		$outbox = \get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				'author'      => self::$user_id,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'     => '_activitypub_activity_type',
+						'value'   => array( 'Accept', 'Reject' ),
+						'compare' => 'IN',
+					),
+				),
+			)
+		);
+
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( 'Reject', \json_decode( $outbox[0]->post_content, true )['type'] );
+	}
+
+	/**
 	 * Test that queue_accept stores a stamp and emits an Accept with the stamp URL.
 	 *
 	 * @covers ::queue_accept
@@ -322,7 +575,7 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 		Feature_Request::queue_accept( $activity, self::$user_id );
 
 		// Verify usermeta row was created.
-		$stored = get_user_meta( self::$user_id, '_activitypub_featured_by', false );
+		$stored = get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false );
 		$this->assertContains( $activity['instrument'], $stored, 'Instrument URL should be recorded in user meta.' );
 
 		// Verify Accept activity in outbox carries a `result` URL containing actor and stamp params.
@@ -360,7 +613,7 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 		Feature_Request::queue_accept( $activity, self::$user_id );
 		Feature_Request::queue_accept( $activity, self::$user_id );
 
-		$stored = get_user_meta( self::$user_id, '_activitypub_featured_by', false );
+		$stored = get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false );
 		$this->assertCount( 1, $stored, 'Duplicate FeatureRequests for the same instrument must not produce multiple stamps.' );
 	}
 
@@ -534,5 +787,112 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 			)
 		);
 		$this->assertEmpty( $accepts, 'The Application actor must never accept FeatureRequests, regardless of policy.' );
+	}
+
+	/**
+	 * Test that a stamp is reused only for its exact instrument.
+	 *
+	 * @covers ::add_stamp
+	 * @dataProvider lookalike_uri_provider
+	 *
+	 * @param string $stored    The instrument of another stamp.
+	 * @param string $requested The instrument of this stamp.
+	 */
+	public function test_add_stamp_reuses_exact_instrument( $stored, $requested ) {
+		$other_id = \add_user_meta( self::$user_id, Feature_Request::get_stamp_key(), $stored );
+		$stamp_id = \add_user_meta( self::$user_id, Feature_Request::get_stamp_key(), $requested );
+
+		$this->assertSame( $stamp_id, Feature_Request::add_stamp( self::$user_id, $requested ) );
+		$this->assertSame( $other_id, Feature_Request::add_stamp( self::$user_id, $stored ) );
+
+		\delete_user_meta( self::$user_id, Feature_Request::get_stamp_key() );
+	}
+
+	/**
+	 * Test that a stamp only exists on the site that issued it.
+	 *
+	 * @covers ::get_stamp
+	 * @covers ::get_stamp_key
+	 */
+	public function test_get_stamp_is_bound_to_the_site() {
+		$instrument = 'https://remote.example/collections/1';
+		$stamp_id   = Feature_Request::add_stamp( self::$user_id, $instrument );
+
+		$this->assertSame( $instrument, Feature_Request::get_stamp( self::$user_id, $stamp_id ) );
+
+		// The same user's stamps under the key of another site, and without a site.
+		$other_site = \add_user_meta( self::$user_id, 'other_' . Feature_Request::STAMP_META_KEY, $instrument );
+		$no_site    = \add_user_meta( self::$user_id, Feature_Request::STAMP_META_KEY, $instrument );
+
+		$this->assertNull( Feature_Request::get_stamp( self::$user_id, $other_site ) );
+		$this->assertNull( Feature_Request::get_stamp( self::$user_id, $no_site ) );
+		$this->assertSame( $stamp_id, Feature_Request::add_stamp( self::$user_id, $instrument ), 'Only the stamp of this site is reused.' );
+	}
+
+	/**
+	 * Test that every response to a FeatureRequest is addressed only to the requester.
+	 *
+	 * @dataProvider response_methods
+	 * @covers ::queue_accept
+	 * @covers ::queue_reject
+	 *
+	 * @param string $method The responder.
+	 * @param string $type   The response type.
+	 */
+	public function test_response_addresses_only_the_requester( $method, $type ) {
+		$activity           = $this->create_feature_request_activity();
+		$activity['object'] = array(
+			'id'        => Actors::get_by_id( self::$user_id )->get_id(),
+			'type'      => 'Person',
+			'to'        => array( 'https://one.example/users/a' ),
+			'cc'        => array( 'https://www.w3.org/ns/activitystreams#Public', 'https://two.example/users/b' ),
+			'bto'       => array( 'https://four.example/users/d' ),
+			'bcc'       => array( 'https://five.example/users/e' ),
+			'audience'  => array( 'https://six.example/groups/f' ),
+			'inReplyTo' => 'https://seven.example/notes/g',
+		);
+
+		if ( 'queue_accept' === $method ) {
+			Feature_Request::queue_accept( $activity, self::$user_id );
+		} else {
+			Feature_Request::queue_reject( $activity, self::$user_id );
+		}
+
+		$outbox = get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				'author'      => self::$user_id,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'   => '_activitypub_activity_type',
+						'value' => $type,
+					),
+				),
+			)
+		);
+		$this->assertCount( 1, $outbox );
+
+		$response = json_decode( $outbox[0]->post_content, true );
+		$this->assertSame( array( $activity['actor'] ), $response['to'] );
+		foreach ( array( 'cc', 'bto', 'bcc', 'audience', 'inReplyTo' ) as $property ) {
+			$this->assertArrayNotHasKey( $property, $response, \sprintf( 'The %s must not carry a %s.', $type, $property ) );
+			$this->assertArrayNotHasKey( $property, $response['object'], \sprintf( 'The answered activity must not carry a %s.', $property ) );
+		}
+		$this->assertFalse( is_activity_public( $response ), 'A response is never public.' );
+		$this->assertSame( $activity['id'], $response['object']['id'] );
+	}
+
+	/**
+	 * Every responder of the handler.
+	 *
+	 * @return array[]
+	 */
+	public function response_methods() {
+		return array(
+			'accept' => array( 'queue_accept', 'Accept' ),
+			'reject' => array( 'queue_reject', 'Reject' ),
+		);
 	}
 }

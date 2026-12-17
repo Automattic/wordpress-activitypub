@@ -9,8 +9,10 @@ namespace Activitypub\Rest;
 
 use Activitypub\Activity\Activity;
 use Activitypub\Collection\Actors;
-use Activitypub\Http;
+use Activitypub\Proxy;
 
+use function Activitypub\get_rest_url_by_path;
+use function Activitypub\is_user_type_disabled;
 use function Activitypub\user_can_activitypub;
 
 /**
@@ -19,6 +21,8 @@ use function Activitypub\user_can_activitypub;
  * @see https://codeberg.org/fediverse/fep/src/branch/main/fep/3b86/fep-3b86.md
  */
 class Interaction_Controller extends \WP_REST_Controller {
+	use Rate_Limit;
+
 	/**
 	 * The namespace of this controller's route.
 	 *
@@ -36,7 +40,7 @@ class Interaction_Controller extends \WP_REST_Controller {
 	/**
 	 * Readable intent aliases mapped to their FEP-3b86 activity-type intent.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @var string[]
 	 */
@@ -46,7 +50,51 @@ class Interaction_Controller extends \WP_REST_Controller {
 	);
 
 	/**
+	 * The link schemes a browser can open with this endpoint, mapped to the intent they stand for.
+	 *
+	 * `web+activitypub` links to an object without saying what to do with it.
+	 *
+	 * @see https://codeberg.org/fediverse/fep/src/branch/main/fep/07d7/fep-07d7.md
+	 *
+	 * @since 9.6.0
+	 *
+	 * @var string[]
+	 */
+	const PROTOCOLS = array(
+		'web+activitypub' => '',
+		'web+follow'      => 'follow',
+		'web+reply'       => 'reply',
+		'web+share'       => 'quote',
+	);
+
+	/**
+	 * Get the address a browser opens for a link of each scheme, with `%s` in place of the link.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @return string[] The addresses, keyed by scheme.
+	 */
+	public static function get_protocol_handlers() {
+		$handlers = array();
+
+		foreach ( self::PROTOCOLS as $protocol => $intent ) {
+			$args = \array_filter(
+				array(
+					'intent' => $intent,
+					'uri'    => '%s',
+				)
+			);
+
+			$handlers[ $protocol ] = \add_query_arg( $args, get_rest_url_by_path( 'interactions' ) );
+		}
+
+		return $handlers;
+	}
+
+	/**
 	 * Register routes.
+	 *
+	 * @return void
 	 */
 	public function register_routes() {
 		\register_rest_route(
@@ -56,7 +104,10 @@ class Interaction_Controller extends \WP_REST_Controller {
 				array(
 					'methods'             => \WP_REST_Server::READABLE,
 					'callback'            => array( $this, 'get_item' ),
-					'permission_callback' => '__return_true',
+					// Public by design, it answers a click on another site, so the only gate is how often one caller may ask.
+					'permission_callback' => function ( $request ) {
+						return $this->rate_limit( 'interactions', 10, $request );
+					},
 					'args'                => array(
 						'uri'    => array(
 							'description'       => 'The URI or webfinger ID of the object to interact with.',
@@ -78,11 +129,16 @@ class Interaction_Controller extends \WP_REST_Controller {
 	/**
 	 * Sanitize the URI parameter.
 	 *
-	 * @param string $uri The URI or webfinger ID of the object to interact with.
+	 * @param string $uri The URI or webfinger ID of the object to interact with, a link with one of
+	 *                    the schemes in `PROTOCOLS`, or shared text with a URL in it.
 	 *
 	 * @return string Sanitized URI.
 	 */
 	public function sanitize_uri( $uri ) {
+		// A protocol handler passes the whole link, so take its scheme off again.
+		$schemes = \implode( '|', \array_map( 'preg_quote', \array_keys( self::PROTOCOLS ) ) );
+		$uri     = \preg_replace( \sprintf( '#^(%s):(//)?#i', $schemes ), '', $uri, 1, $is_link );
+
 		// Remove "acct:" prefix if present.
 		if ( \str_starts_with( $uri, 'acct:' ) ) {
 			$uri = \substr( $uri, 5 );
@@ -91,8 +147,26 @@ class Interaction_Controller extends \WP_REST_Controller {
 		// Remove "@" prefix if present.
 		$uri = \ltrim( $uri, '@' );
 
-		if ( \is_email( $uri ) ) {
+		// A link with a path is an address, also when a part of it looks like a handle ("host/@user.name").
+		if ( \is_email( $uri ) && ! ( $is_link && \str_contains( $uri, '/' ) ) ) {
 			return \sanitize_text_field( $uri );
+		}
+
+		// Such a link has its own scheme in place of HTTPS, and its intent is not part of the address (FEP-07d7).
+		if ( $is_link ) {
+			// Core builds the whole query again, so only do that to a link that has an intent.
+			if ( \preg_match( '/\?(.*&)?intent=/', $uri ) ) {
+				$uri = \remove_query_arg( 'intent', $uri );
+			}
+
+			if ( ! \preg_match( '#^https?://#i', $uri ) ) {
+				$uri = \sprintf( 'https://%s', $uri );
+			}
+		}
+
+		// A share sheet sends text around the link ("Title https://…"), so take the first URL from it.
+		if ( \preg_match( '/\s/', $uri ) && ! \preg_match( '#^\s*https?://#i', $uri ) ) {
+			$uri = (string) \current( \preg_grep( '#^https?://#i', \wp_extract_urls( $uri ) ) );
 		}
 
 		return \sanitize_url( $uri );
@@ -109,9 +183,9 @@ class Interaction_Controller extends \WP_REST_Controller {
 		$uri    = $request->get_param( 'uri' );
 		$intent = $request->get_param( 'intent' );
 		// Aliases resolve to their activity type before dispatch, so callers below only ever see the canonical intent.
-		$intent       = self::INTENT_ALIASES[ $intent ] ?? $intent;
+		$intent       = \is_string( $intent ) ? ( self::INTENT_ALIASES[ $intent ] ?? $intent ) : $intent;
 		$redirect_url = '';
-		$object       = Http::get_remote_object( $uri );
+		$object       = Proxy::get( $uri );
 
 		if ( \is_wp_error( $object ) || ! isset( $object['type'] ) ) {
 			// Use wp_die as this can be called from the front-end. See https://github.com/Automattic/wordpress-activitypub/pull/1149/files#r1915297109.
@@ -139,7 +213,14 @@ class Interaction_Controller extends \WP_REST_Controller {
 			case 'Application':
 			case 'Organization':
 				if ( \get_option( 'activitypub_following_ui', '0' ) ) {
-					if ( user_can_activitypub( \get_current_user_id() ) ) {
+					/*
+					 * A browser that opens this link sends no REST nonce, so the current user ID is 0,
+					 * which is also the ID of the blog actor. Without a known user, the screen is
+					 * chosen by the actors the site has.
+					 */
+					$user_id = \get_current_user_id();
+
+					if ( $user_id ? user_can_activitypub( $user_id ) : ! is_user_type_disabled( 'user' ) ) {
 						$redirect_url = \admin_url( 'users.php?page=activitypub-following-list&resource=' . $url_param );
 					} elseif ( user_can_activitypub( Actors::BLOG_USER_ID ) ) {
 						$redirect_url = \admin_url( 'options-general.php?page=activitypub&tab=following&resource=' . $url_param );
@@ -181,7 +262,7 @@ class Interaction_Controller extends \WP_REST_Controller {
 					/**
 					 * Filters the URL used for quoting an ActivityPub object.
 					 *
-					 * @since unreleased
+					 * @since 9.4.0
 					 *
 					 * @param string $redirect_url The URL to redirect to.
 					 * @param string $uri          The URI of the object to quote.

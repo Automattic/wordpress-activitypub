@@ -16,6 +16,7 @@ use function Activitypub\is_activity_reply;
 use function Activitypub\is_quote_activity;
 use function Activitypub\is_self_ping;
 use function Activitypub\object_id_to_comment;
+use function Activitypub\object_to_id;
 
 /**
  * Handle Create requests.
@@ -23,6 +24,8 @@ use function Activitypub\object_id_to_comment;
 class Create {
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_action( 'activitypub_handled_inbox_create', array( self::class, 'handle_create' ), 10, 3 );
@@ -36,8 +39,15 @@ class Create {
 	 * @param array                          $activity        The activity-object.
 	 * @param int|int[]                      $user_ids        The id(s) of the local blog-user(s).
 	 * @param \Activitypub\Activity\Activity $activity_object Optional. The activity object. Default null.
+	 *
+	 * @return void
 	 */
 	public static function handle_create( $activity, $user_ids, $activity_object = null ) {
+		// The inbox refuses a Create while incoming interactions are off; an Update of something unknown ends here too.
+		if ( ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS ) {
+			return;
+		}
+
 		// Check for private and/or direct messages.
 		if ( ACTIVITYPUB_CONTENT_VISIBILITY_PRIVATE === get_activity_visibility( $activity ) ) {
 			$result = false;
@@ -74,7 +84,8 @@ class Create {
 	 * @return \WP_Comment|\WP_Error|false The created comment, WP_Error on failure, false if already exists or not processed.
 	 */
 	public static function create_interaction( $activity, $user_ids, $activity_object = null ) {
-		$existing_comment = object_id_to_comment( $activity['object']['id'] );
+		// Look the object up by the identifier it is stored under, as Update does.
+		$existing_comment = object_id_to_comment( \esc_url_raw( (string) object_to_id( $activity['object'] ) ) );
 
 		// If comment exists, call update action.
 		if ( $existing_comment ) {
@@ -83,7 +94,7 @@ class Create {
 			return false;
 		}
 
-		if ( is_self_ping( $activity['object']['id'] ) ) {
+		if ( is_self_ping( (string) object_to_id( $activity['object'] ) ) ) {
 			return false;
 		}
 
@@ -110,7 +121,7 @@ class Create {
 			return false;
 		}
 
-		$existing_post = Remote_Posts::get_by_guid( $activity['object']['id'] );
+		$existing_post = Remote_Posts::get_by_guid( (string) object_to_id( $activity['object'] ) );
 
 		// If post exists, call update action.
 		if ( $existing_post instanceof \WP_Post ) {
@@ -146,8 +157,18 @@ class Create {
 			return false;
 		}
 
-		if ( ! isset( $activity['object']['id'], $activity['object']['content'] ) ) {
+		if ( ! isset( $activity['object']['id'] ) ) {
 			return false;
+		}
+		if ( ! isset( $activity['object']['content'] ) ) {
+			/*
+			 * Image-only replies and quotes have something to show only when comment images are enabled;
+			 * other posts still need text. This runs before the signature check, so it leaves the host
+			 * checks to Interactions::add_comment().
+			 */
+			if ( ( ! is_activity_reply( $activity ) && ! is_quote_activity( $activity ) ) || ! Interactions::get_image_attachments( $activity['object'], false ) ) {
+				return false;
+			}
 		}
 
 		return $valid;
@@ -162,6 +183,8 @@ class Create {
 	 *
 	 * @param int                            $outbox_id The ID of the outbox activity.
 	 * @param \Activitypub\Activity\Activity $activity  The Activity object.
+	 *
+	 * @return void
 	 */
 	public static function maybe_unbury( $outbox_id, $activity ) {
 		if ( ! \in_array( $activity->get_type(), array( 'Create', 'Update' ), true ) ) {

@@ -16,6 +16,8 @@ class Options {
 
 	/**
 	 * Initialize the options.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_action( 'admin_init', array( self::class, 'register_settings' ) );
@@ -33,6 +35,7 @@ class Options {
 
 		\add_filter( 'pre_option_activitypub_allow_likes', array( self::class, 'maybe_disable_interactions' ) );
 		\add_filter( 'pre_option_activitypub_allow_replies', array( self::class, 'maybe_disable_interactions' ) );
+		\add_filter( 'pre_option_activitypub_allow_reposts', array( self::class, 'maybe_disable_interactions' ) );
 
 		\add_filter( 'default_option_activitypub_negotiate_content', array( self::class, 'default_option_activitypub_negotiate_content' ) );
 		\add_filter( 'option_activitypub_max_image_attachments', array( self::class, 'default_max_image_attachments' ) );
@@ -48,6 +51,8 @@ class Options {
 
 	/**
 	 * Register ActivityPub settings.
+	 *
+	 * @return void
 	 */
 	public static function register_settings() {
 		/*
@@ -182,6 +187,17 @@ class Options {
 			array(
 				'type'              => 'integer',
 				'description'       => 'Auto-approve Reactions.',
+				'default'           => '0',
+				'sanitize_callback' => 'absint',
+			)
+		);
+
+		\register_setting(
+			'activitypub',
+			'activitypub_allow_comment_images',
+			array(
+				'type'              => 'integer',
+				'description'       => 'Show images attached to replies.',
 				'default'           => '0',
 				'sanitize_callback' => 'absint',
 			)
@@ -570,6 +586,8 @@ class Options {
 
 	/**
 	 * Delete all options.
+	 *
+	 * @return void
 	 */
 	public static function delete() {
 		global $wpdb;
@@ -1039,6 +1057,8 @@ class Options {
 	 *
 	 * @param mixed $old_value The old option value.
 	 * @param mixed $new_value The new option value.
+	 *
+	 * @return void
 	 */
 	public static function relay_mode_changed( $old_value, $new_value ) {
 		if ( $new_value && ! $old_value ) {

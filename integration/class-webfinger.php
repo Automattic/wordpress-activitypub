@@ -8,8 +8,10 @@
 namespace Activitypub\Integration;
 
 use Activitypub\Collection\Actors;
+use Activitypub\Webfinger as Webfinger_Util;
 
 use function Activitypub\get_rest_url_by_path;
+use function Activitypub\is_user_type_disabled;
 
 /**
  * Compatibility with the WebFinger plugin
@@ -19,12 +21,44 @@ use function Activitypub\get_rest_url_by_path;
 class Webfinger {
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_filter( 'webfinger_user_data', array( self::class, 'add_user_discovery' ), 1, 3 );
 		\add_filter( 'webfinger_data', array( self::class, 'add_pseudo_user_discovery' ), 1, 2 );
 
 		\add_filter( 'webfinger_data', array( self::class, 'add_interaction_links' ), 11 );
+		\add_filter( 'webfinger_user_query', array( self::class, 'skip_blog_handle' ), 10, 3 );
+	}
+
+	/**
+	 * Leave the blog profile's handle to the blog profile.
+	 *
+	 * The WebFinger plugin finds users by login, nicename and a custom WebFinger name. A user
+	 * found that way takes over the handle, and when the blog profile uses the same handle it
+	 * can no longer be found. The blog handle comes first, as in Actors::get_id_by_username(),
+	 * so no user is looked up for it and the blog profile answers.
+	 *
+	 * @since 9.4.4
+	 *
+	 * @param array  $args   The arguments of the user query.
+	 * @param string $uri    The WebFinger resource.
+	 * @param string $scheme The scheme of the resource.
+	 *
+	 * @return array The arguments of the user query, empty for the blog handle.
+	 */
+	public static function skip_blog_handle( $args, $uri, $scheme ) {
+		// Without the blog profile there is nothing to answer for it, so users keep every handle.
+		if ( 'acct' !== $scheme || is_user_type_disabled( 'blog' ) ) {
+			return $args;
+		}
+
+		if ( Actors::BLOG_USER_ID === Actors::get_id_by_resource( $uri ) ) {
+			return array();
+		}
+
+		return $args;
 	}
 
 	/**
@@ -43,7 +77,7 @@ class Webfinger {
 			return $jrd;
 		}
 
-		$jrd['subject'] = \sprintf( 'acct:%s', $user->get_webfinger() );
+		$jrd['subject'] = Webfinger_Util::get_acct( $user->get_webfinger() );
 
 		$jrd['aliases'][] = $user->get_id();
 		$jrd['aliases'][] = $user->get_url();
@@ -85,7 +119,7 @@ class Webfinger {
 		$aliases = \array_values( $aliases );
 
 		$profile = array(
-			'subject' => \sprintf( 'acct:%s', $user->get_webfinger() ),
+			'subject' => Webfinger_Util::get_acct( $user->get_webfinger() ),
 			'aliases' => $aliases,
 			'links'   => array(
 				array(

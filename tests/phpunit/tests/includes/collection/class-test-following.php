@@ -8,8 +8,10 @@
 namespace Activitypub\Tests\Collection;
 
 use Activitypub\Collection\Following;
+use Activitypub\Collection\Outbox;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Handler\Accept;
+use Activitypub\Tests\Uri_Test_Cases;
 
 use function Activitypub\follow;
 
@@ -19,6 +21,7 @@ use function Activitypub\follow;
  * @coversDefaultClass \Activitypub\Collection\Following
  */
 class Test_Following extends \WP_UnitTestCase {
+	use Uri_Test_Cases;
 
 	/**
 	 * Test the accept() method with a valid follow request.
@@ -322,6 +325,7 @@ class Test_Following extends \WP_UnitTestCase {
 		// Create a test post (remote actor).
 		$post_id = self::factory()->post->create(
 			array(
+				'guid'        => 'https://example.com/users/unfollow-test',
 				'post_title'  => 'Test Remote Actor',
 				'post_status' => 'publish',
 				'post_type'   => Remote_Actors::POST_TYPE,
@@ -534,14 +538,243 @@ class Test_Following extends \WP_UnitTestCase {
 	public function mock_remote_actor( $response, $url ) {
 		if ( 'https://example.com/actor/1' === $url ) {
 			$response = array(
-				'id'    => $url,
-				'type'  => 'Person',
-				'url'   => $url,
-				'name'  => 'John Doe',
-				'inbox' => 'https://example.com/inbox',
+				'id'                => $url,
+				'type'              => 'Person',
+				'preferredUsername' => 'john',
+				'url'               => $url,
+				'name'              => 'John Doe',
+				'inbox'             => 'https://example.com/inbox',
 			);
 		}
 
 		return $response;
+	}
+
+	/**
+	 * Test that follow and unfollow only use the Follow of the exact actor.
+	 *
+	 * @covers ::follow
+	 * @covers ::unfollow
+	 * @dataProvider lookalike_uri_provider
+	 *
+	 * @param string $stored    The ID of another followed actor.
+	 * @param string $requested The ID of this actor.
+	 */
+	public function test_follow_and_unfollow_match_exact_actor( $stored, $requested ) {
+		$user_id = self::factory()->user->create();
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+
+		$actor_id = Remote_Actors::create( $this->actor_for_uri( $requested ) );
+		$other_id = Remote_Actors::create( $this->actor_for_uri( 'https://example.com/uri-test/other' ) );
+
+		// The Follow of the other actor is the newer one, and it is stored under the lookalike ID.
+		$follow_id = Following::follow( $actor_id, $user_id );
+		$this->assertIsInt( $follow_id );
+		$other_follow_id = Following::follow( $other_id, $user_id );
+		$this->assertIsInt( $other_follow_id );
+		\update_post_meta( $other_follow_id, '_activitypub_object_id', $stored );
+		\wp_update_post(
+			array(
+				'ID'            => $other_follow_id,
+				'post_date'     => \gmdate( 'Y-m-d H:i:s', \time() + HOUR_IN_SECONDS ),
+				'post_date_gmt' => \gmdate( 'Y-m-d H:i:s', \time() + HOUR_IN_SECONDS ),
+			)
+		);
+
+		// Following again returns the existing Follow.
+		$this->assertSame( $follow_id, Following::follow( $actor_id, $user_id ) );
+
+		// Unfollowing undoes that Follow.
+		$undo_id = Following::unfollow( $actor_id, $user_id );
+		$this->assertIsInt( $undo_id );
+		$undo = \json_decode( \get_post( $undo_id )->post_content, true );
+		$this->assertStringEndsWith( 'p=' . $follow_id, $undo['object']['id'] );
+	}
+
+	/**
+	 * The Follow carries the actor's ID, not its escaped guid.
+	 *
+	 * @covers ::follow
+	 */
+	public function test_follow_sends_unescaped_actor_id() {
+		$uri     = 'https://example.com/uri-test/?a=1&b=2';
+		$user_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+
+		$post_id = Remote_Actors::create( $this->actor_for_uri( $uri ) );
+		$this->with_rewritten_guid(
+			function () use ( $post_id, $uri ) {
+				Remote_Actors::update( $post_id, $this->actor_for_uri( $uri ) );
+			}
+		);
+
+		$outbox_id = Following::follow( $post_id, $user_id );
+		$this->assertIsInt( $outbox_id );
+
+		$activity = \json_decode( \get_post_field( 'post_content', $outbox_id ), true );
+		$this->assertSame( $uri, $activity['object'] );
+		$this->assertSame( $uri, \get_post_meta( $outbox_id, '_activitypub_object_id', true ) );
+	}
+
+	/**
+	 * The Follow carries the actor's ID when the actor was last updated in wp-admin.
+	 *
+	 * @covers ::follow
+	 */
+	public function test_follow_sends_unescaped_actor_id_after_update_in_admin() {
+		$uri     = "https://example.com/uri-test/o'brien?a=1&b=2";
+		$user_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+
+		$actor   = $this->actor_for_uri( $uri );
+		$post_id = Remote_Actors::create( $actor );
+		$this->with_admin_guid_filters(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
+
+		$outbox_id = Following::follow( $post_id, $user_id );
+		$this->assertIsInt( $outbox_id );
+
+		$activity = \json_decode( \get_post_field( 'post_content', $outbox_id ), true );
+		$this->assertSame( $uri, $activity['object'] );
+		$this->assertSame( $uri, \get_post_meta( $outbox_id, '_activitypub_object_id', true ) );
+		$this->assertSame( $outbox_id, Following::follow( $post_id, $user_id ), 'Following again must find the existing Follow.' );
+	}
+
+	/**
+	 * A Follow sent before the ID was unescaped, with the escaped guid as object, is still found.
+	 *
+	 * @covers ::follow
+	 */
+	public function test_follow_finds_follow_sent_with_escaped_id() {
+		$uri     = 'https://example.com/uri-test/?a=1&b=2';
+		$user_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+
+		$post_id = Remote_Actors::create( $this->actor_for_uri( $uri ) );
+		$this->with_rewritten_guid(
+			function () use ( $post_id, $uri ) {
+				Remote_Actors::update( $post_id, $this->actor_for_uri( $uri ) );
+			}
+		);
+		\add_post_meta( $post_id, Following::PENDING_META_KEY, (string) $user_id );
+
+		$old_follow = self::factory()->post->create(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				'post_author' => $user_id,
+				'meta_input'  => array(
+					'_activitypub_object_id'     => \get_post_field( 'guid', $post_id, 'raw' ),
+					'_activitypub_activity_type' => 'Follow',
+				),
+			)
+		);
+
+		$this->assertSame( $old_follow, Following::follow( $post_id, $user_id ) );
+	}
+
+	/**
+	 * Data provider for the methods that change follow state.
+	 *
+	 * @return array[]
+	 */
+	public function follow_state_method_provider() {
+		return array(
+			'follow'   => array( 'follow' ),
+			'accept'   => array( 'accept' ),
+			'reject'   => array( 'reject' ),
+			'unfollow' => array( 'unfollow' ),
+		);
+	}
+
+	/**
+	 * Follow state is only changed on a cached remote actor, not on any other post.
+	 *
+	 * @dataProvider follow_state_method_provider
+	 * @covers ::follow
+	 * @covers ::accept
+	 * @covers ::reject
+	 * @covers ::unfollow
+	 *
+	 * @param string $method The Following method.
+	 */
+	public function test_follow_state_only_on_remote_actors( $method ) {
+		$user_id = self::factory()->user->create();
+		$post_id = self::factory()->post->create( array( 'post_status' => 'private' ) );
+
+		$result = Following::$method( $post_id, $user_id );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_remote_actor_not_found', $result->get_error_code() );
+		$this->assertEmpty( \get_post_meta( $post_id, Following::PENDING_META_KEY, false ) );
+		$this->assertEmpty( \get_post_meta( $post_id, Following::FOLLOWING_META_KEY, false ) );
+	}
+
+	/**
+	 * A post that does not exist is not found, even with a remote actor as the global post.
+	 *
+	 * @dataProvider follow_state_method_provider
+	 * @covers ::follow
+	 * @covers ::accept
+	 * @covers ::reject
+	 * @covers ::unfollow
+	 *
+	 * @param string $method The Following method.
+	 */
+	public function test_follow_state_ignores_global_post( $method ) {
+		$user_id         = self::factory()->user->create();
+		$GLOBALS['post'] = self::factory()->post->create_and_get( array( 'post_type' => Remote_Actors::POST_TYPE ) ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+
+		$result = Following::$method( 999999, $user_id );
+		unset( $GLOBALS['post'] );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_remote_actor_not_found', $result->get_error_code() );
+	}
+
+	/**
+	 * Test that get_by_authority() only returns actors whose inbox is on the host of the authority.
+	 *
+	 * @covers ::get_by_authority
+	 */
+	public function test_get_by_authority_matches_the_host_of_the_inbox() {
+		// Inbox of the actor, and whether it is on `foo.example`.
+		$inboxes = array(
+			'https://foo.example/inbox'                   => true,
+			'https://FOO.example/users/b/inbox'           => true,
+			'https://foo.example:8443/inbox'              => true,
+			'https://foo.examples.example/inbox'          => false,
+			'https://foo.example.other.example/inbox'     => false,
+			'https://other.example/https://foo.example/c' => false,
+			'https://foo.example@other.example/inbox'     => false,
+			'https://foó.example/inbox'                   => false,
+		);
+
+		$expected = array();
+		foreach ( $inboxes as $inbox => $matches ) {
+			$post_id = self::factory()->post->create(
+				array(
+					'post_type'   => Remote_Actors::POST_TYPE,
+					'post_status' => 'publish',
+				)
+			);
+			\add_post_meta( $post_id, '_activitypub_inbox', $inbox );
+			\add_post_meta( $post_id, Following::FOLLOWING_META_KEY, 1 );
+			\add_post_meta( $post_id, Following::PENDING_META_KEY, 2 );
+
+			if ( $matches ) {
+				$expected[] = $post_id;
+			}
+		}
+
+		foreach ( array( array( 1, Following::FOLLOWING_META_KEY ), array( 2, Following::PENDING_META_KEY ) ) as list( $user_id, $state ) ) {
+			$found = \wp_list_pluck( Following::get_by_authority( $user_id, 'https://foo.example', $state ), 'ID' );
+			\sort( $found );
+
+			$this->assertSame( $expected, $found, $state );
+		}
 	}
 }

@@ -1,1 +1,7 @@
-<?php return array('dependencies' => array('@wordpress/route'), 'version' => '19d028efcbfb36474573', 'type' => 'module');
+<?php return array(
+	'dependencies' => array(
+		'@wordpress/route'
+	),
+	'version' => 'baf6de9535d96edf35df',
+	'type' => 'module'
+);

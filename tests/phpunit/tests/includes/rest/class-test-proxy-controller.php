@@ -11,6 +11,7 @@ use Activitypub\Collection\Remote_Actors;
 use Activitypub\OAuth\Scope;
 use Activitypub\Rest\Proxy_Controller;
 use Activitypub\Tests\OAuth_Token_Stub;
+use Activitypub\Tests\Remote_Request_Stub;
 
 /**
  * Test class for Proxy_Controller.
@@ -19,6 +20,7 @@ use Activitypub\Tests\OAuth_Token_Stub;
  */
 class Test_Proxy_Controller extends \WP_UnitTestCase {
 	use OAuth_Token_Stub;
+	use Remote_Request_Stub;
 
 
 	/**
@@ -77,6 +79,19 @@ class Test_Proxy_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A handle with a plus keeps it through validation and sanitization.
+	 *
+	 * @covers ::validate_url
+	 * @covers ::sanitize_url
+	 */
+	public function test_plus_handle_keeps_plus() {
+		$controller = new Proxy_Controller();
+
+		$this->assertTrue( $controller->validate_url( 'renée+notes@café.example' ) );
+		$this->assertSame( 'renée+notes@café.example', $controller->sanitize_url( 'renée+notes@café.example' ) );
+	}
+
+	/**
 	 * Test that proxy rejects non-HTTPS URLs.
 	 *
 	 * @covers ::validate_url
@@ -131,6 +146,109 @@ class Test_Proxy_Controller extends \WP_UnitTestCase {
 
 		// Should fail with 401 or similar since no OAuth token is provided.
 		$this->assertNotEquals( 200, $response->get_status() );
+	}
+
+	/**
+	 * Generic objects use the same cache as direct Proxy calls.
+	 *
+	 * @dataProvider cache_backend_provider
+	 * @covers ::create_item
+	 *
+	 * @param bool $persistent Whether a persistent object cache is active.
+	 */
+	public function test_generic_objects_are_fetched_once( $persistent ) {
+		$this->stub_remote_requests();
+		$this->mock_oauth_auth();
+		\wp_using_ext_object_cache( $persistent );
+		$id                     = 'https://example.com/notes/cached';
+		$this->responses[ $id ] = array(
+			'id'      => $id,
+			'type'    => 'Note',
+			'content' => 'Cached content.',
+		);
+		$request                = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/proxy' );
+		$request->set_body_params( array( 'id' => $id ) );
+
+		$first  = $this->server->dispatch( $request );
+		$second = $this->server->dispatch( $request );
+		$this->unstub_remote_requests();
+		$this->unmock_oauth_auth();
+		\wp_using_ext_object_cache( false );
+
+		$this->assertSame( 200, $first->get_status() );
+		$this->assertSame( 200, $second->get_status() );
+		$this->assertSame( 'Cached content.', $second->get_data()['content'] );
+		$this->assertSame( 1, $this->requests, 'An actor lookup must not force another fetch for a Note.' );
+	}
+
+	/**
+	 * WordPress cache backends supported by transients.
+	 *
+	 * @return array The cache backend modes.
+	 */
+	public function cache_backend_provider() {
+		return array(
+			'database'     => array( false ),
+			'object cache' => array( true ),
+		);
+	}
+
+	/**
+	 * Existing actor records do not bypass the Proxy's current profile.
+	 *
+	 * @covers ::create_item
+	 */
+	public function test_actor_records_do_not_override_the_proxy_response() {
+		$this->stub_remote_requests();
+		$this->mock_oauth_auth();
+		$id    = 'https://example.com/users/cached';
+		$actor = array(
+			'id'                => $id,
+			'type'              => 'Person',
+			'inbox'             => $id . '/inbox',
+			'preferredUsername' => 'cached',
+			'name'              => 'Old profile',
+		);
+		Remote_Actors::upsert( $actor );
+		$actor['name']          = 'Current profile';
+		$this->responses[ $id ] = $actor;
+		$before                 = $this->requests;
+		$request                = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/proxy' );
+		$request->set_body_params( array( 'id' => $id ) );
+
+		$first  = $this->server->dispatch( $request );
+		$second = $this->server->dispatch( $request );
+		$this->unstub_remote_requests();
+		$this->unmock_oauth_auth();
+
+		$this->assertSame( 200, $first->get_status() );
+		$this->assertSame( 200, $second->get_status() );
+		$this->assertSame( 'Current profile', $second->get_data()['name'] );
+		$this->assertSame( $before + 1, $this->requests );
+		$this->assertInstanceOf( 'WP_Post', Remote_Actors::get_by_uri( $id ), 'The persistent actor anchor remains available.' );
+	}
+
+	/**
+	 * An unreachable origin is retried after the backoff rather than on every endpoint call.
+	 *
+	 * @covers ::create_item
+	 */
+	public function test_transport_failures_are_cached_between_endpoint_calls() {
+		$this->stub_remote_requests();
+		$this->mock_oauth_auth();
+		$id                     = 'https://example.com/notes/unreachable';
+		$this->responses[ $id ] = new \WP_Error( 'http_request_failed', 'Connection timed out.' );
+		$request                = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/proxy' );
+		$request->set_body_params( array( 'id' => $id ) );
+
+		$first  = $this->server->dispatch( $request );
+		$second = $this->server->dispatch( $request );
+		$this->unstub_remote_requests();
+		$this->unmock_oauth_auth();
+
+		$this->assertSame( 502, $first->get_status() );
+		$this->assertSame( 502, $second->get_status() );
+		$this->assertSame( 1, $this->requests );
 	}
 
 	/**
@@ -508,6 +626,44 @@ class Test_Proxy_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A remote document cannot set the links of the response.
+	 *
+	 * Core dispatches the links of a response on `_embed`, so they must come from the plugin.
+	 *
+	 * @covers ::create_item
+	 */
+	public function test_remote_links_are_not_passed_on() {
+		$this->stub_remote_requests();
+		$this->mock_oauth_auth();
+		$id                     = 'https://example.com/notes/links';
+		$this->responses[ $id ] = array(
+			'id'        => $id,
+			'type'      => 'Note',
+			'content'   => 'Content.',
+			'_links'    => array(
+				'author' => array(
+					array(
+						'href'       => \rest_url( 'wp/v2/users' ),
+						'embeddable' => true,
+					),
+				),
+			),
+			'_embedded' => array( 'author' => array() ),
+		);
+		$request                = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/proxy' );
+		$request->set_body_params( array( 'id' => $id ) );
+
+		$response = $this->server->dispatch( $request );
+		$this->unstub_remote_requests();
+		$this->unmock_oauth_auth();
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'Content.', $response->get_data()['content'] );
+		$this->assertArrayNotHasKey( '_links', $response->get_data() );
+		$this->assertArrayNotHasKey( '_embedded', $response->get_data() );
+	}
+
+	/**
 	 * Test that the remote status reaches the client.
 	 *
 	 * A missing object and an unreachable host used to be indistinguishable, so a client could
@@ -572,6 +728,9 @@ class Test_Proxy_Controller extends \WP_UnitTestCase {
 	 * remote object. Requiring `write` would mean a read-only client could not use it, and would
 	 * make a client that only wants to read ask for permission to post.
 	 *
+	 * A bearer token logs its user in, so the token's user is the current user here too: the
+	 * user's own capability must not stand in for the scope the token lacks.
+	 *
 	 * @covers ::register_routes
 	 */
 	public function test_proxy_requires_the_read_scope() {
@@ -587,6 +746,8 @@ class Test_Proxy_Controller extends \WP_UnitTestCase {
 		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/proxy' );
 		$request->set_body_params( array( 'id' => 'https://example.com/gone-forever' ) );
 
+		\wp_set_current_user( self::$user_id );
+
 		// A read-scoped token reaches the handler, which forwards the remote 404.
 		$this->set_oauth_current_token( $this->mock_oauth_token( array( Scope::READ ), self::$user_id ) );
 		$this->assertEquals( 404, $this->server->dispatch( $request )->get_status(), 'A read token may use the proxy.' );
@@ -595,6 +756,11 @@ class Test_Proxy_Controller extends \WP_UnitTestCase {
 		$this->set_oauth_current_token( $this->mock_oauth_token( array( Scope::WRITE ), self::$user_id ) );
 		$this->assertEquals( 403, $this->server->dispatch( $request )->get_status(), 'Write is not the authority to read a remote object.' );
 
+		// Nor does a token that may only receive live updates.
+		$this->set_oauth_current_token( $this->mock_oauth_token( array( Scope::PUSH ), self::$user_id ) );
+		$this->assertEquals( 403, $this->server->dispatch( $request )->get_status(), 'Push is not the authority to read a remote object.' );
+
+		\wp_set_current_user( 0 );
 		\remove_filter( 'pre_http_request', $respond );
 	}
 

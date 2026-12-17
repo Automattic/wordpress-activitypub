@@ -212,10 +212,8 @@ class Test_Token_Controller extends \WP_UnitTestCase {
 		}
 		$_SERVER['REMOTE_ADDR'] = '198.51.100.42';
 
-		$ip            = \Activitypub\get_client_ip();
-		$transient_key = 'ap_oauth_tok_' . \md5( $ip );
-
-		\set_transient( $transient_key, 20, MINUTE_IN_SECONDS );
+		// An allowance of nothing refuses the first request, so no bucket has to be primed.
+		\add_filter( 'activitypub_rate_limit', '__return_zero' );
 
 		try {
 			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/oauth/token' );
@@ -224,17 +222,18 @@ class Test_Token_Controller extends \WP_UnitTestCase {
 			$request->set_param( 'code', 'irrelevant' );
 			$request->set_param( 'redirect_uri', $this->redirect_uri );
 
-			$response = \rest_get_server()->dispatch( $request );
+			// `rest_post_dispatch` runs in `serve_request()`, so the headers are applied here.
+			$response = \apply_filters( 'rest_post_dispatch', \rest_get_server()->dispatch( $request ), \rest_get_server(), $request );
 			$data     = $response->get_data();
 			$headers  = $response->get_headers();
 
 			$this->assertEquals( 429, $response->get_status() );
-			$this->assertEquals( 'rate_limited', $data['error'] );
+			$this->assertEquals( 'rate_limited', $data['error'], 'The body keeps the shape RFC 6749 prescribes.' );
 			$this->assertSame( 'no-store', $headers['Cache-Control'] ?? null, 'Token error responses must set Cache-Control: no-store per RFC 6749 §5.1.' );
 			$this->assertSame( 'no-cache', $headers['Pragma'] ?? null, 'Token error responses must set Pragma: no-cache per RFC 6749 §5.1.' );
-			$this->assertSame( (string) MINUTE_IN_SECONDS, $headers['Retry-After'] ?? null, 'Rate-limit responses must include Retry-After per RFC 6585 §4.' );
+			$this->assertArrayHasKey( 'Retry-After', $headers, 'A refusal says when to come back.' );
 		} finally {
-			\delete_transient( $transient_key );
+			\remove_filter( 'activitypub_rate_limit', '__return_zero' );
 			$this->restore_client_ip_server( $snapshot );
 		}
 	}
@@ -252,9 +251,6 @@ class Test_Token_Controller extends \WP_UnitTestCase {
 			unset( $_SERVER[ $key ] );
 		}
 
-		$empty_ip_transient = 'ap_oauth_tok_' . \md5( '' );
-		\delete_transient( $empty_ip_transient );
-
 		try {
 			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/oauth/token' );
 			$request->set_param( 'grant_type', 'authorization_code' );
@@ -262,15 +258,19 @@ class Test_Token_Controller extends \WP_UnitTestCase {
 			$request->set_param( 'code', 'irrelevant' );
 			$request->set_param( 'redirect_uri', $this->redirect_uri );
 
-			$response = \rest_get_server()->dispatch( $request );
+			// `rest_post_dispatch` runs in `serve_request()`, so the headers are applied here.
+			$response = \apply_filters( 'rest_post_dispatch', \rest_get_server()->dispatch( $request ), \rest_get_server(), $request );
 			$data     = $response->get_data();
 			$headers  = $response->get_headers();
 
 			$this->assertEquals( 429, $response->get_status() );
 			$this->assertEquals( 'rate_limited', $data['error'] );
-			$this->assertSame( (string) MINUTE_IN_SECONDS, $headers['Retry-After'] ?? null, 'Rate-limit responses must include Retry-After per RFC 6585 §4.' );
+
+			// RFC 6585 §4. The value is what is left of the window, so only its range is fixed.
+			$this->assertArrayHasKey( 'Retry-After', $headers );
+			$this->assertGreaterThanOrEqual( 1, (int) $headers['Retry-After'] );
+			$this->assertLessThanOrEqual( MINUTE_IN_SECONDS, (int) $headers['Retry-After'] );
 			// The fail-closed branch must not write a shared empty-IP transient.
-			$this->assertFalse( \get_transient( $empty_ip_transient ) );
 		} finally {
 			$this->restore_client_ip_server( $snapshot );
 		}
@@ -704,5 +704,75 @@ class Test_Token_Controller extends \WP_UnitTestCase {
 		$this->assertEquals( 200, $response->get_status() );
 		$this->assertTrue( $data['active'], 'An administrator must be able to introspect any token.' );
 		$this->assertEquals( $this->client_id, $data['client_id'] );
+	}
+
+	/**
+	 * A token of an administrator is held to its own client, like any other token.
+	 *
+	 * @covers ::revoke
+	 * @covers ::introspect
+	 */
+	public function test_admin_token_is_limited_to_its_client() {
+		$admin_id            = $this->factory->user->create( array( 'role' => 'administrator' ) );
+		$other_client_result = Client::register(
+			array(
+				'name'          => 'Other Client',
+				'redirect_uris' => array( $this->redirect_uri ),
+			)
+		);
+		$other_client_id     = $other_client_result['client_id'];
+
+		$caller_token_data = Token::create( $admin_id, $other_client_id, array( Scope::PUSH ) );
+		$target_token_data = Token::create( $this->user_id, $this->client_id, array( Scope::READ ) );
+
+		$caller_token = Token::validate( $caller_token_data['access_token'] );
+		$this->assertInstanceOf( Token::class, $caller_token );
+
+		$this->set_oauth_current_token( $caller_token );
+		\wp_set_current_user( $admin_id );
+
+		try {
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/oauth/introspect' );
+			$request->set_param( 'token', $target_token_data['access_token'] );
+
+			$data = \rest_get_server()->dispatch( $request )->get_data();
+			$this->assertFalse( $data['active'], 'A token must not introspect a token of another client.' );
+
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/oauth/revoke' );
+			$request->set_param( 'token', $target_token_data['access_token'] );
+
+			$this->assertEquals( 200, \rest_get_server()->dispatch( $request )->get_status() );
+			$this->assertNotWPError( Token::validate( $target_token_data['access_token'] ), 'A token must not revoke a token of another client.' );
+		} finally {
+			Client::delete( $other_client_id );
+		}
+	}
+
+	/**
+	 * The permission checks leave a Bearer token to the OAuth server, which sets the user together
+	 * with the token. A token the server did not accept for the request logs nobody in.
+	 *
+	 * @covers ::revoke_permissions_check
+	 * @covers ::introspect_permissions_check
+	 */
+	public function test_permission_checks_leave_the_token_to_the_oauth_server() {
+		$token_data = Token::create( $this->user_id, $this->client_id, array( Scope::READ ) );
+
+		\wp_set_current_user( 0 );
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $token_data['access_token'];
+
+		try {
+			foreach ( array( 'revoke', 'introspect' ) as $endpoint ) {
+				$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/oauth/' . $endpoint );
+				$request->set_param( 'token', $token_data['access_token'] );
+
+				$this->assertSame( 401, \rest_get_server()->dispatch( $request )->get_status(), $endpoint );
+				$this->assertSame( 0, \get_current_user_id(), $endpoint );
+			}
+
+			$this->assertNotWPError( Token::validate( $token_data['access_token'] ), 'The token is untouched.' );
+		} finally {
+			unset( $_SERVER['HTTP_AUTHORIZATION'] );
+		}
 	}
 }

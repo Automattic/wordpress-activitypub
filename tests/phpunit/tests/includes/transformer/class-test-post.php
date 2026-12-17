@@ -8,6 +8,8 @@
 namespace Activitypub\Tests\Transformer;
 
 use Activitypub\Activity\Base_Object;
+use Activitypub\Post_Types;
+use Activitypub\Tests\Equal_Html;
 use Activitypub\Transformer\Post;
 
 /**
@@ -16,6 +18,8 @@ use Activitypub\Transformer\Post;
  * @coversDefaultClass \Activitypub\Transformer\Post
  */
 class Test_Post extends \WP_UnitTestCase {
+	use Equal_Html;
+
 	/**
 	 * Reflection method for testing protected method.
 	 *
@@ -302,6 +306,40 @@ class Test_Post extends \WP_UnitTestCase {
 		$cached = \get_post_meta( $post, '_activitypub_canonical_url', true );
 
 		$this->assertEquals( $cached, $activitypub_post->get_id() );
+	}
+
+	/**
+	 * A saved permalink applies to the URL and legacy ID, while modern IDs stay stable.
+	 *
+	 * @covers ::get_url
+	 * @covers ::get_id
+	 */
+	public function test_get_url_uses_saved_canonical_url() {
+		$post_id = self::factory()->post->create( array( 'post_status' => 'private' ) );
+		$url     = \home_url( '/previously-published/' );
+		\update_post_meta( $post_id, '_activitypub_canonical_url', $url );
+		\update_option( 'activitypub_last_post_with_permalink_as_id', $post_id );
+
+		$transformer = new Post( \get_post( $post_id ) );
+		$this->assertSame( $url, $transformer->get_url() );
+		$this->assertSame( $url, $transformer->get_id() );
+
+		\update_option( 'activitypub_last_post_with_permalink_as_id', 0 );
+		$this->assertSame( $url, $transformer->get_url() );
+		$this->assertSame( \add_query_arg( 'p', $post_id, \home_url( '/' ) ), $transformer->get_id() );
+	}
+
+	/**
+	 * A trashed post without a saved permalink must not expose its trash URL.
+	 *
+	 * @covers ::get_url
+	 */
+	public function test_get_url_for_trash_without_saved_canonical_url() {
+		$post_id = self::factory()->post->create( array( 'post_status' => 'trash' ) );
+		$this->assertSame( '', \get_post_meta( $post_id, '_activitypub_canonical_url', true ) );
+
+		$transformer = new Post( \get_post( $post_id ) );
+		$this->assertSame( '', $transformer->get_url() );
 	}
 
 	/**
@@ -1280,7 +1318,7 @@ class Test_Post extends \WP_UnitTestCase {
 
 		// Assert that the reply block was transformed into a mention link.
 		// Note: clean_html() strips class from <p> and the mention link doesn't include u-in-reply-to class.
-		$this->assertStringContainsString( '<p><a rel="in-reply-to ugc" class="u-in-reply-to" href="https://example.com/posts/123" title="@author@example.com">@author</a></p>', $object->get_content() );
+		$this->assert_equal_html( '<p><a rel="in-reply-to ugc" class="u-in-reply-to" href="https://example.com/posts/123" title="@author@example.com">@author</a></p><p>This is a test post with a reply block first.</p>', $object->get_content() );
 
 		// Clean up.
 		remove_filter( 'activitypub_pre_http_get_remote_object', $filter_remote_object );
@@ -1312,7 +1350,7 @@ class Test_Post extends \WP_UnitTestCase {
 
 		// Assert that the reply block was not transformed into a mention link.
 		// Note: clean_html() strips target and non-allowed attributes per FEP-b2b8.
-		$this->assertStringContainsString( '<div><p><a title="This post is a response to the referenced content." href="https://example.com/posts/123" class="u-in-reply-to">&#8620;example.com/posts/123</a></p></div>', $content );
+		$this->assert_equal_html( '<p>This is a test post with a reply block that is not first.</p><div><p><a title="This post is a response to the referenced content." href="https://example.com/posts/123" class="u-in-reply-to">&#8620;example.com/posts/123</a></p></div>', $content );
 	}
 
 	/**
@@ -1366,13 +1404,9 @@ class Test_Post extends \WP_UnitTestCase {
 		// Get the content from the object.
 		$content = $object->get_content();
 
-		// Assert that the first reply block was transformed into a mention link.
-		// Note: clean_html() strips class from <p> and the mention link doesn't include u-in-reply-to class.
-		$this->assertStringContainsString( '<p><a rel="in-reply-to ugc" class="u-in-reply-to" href="https://example.com/posts/123" title="@author1@example.com">@author1</a></p>', $content );
-
-		// Assert that the second reply block was NOT transformed into a mention link (should remain as regular reply block).
-		// Note: clean_html() strips target and non-allowed attributes per FEP-b2b8.
-		$this->assertStringContainsString( '<div><p><a title="This post is a response to the referenced content." href="https://other.site/posts/456" class="u-in-reply-to">&#8620;other.site/posts/456</a></p></div>', $content );
+		// Assert that only the first reply block was transformed into a mention link, and the second remains a regular reply block.
+		// Note: clean_html() strips class from <p>, and target and non-allowed attributes per FEP-b2b8.
+		$this->assert_equal_html( '<p><a rel="in-reply-to ugc" class="u-in-reply-to" href="https://example.com/posts/123" title="@author1@example.com">@author1</a></p><p>This is a response to the first post, but also references another post.</p><div><p><a title="This post is a response to the referenced content." href="https://other.site/posts/456" class="u-in-reply-to">&#8620;other.site/posts/456</a></p></div>', $content );
 
 		// Clean up.
 		remove_filter( 'activitypub_pre_http_get_remote_object', $filter_remote_object );
@@ -1460,6 +1494,8 @@ class Test_Post extends \WP_UnitTestCase {
 	 */
 	public function test_get_interaction_policy_no_meta_fallback_to_global_followers() {
 		\update_option( 'activitypub_default_quote_policy', ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS );
+		// The registered meta default reads the option, register it again to pick up the change.
+		Post_Types::register_activitypub_post_meta();
 
 		$post        = $this->create_test_post();
 		$transformer = new Post( $post );
@@ -1471,6 +1507,7 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertStringContainsString( 'followers', $policy['canQuote']['automaticApproval'], 'Should use global default followers policy.' );
 
 		\delete_option( 'activitypub_default_quote_policy' );
+		Post_Types::register_activitypub_post_meta();
 	}
 
 	/**
@@ -1581,10 +1618,10 @@ class Test_Post extends \WP_UnitTestCase {
 		// Mock mentions extraction if the post content contains mention patterns.
 		$content         = $post_data['post_content'] ?? '';
 		$mentions_filter = null;
-		if ( \preg_match( '/@' . ACTIVITYPUB_USERNAME_REGEXP . '/i', $content ) ) {
+		if ( \preg_match( '/@' . ACTIVITYPUB_USERNAME_REGEXP . '/iu', $content ) ) {
 			$mentions_filter = function ( $mentions, $post_content ) {
 				// Extract all mention patterns from content.
-				\preg_match_all( '/@' . ACTIVITYPUB_USERNAME_REGEXP . '/i', $post_content, $all_matches );
+				\preg_match_all( '/@' . ACTIVITYPUB_USERNAME_REGEXP . '/iu', $post_content, $all_matches );
 				foreach ( $all_matches[0] as $match ) {
 					$mentions[ $match ] = 'https://example.com/' . \ltrim( $match, '@' );
 				}
@@ -2702,5 +2739,279 @@ class Test_Post extends \WP_UnitTestCase {
 
 		$this->assertArrayNotHasKey( 'dcterms:subject', $array );
 		$this->assertArrayNotHasKey( 'dcterms', $array );
+	}
+
+	/**
+	 * Media that a membership plugin hides from logged-out visitors is not attached, whoever publishes the post.
+	 *
+	 * @covers ::get_attachment
+	 * @covers ::get_block_attachments
+	 */
+	public function test_media_hidden_from_visitors_is_not_attached() {
+		$public_id  = $this->create_upload_object( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		$paid_id    = $this->create_upload_object( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		$public_src = \wp_get_attachment_url( $public_id );
+		$paid_src   = \wp_get_attachment_url( $paid_id );
+		$image      = '<!-- wp:image {"id":%1$d} --><figure class="wp-block-image"><img src="%2$s" alt="" class="wp-image-%1$d"/></figure><!-- /wp:image -->';
+		$public     = \sprintf( $image, $public_id, $public_src );
+		$paid       = \sprintf( $image, $paid_id, $paid_src );
+		$author_id  = self::factory()->user->create( array( 'role' => 'author' ) );
+
+		$attached = static function ( $content ) use ( $author_id ) {
+			$post_id = self::factory()->post->create(
+				array(
+					'post_author'  => $author_id,
+					'post_content' => $content,
+					'post_status'  => 'publish',
+				)
+			);
+
+			// Published by the author, who can see everything.
+			\wp_set_current_user( $author_id );
+			$attachment = Post::transform( \get_post( $post_id ) )->to_object()->get_attachment();
+			\wp_set_current_user( 0 );
+
+			return \wp_list_pluck( $attachment, 'url' );
+		};
+
+		// A block that only logged-in readers see, like a premium content block.
+		$members_block = '<!-- wp:group --><div class="wp-block-group">' . $paid . '</div><!-- /wp:group -->';
+		$hide_block    = static function ( $html, $block ) {
+			return 'core/group' === $block['blockName'] && ! \is_user_logged_in() ? '' : $html;
+		};
+
+		// Everything after a marker is cut for logged-out readers, like a paywall block.
+		$marker   = '<!-- wp:separator --><hr class="wp-block-separator paywall"/><!-- /wp:separator -->';
+		$cut_rest = static function ( $content ) {
+			$cut = \strpos( $content, '<!-- wp:separator' );
+
+			return \is_user_logged_in() || false === $cut ? $content : \substr( $content, 0, $cut );
+		};
+
+		// Without a membership plugin, both images are attached.
+		$this->assertSame( array( $public_src, $paid_src ), $attached( $public . $members_block ) );
+		$this->assertSame( array( $public_src, $paid_src ), $attached( $public . $marker . $paid ) );
+
+		// A notice in place of the image, where the block still has output.
+		$show_notice = static function ( $html, $block ) {
+			return 'core/image' === $block['blockName'] && \str_contains( $html, 'members-only' ) && ! \is_user_logged_in() ? '<p>Members only.</p>' : $html;
+		};
+		$restricted  = \str_replace( 'class="wp-block-image"', 'class="wp-block-image members-only"', $paid );
+
+		$this->assertSame( array( $public_src, $paid_src ), $attached( $public . $restricted ) );
+
+		\add_filter( 'render_block', $hide_block, 10, 2 );
+		\add_filter( 'render_block', $show_notice, 10, 2 );
+		\add_filter( 'the_content', $cut_rest, 8 );
+
+		$this->assertSame( array( $public_src ), $attached( $public . $restricted ) );
+
+		$this->assertSame( array( $public_src ), $attached( $public . $members_block ) );
+		$this->assertSame( array( $public_src ), $attached( $public . $marker . $paid ) );
+
+		\remove_filter( 'render_block', $hide_block );
+		\remove_filter( 'render_block', $show_notice );
+		\remove_filter( 'the_content', $cut_rest, 8 );
+	}
+
+	/**
+	 * A CDN that rewrites the image URLs in the content does not change the attachments.
+	 *
+	 * @covers ::get_attachment
+	 * @covers ::get_block_attachments
+	 */
+	public function test_attachments_survive_a_cdn_that_rewrites_image_urls() {
+		$image_id = $this->create_upload_object( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		$src      = \wp_get_attachment_url( $image_id );
+
+		// Rewrites every image to another host at the end of `the_content`, as an image CDN does.
+		$cdn = static function ( $content ) {
+			return \str_replace( 'src="http://', 'src="https://cdn.example/', $content );
+		};
+
+		$contents = array(
+			'block'   => \sprintf( '<!-- wp:image {"id":%1$d} --><figure class="wp-block-image"><img src="%2$s" alt="" class="wp-image-%1$d"/></figure><!-- /wp:image -->', $image_id, $src ),
+			'classic' => \sprintf( '<p>Classic post.</p><p><img src="%2$s" alt="" class="wp-image-%1$d"/></p>', $image_id, $src ),
+		);
+
+		\add_filter( 'the_content', $cdn, 999999 );
+		foreach ( $contents as $editor => $content ) {
+			$post_id = self::factory()->post->create(
+				array(
+					'post_content' => $content,
+					'post_status'  => 'publish',
+				)
+			);
+
+			$attachment = Post::transform( \get_post( $post_id ) )->to_object()->get_attachment();
+
+			$this->assertSame( array( $src ), \wp_list_pluck( $attachment, 'url' ), $editor );
+		}
+		\remove_filter( 'the_content', $cdn, 999999 );
+	}
+
+	/**
+	 * Only media of the saved blocks is attached: block markup that other code adds while the content is rendered is not.
+	 *
+	 * @covers ::get_attachment
+	 * @covers ::get_block_attachments
+	 */
+	public function test_media_added_while_rendering_is_not_attached() {
+		$image_id = $this->create_upload_object( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		$other_id = $this->create_upload_object( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		$src      = \wp_get_attachment_url( $image_id );
+
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content' => \sprintf( '<!-- wp:image {"id":%1$d} --><figure class="wp-block-image"><img src="%2$s" alt="" class="wp-image-%1$d"/></figure><!-- /wp:image -->', $image_id, $src ),
+				'post_status'  => 'publish',
+			)
+		);
+
+		// Block markup that is not in the saved content, as an embed or a list of other posts can bring it.
+		$add_block = static function ( $content ) use ( $other_id ) {
+			return $content . \sprintf( '<!-- wp:audio {"id":%d} --><figure class="wp-block-audio"><audio controls src="https://remote.example/a.mp3"></audio></figure><!-- /wp:audio -->', $other_id );
+		};
+
+		\add_filter( 'the_content', $add_block, 8 );
+		$attachment = Post::transform( \get_post( $post_id ) )->to_object()->get_attachment();
+		\remove_filter( 'the_content', $add_block, 8 );
+
+		$this->assertSame( array( $src ), \wp_list_pluck( $attachment, 'url' ) );
+	}
+
+	/**
+	 * The block media filter only gets blocks with a name, and a callback that returns no array changes nothing.
+	 *
+	 * @covers ::get_media_from_blocks
+	 */
+	public function test_block_media_filter() {
+		$image_id = $this->create_upload_object( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		$src      = \wp_get_attachment_url( $image_id );
+		$post_id  = self::factory()->post->create(
+			array(
+				// Text between the two blocks, which the parser returns as a block without a name.
+				'post_content' => \sprintf( '<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->%3$s<!-- wp:image {"id":%1$d} --><figure class="wp-block-image"><img src="%2$s" alt="" class="wp-image-%1$d"/></figure><!-- /wp:image -->', $image_id, $src, "\n\n" ),
+				'post_status'  => 'publish',
+			)
+		);
+
+		$names    = array();
+		$callback = static function ( $media, $block ) use ( &$names ) {
+			$names[] = $block['blockName'];
+
+			return null;
+		};
+
+		\add_filter( 'activitypub_block_media', $callback, 10, 2 );
+		$attachment = Post::transform( \get_post( $post_id ) )->to_object()->get_attachment();
+		\remove_filter( 'activitypub_block_media', $callback );
+
+		$this->assertSame( array( $src ), \wp_list_pluck( $attachment, 'url' ) );
+		$this->assertNotEmpty( $names );
+		$this->assertNotContains( null, $names );
+	}
+
+	/**
+	 * Test that post tags and categories are included in the ActivityStreams object.
+	 *
+	 * @covers ::to_object
+	 * @covers ::get_tag
+	 */
+	public function test_post_tags_and_categories_are_included() {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_title'   => 'Test Post',
+				'post_content' => 'Test content',
+				'post_status'  => 'publish',
+			)
+		);
+
+		$tag = self::factory()->term->create_and_get(
+			array(
+				'taxonomy' => 'post_tag',
+				'name'     => 'Test Tag',
+				'slug'     => 'test-tag',
+			)
+		);
+
+		$category = self::factory()->term->create_and_get(
+			array(
+				'taxonomy'    => 'category',
+				'name'        => 'Test Category',
+				'slug'        => 'test-category',
+				'description' => 'Test category description',
+			)
+		);
+
+		\wp_set_post_terms( $post_id, array( $tag->term_id ), 'post_tag' );
+		\wp_set_post_terms( $post_id, array( $category->term_id ), 'category' );
+
+		$object = Post::transform( \get_post( $post_id ) )->to_object();
+		$tags   = $object->get_tag();
+
+		$this->assertNotEmpty( $tags );
+
+		$hashtag = current(
+			array_filter(
+				$tags,
+				static function ( $tag ) {
+					return 'Hashtag' === $tag['type'];
+				}
+			)
+		);
+
+		$category = current(
+			array_filter(
+				$tags,
+				static function ( $tag ) {
+					return 'Category' === $tag['type'];
+				}
+			)
+		);
+
+		$this->assertNotFalse( $hashtag );
+		$this->assertSame( '#TestTag', $hashtag['name'] );
+		$this->assertSame( \get_term_link( $tag ), $hashtag['href'] );
+
+		$this->assertNotFalse( $category );
+		$this->assertSame( 'Test Category', $category['name'] );
+		$this->assertSame( 'Test category description', $category['summary'] );
+	}
+
+	/**
+	 * The default category federates only once it is renamed: "Uncategorized" says nothing.
+	 *
+	 * @covers ::get_tag
+	 */
+	public function test_default_category_only_when_renamed() {
+		$default = (int) \get_option( 'default_category' );
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content'  => 'Test content',
+				'post_status'   => 'publish',
+				'post_category' => array( $default ),
+			)
+		);
+
+		$categories = static function () use ( $post_id ) {
+			$tags = Post::transform( \get_post( $post_id ) )->to_object()->get_tag();
+
+			return \array_column(
+				\array_filter(
+					(array) $tags,
+					static function ( $tag ) {
+						return 'Category' === $tag['type'];
+					}
+				),
+				'name'
+			);
+		};
+
+		\wp_update_term( $default, 'category', array( 'name' => 'Uncategorized' ) );
+		$this->assertSame( array(), $categories(), 'The untouched default category is skipped.' );
+
+		\wp_update_term( $default, 'category', array( 'name' => 'Notes' ) );
+		$this->assertSame( array( 'Notes' ), $categories(), 'A renamed default category federates.' );
 	}
 }

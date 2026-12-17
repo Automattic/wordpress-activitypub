@@ -68,6 +68,8 @@ class Followers extends \WP_List_Table {
 
 	/**
 	 * Process action.
+	 *
+	 * @return void
 	 */
 	public function process_action() {
 		if ( ! \current_user_can( 'edit_user', $this->user_id ) ) {
@@ -207,6 +209,8 @@ class Followers extends \WP_List_Table {
 
 	/**
 	 * Process admin notices based on query parameters.
+	 *
+	 * @return void
 	 */
 	public function process_admin_notices() {
 		\settings_errors( 'activitypub' );
@@ -214,6 +218,8 @@ class Followers extends \WP_List_Table {
 
 	/**
 	 * Prepare items.
+	 *
+	 * @return void
 	 */
 	public function prepare_items() {
 		$page_num = $this->get_pagenum();
@@ -240,8 +246,8 @@ class Followers extends \WP_List_Table {
 		$this->items = array();
 		$this->set_pagination_args(
 			array(
-				'total_items' => $counter,
-				'total_pages' => \ceil( $counter / $per_page ),
+				'total_items' => (int) $counter,
+				'total_pages' => (int) \ceil( $counter / $per_page ),
 				'per_page'    => $per_page,
 			)
 		);
@@ -318,7 +324,12 @@ class Followers extends \WP_List_Table {
 	 * @return string
 	 */
 	public function column_cb( $item ) {
-		return \sprintf( '<input type="checkbox" name="followers[]" value="%s" />', \esc_attr( $item['id'] ) );
+		return \sprintf(
+			'<input id="cb-select-%1$s" type="checkbox" name="followers[]" value="%1$s" /><label for="cb-select-%1$s"><span class="screen-reader-text">%2$s</span></label>',
+			\esc_attr( $item['id'] ),
+			/* translators: %s: Follower's username. */
+			\esc_html( \sprintf( \__( 'Select %s', 'activitypub' ), $item['username'] ) )
+		);
 	}
 
 	/**
@@ -370,6 +381,8 @@ class Followers extends \WP_List_Table {
 
 	/**
 	 * Message to be displayed when there are no followers.
+	 *
+	 * @return void
 	 */
 	public function no_items() {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
@@ -428,7 +441,7 @@ class Followers extends \WP_List_Table {
 					'<a href="%s" aria-label="%s">%s</a>',
 					$this->get_action_url( 'follow', $item['id'] ),
 					/* translators: %s: username. */
-					\esc_attr( \sprintf( \__( 'Follow %s', 'activitypub' ), $item['username'] ) ),
+					\esc_attr( \sprintf( \__( 'Follow back %s', 'activitypub' ), $item['username'] ) ),
 					\esc_html__( 'Follow back', 'activitypub' )
 				);
 			}

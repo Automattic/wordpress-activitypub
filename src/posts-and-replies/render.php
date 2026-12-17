@@ -30,7 +30,6 @@ if ( ! \in_array( $active_tab, array( 'posts', 'posts-and-replies' ), true ) ) {
 
 $current_url = \remove_query_arg( array( 'filter', 'paged' ) );
 $posts_url   = \add_query_arg( 'filter', 'posts', $current_url );
-$all_url     = \add_query_arg( 'filter', 'posts-and-replies', $current_url );
 
 $wrapper_attributes = \get_block_wrapper_attributes();
 ?>
@@ -38,7 +37,7 @@ $wrapper_attributes = \get_block_wrapper_attributes();
 	<div class="ap-tabs">
 		<a
 			class="ap-tabs__tab <?php echo 'posts-and-replies' === $active_tab ? 'is-active' : ''; ?>"
-			href="<?php echo \esc_url( $all_url ); ?>"
+			href="<?php echo \esc_url( $current_url ); ?>"
 			<?php echo 'posts-and-replies' === $active_tab ? 'aria-current="page"' : ''; ?>
 		>
 			<?php \esc_html_e( 'Posts & Replies', 'activitypub' ); ?>

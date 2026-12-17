@@ -13,7 +13,11 @@ namespace Activitypub\Rest;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Http;
 use Activitypub\OAuth\Scope;
+use Activitypub\Proxy;
 use Activitypub\Webfinger;
+
+use function Activitypub\is_actor;
+use function Activitypub\object_to_id;
 
 /**
  * Proxy Controller.
@@ -22,6 +26,7 @@ use Activitypub\Webfinger;
  * Allows C2S clients to fetch remote ActivityPub objects through their home server.
  */
 class Proxy_Controller extends \WP_REST_Controller {
+	use Rate_Limit;
 	use Event_Stream;
 	use Reader_Permission;
 	use Verification;
@@ -42,6 +47,8 @@ class Proxy_Controller extends \WP_REST_Controller {
 
 	/**
 	 * Register routes.
+	 *
+	 * @return void
 	 */
 	public function register_routes() {
 		\register_rest_route(
@@ -59,6 +66,12 @@ class Proxy_Controller extends \WP_REST_Controller {
 					 * not a write in the sense `write` grants.
 					 */
 					'permission_callback' => function ( $request ) {
+						$allowance = $this->rate_limit( 'proxy', 30, $request );
+
+						if ( \is_wp_error( $allowance ) ) {
+							return $allowance;
+						}
+
 						// Editors use this from the block editor with a cookie + nonce; apps use OAuth.
 						if ( ! \is_wp_error( $this->check_reader_capability() ) ) {
 							return true;
@@ -116,7 +129,7 @@ class Proxy_Controller extends \WP_REST_Controller {
 	 * @return string The sanitized value.
 	 */
 	public function sanitize_url( $url ) {
-		$decoded = \urldecode( $url );
+		$decoded = \rawurldecode( $url );
 
 		if ( Webfinger::is_acct( $decoded ) ) {
 			return $decoded;
@@ -140,7 +153,7 @@ class Proxy_Controller extends \WP_REST_Controller {
 	 * @return bool True if valid, false otherwise.
 	 */
 	public function validate_url( $url ) {
-		$decoded_url = \urldecode( $url );
+		$decoded_url = \rawurldecode( $url );
 
 		if ( Webfinger::is_acct( $decoded_url ) ) {
 			return true;
@@ -164,42 +177,9 @@ class Proxy_Controller extends \WP_REST_Controller {
 	 * @return \WP_REST_Response|\WP_Error Response object on success, WP_Error on failure.
 	 */
 	public function create_item( $request ) {
-		// Rate-limit proxy requests (max 30 per minute per user).
-		$user_id       = \get_current_user_id();
-		$transient_key = 'ap_proxy_' . $user_id;
-		$count         = (int) \get_transient( $transient_key );
-
-		if ( $count >= 30 ) {
-			return new \WP_Error(
-				'activitypub_rate_limit',
-				\__( 'Too many proxy requests. Please try again later.', 'activitypub' ),
-				array( 'status' => 429 )
-			);
-		}
-
-		\set_transient( $transient_key, $count + 1, MINUTE_IN_SECONDS );
-
 		$url = $request->get_param( 'id' );
 
-		// Try to fetch as an actor first using Remote_Actors which handles caching.
-		$post = Remote_Actors::fetch_by_various( $url );
-
-		if ( ! \is_wp_error( $post ) ) {
-			$actor = Remote_Actors::get_actor( $post );
-
-			if ( ! \is_wp_error( $actor ) ) {
-				$response = new \WP_REST_Response( $actor->to_array(), 200 );
-				$response->header( 'Content-Type', 'application/activity+json; charset=' . \get_option( 'blog_charset' ) );
-
-				return $response;
-			}
-		}
-
-		/*
-		 * Fall back to fetching as a generic object. Actors are already resolved and
-		 * cached above via fetch_by_various(), so this path only proxies the object.
-		 */
-		$object = Http::get_remote_object( $url );
+		$object = Proxy::get( $url );
 
 		if ( \is_wp_error( $object ) ) {
 			/*
@@ -217,6 +197,15 @@ class Proxy_Controller extends \WP_REST_Controller {
 				array( 'status' => $status ?: 502 )
 			);
 		}
+
+		// Existing actor features still need an anchor, but the profile returned comes from the Proxy.
+		$id = object_to_id( $object );
+		if ( $id && is_actor( $object ) && \is_wp_error( Remote_Actors::get_by_uri( $id ) ) ) {
+			Remote_Actors::upsert( $object );
+		}
+
+		// Links in the response are dispatched by core on `_embed`; a remote document must not set them.
+		unset( $object['_links'], $object['_embedded'] );
 
 		$response = new \WP_REST_Response( $object, 200 );
 		$response->header( 'Content-Type', 'application/activity+json; charset=' . \get_option( 'blog_charset' ) );
@@ -258,7 +247,7 @@ class Proxy_Controller extends \WP_REST_Controller {
 	public function get_stream( $request ) {
 		$remote_id = $request->get_param( 'id' );
 
-		$object = Http::get_remote_object( $remote_id );
+		$object = Proxy::get( $remote_id );
 
 		if ( \is_wp_error( $object ) ) {
 			return new \WP_Error(

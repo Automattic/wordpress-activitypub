@@ -10,10 +10,15 @@ namespace Activitypub\Collection;
 use Activitypub\Emoji;
 use Activitypub\Sanitize;
 
+use function Activitypub\date_to_timestamp;
+use function Activitypub\get_id_hash;
+use function Activitypub\get_stored_id_forms;
 use function Activitypub\is_same_actor;
 use function Activitypub\is_same_host;
+use function Activitypub\object_to_id;
 use function Activitypub\object_to_uri;
 use function Activitypub\process_remote_media;
+use function Activitypub\string_or_empty;
 
 /**
  * Remote Posts collection.
@@ -40,6 +45,20 @@ class Remote_Posts {
 	const MAX_ITEMS = 5000;
 
 	/**
+	 * Maximum number of hashtags stored for one post.
+	 *
+	 * @var int
+	 */
+	const MAX_HASHTAGS = 30;
+
+	/**
+	 * Maximum length of a hashtag that is stored, in characters.
+	 *
+	 * @var int
+	 */
+	const MAX_HASHTAG_LENGTH = 100;
+
+	/**
 	 * Number of items to process per batch during purge.
 	 *
 	 * @var int
@@ -63,7 +82,12 @@ class Remote_Posts {
 	 */
 	public static function add( $activity, $recipients ) {
 		$recipients      = (array) $recipients;
-		$activity_object = $activity['object'];
+		$activity_object = $activity['object'] ?? null;
+
+		$valid = self::check_object_id( $activity_object );
+		if ( \is_wp_error( $valid ) ) {
+			return $valid;
+		}
 
 		$existing = self::get_by_guid( $activity_object['id'] );
 		// If post exists, call update instead.
@@ -96,7 +120,7 @@ class Remote_Posts {
 		}
 
 		// Post doesn't exist, create new post.
-		$actor = Remote_Actors::fetch_by_uri( object_to_uri( $activity_object['attributedTo'] ) );
+		$actor = Remote_Actors::fetch_by_uri( object_to_id( $activity_object['attributedTo'] ) );
 
 		if ( \is_wp_error( $actor ) ) {
 			return $actor;
@@ -141,11 +165,15 @@ class Remote_Posts {
 	 */
 	public static function get_by_guid( $guid ) {
 		global $wpdb;
+		list( $inserted, $updated, $raw, $updated_in_admin ) = get_stored_id_forms( $guid );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$post_id = $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT ID FROM $wpdb->posts WHERE guid=%s AND post_type=%s",
-				\esc_url( $guid ),
+				"SELECT ID FROM $wpdb->posts WHERE CAST(guid AS BINARY) IN (%s, %s, %s, %s) AND post_type=%s ORDER BY ID ASC",
+				$inserted,
+				$updated,
+				$raw,
+				$updated_in_admin,
 				self::POST_TYPE
 			)
 		);
@@ -172,28 +200,30 @@ class Remote_Posts {
 	public static function update( $activity, $recipients ) {
 		$recipients = (array) $recipients;
 
+		$valid = self::check_object_id( $activity['object'] ?? null );
+		if ( \is_wp_error( $valid ) ) {
+			return $valid;
+		}
+
 		$post = self::get_by_guid( $activity['object']['id'] );
 		if ( \is_wp_error( $post ) ) {
 			return $post;
 		}
 
 		/*
-		 * Only the post's author may update it. When the activity carries an actor (every
-		 * signature-verified inbound activity does), compare it against the remote actor
+		 * Only the post's author may update it. Compare the actor against the remote actor
 		 * stored when the post was first cached (its guid is the actor URI), so a remote
 		 * server cannot overwrite another host's cached post by sending an Update whose
 		 * object.id points at a post it does not own. The actor must be used here, not the
 		 * payload's attributedTo, because only the actor is bound to the HTTP signature.
+		 * An activity without an actor owns nothing, like in add().
 		 */
-		if ( isset( $activity['actor'] ) ) {
-			$owner = \get_post( (int) \get_post_meta( $post->ID, '_activitypub_remote_actor_id', true ) );
-			if ( ! $owner instanceof \WP_Post || object_to_uri( $activity['actor'] ) !== $owner->guid ) {
-				return new \WP_Error(
-					'activitypub_update_forbidden',
-					\__( 'Update failed: the actor does not own this post.', 'activitypub' ),
-					array( 'status' => 403 )
-				);
-			}
+		if ( ! Remote_Actors::has_uri( (int) \get_post_meta( $post->ID, '_activitypub_remote_actor_id', true ), $activity['actor'] ?? '' ) ) {
+			return new \WP_Error(
+				'activitypub_update_forbidden',
+				\__( 'Update failed: the actor does not own this post.', 'activitypub' ),
+				array( 'status' => 403 )
+			);
 		}
 
 		$post_array       = self::activity_to_post( $activity['object'] );
@@ -256,9 +286,9 @@ class Remote_Posts {
 		}
 
 		foreach ( $tags as $tag ) {
-			if ( isset( $tag['type'] ) && 'Hashtag' === $tag['type'] && isset( $tag['name'] ) ) {
+			if ( isset( $tag['type'] ) && 'Hashtag' === $tag['type'] ) {
 				// Strip # prefix, trim whitespace, and sanitize.
-				$normalized = \trim( \ltrim( $tag['name'], '#' ) );
+				$normalized = \trim( \ltrim( string_or_empty( $tag['name'] ?? null ), '#' ) );
 				$normalized = \wp_strip_all_tags( $normalized );
 
 				if ( ! empty( $normalized ) ) {
@@ -271,9 +301,30 @@ class Remote_Posts {
 	}
 
 	/**
+	 * Get the hashtags a post stores.
+	 *
+	 * The first MAX_HASHTAGS unique names, without the ones longer than MAX_HASHTAG_LENGTH.
+	 *
+	 * @param array $tags Array of ActivityPub tags.
+	 *
+	 * @return string[] The hashtag names.
+	 */
+	private static function get_stored_hashtags( $tags ) {
+		$hashtags = \array_filter(
+			self::extract_hashtags( $tags ),
+			static function ( $tag ) {
+				return \mb_strlen( $tag ) <= self::MAX_HASHTAG_LENGTH;
+			}
+		);
+
+		return \array_slice( \array_unique( $hashtags ), 0, self::MAX_HASHTAGS );
+	}
+
+	/**
 	 * Remove hashtags from content.
 	 *
-	 * Removes hashtags that appear at the end of the content.
+	 * Removes the hashtags the post stores from the run of hashtags at the end of the content,
+	 * so a hashtag only leaves the content when it is kept as a term.
 	 * Handles both plain text and HTML content, including hashtags within anchor tags.
 	 *
 	 * @param string $content The content to process.
@@ -286,27 +337,42 @@ class Remote_Posts {
 			return $content;
 		}
 
-		// Extract and normalize hashtags from tag objects.
-		$normalized_tags = self::extract_hashtags( $tags );
+		// The hashtags the post stores.
+		$normalized_tags = self::get_stored_hashtags( $tags );
 
 		if ( empty( $normalized_tags ) ) {
 			return $content;
 		}
 
-		// Build pattern to match trailing hashtags (at end of content or before closing tags).
-		$tag_patterns = array();
-		foreach ( $normalized_tags as $tag ) {
-			$escaped_tag    = \preg_quote( $tag, '/' );
-			$tag_patterns[] = '(?:<a[^>]*>\s*)?#' . $escaped_tag . '(?=\s|<|$)(?:\s*<\/a>)?';
-		}
+		/*
+		 * One hashtag, plain or in an anchor tag. The pattern does not grow with the number of tags,
+		 * and a name holds no quote or angle bracket, so a hashtag never reaches into a tag.
+		 */
+		$hashtag = '\s+(?:<a[^>]*>\s*)?#([^\s<>"\']+)(?:\s*<\/a>)?';
+		$known   = \array_flip( \array_map( 'strtolower', $normalized_tags ) );
 
 		/*
 		 * Pattern explanation:
-		 * Match one or more hashtags (plain or in anchor tags) at the end of content.
-		 * The pattern matches trailing hashtags before closing HTML tags or at end of string.
+		 * Match the run of hashtags at the end of content, before closing HTML tags or the end of
+		 * the string. A run that is not at the end is skipped as a whole, so it is only read once.
 		 */
-		$pattern = '/(?:\s+(?:' . \implode( '|', $tag_patterns ) . '))+(?=\s*(?:<\/[^>]+>)*\s*$)/i';
-		$content = \preg_replace( $pattern, '', $content );
+		$stripped = \preg_replace_callback(
+			'/(?:' . $hashtag . ')++(*SKIP)(?=\s*(?:<\/[^>]+>)*\s*$)/i',
+			static function ( $run ) use ( $hashtag, $known ) {
+				// Remove the hashtags the post stores and keep the others.
+				return \preg_replace_callback(
+					'/' . $hashtag . '/i',
+					static function ( $item ) use ( $known ) {
+						return isset( $known[ \strtolower( $item[1] ) ] ) ? '' : $item[0];
+					},
+					$run[0]
+				);
+			},
+			$content
+		);
+
+		// A failed match keeps the content as it is.
+		$content = $stripped ?? $content;
 
 		// Clean up any extra whitespace at end of paragraphs.
 		$content = \preg_replace( '/<p>\s*<\/p>/', '', $content );
@@ -314,6 +380,27 @@ class Remote_Posts {
 		$content = \preg_replace( '/\s+<\/strong>/', '</strong>', $content );
 
 		return \trim( $content );
+	}
+
+	/**
+	 * Check the id a post is stored under.
+	 *
+	 * A post is stored under its id, and other servers decide the types in their documents.
+	 *
+	 * @param array|null $activity_object The object of the activity.
+	 *
+	 * @return true|\WP_Error True when the id is a string, otherwise an error.
+	 */
+	private static function check_object_id( $activity_object ) {
+		if ( \is_string( $activity_object['id'] ?? null ) ) {
+			return true;
+		}
+
+		return new \WP_Error(
+			'activitypub_invalid_object_id',
+			\__( 'The object id must be a string.', 'activitypub' ),
+			array( 'status' => 400 )
+		);
 	}
 
 	/**
@@ -328,7 +415,9 @@ class Remote_Posts {
 			return new \WP_Error( 'invalid_activity', \__( 'Invalid activity format', 'activitypub' ) );
 		}
 
-		$gm_date = \gmdate( 'Y-m-d H:i:s', \strtotime( $activity['published'] ?? 'now' ) );
+		$published = date_to_timestamp( $activity['published'] ?? null );
+		// A post is never dated in the future, so it is stored as published, not scheduled.
+		$gm_date = \gmdate( 'Y-m-d H:i:s', $published ? \min( $published, \time() ) : \time() );
 
 		// Sanitize content and remove hashtags.
 		$content = isset( $activity['content'] ) ? Sanitize::content( $activity['content'] ) : '';
@@ -346,17 +435,15 @@ class Remote_Posts {
 		 * reason.
 		 */
 		return array(
-			'post_title'    => \is_string( $activity['name'] ?? null ) ? \wp_slash( \wp_strip_all_tags( $activity['name'] ) ) : '',
+			'post_title'    => \wp_slash( \wp_strip_all_tags( string_or_empty( $activity['name'] ?? null ) ) ),
 			'post_content'  => \wp_slash( $content ),
 			'post_excerpt'  => \wp_slash( \is_string( $activity['summary'] ?? null ) ? \wp_strip_all_tags( $activity['summary'] ) : \wp_trim_words( $content, 55 ) ),
 			'post_status'   => 'publish',
 			'post_type'     => self::POST_TYPE,
 			'post_date_gmt' => $gm_date,
 			'post_date'     => \get_date_from_gmt( $gm_date ),
-			// Store the GUID the way get_by_guid() looks it up, which is with esc_url(): an
-			// ampersand becomes `&#038;`. Passing it unescaped instead lets `pre_post_guid`
-			// store it as `&amp;`, and the two spellings never match.
-			'guid'          => isset( $activity['id'] ) ? \esc_url( $activity['id'] ) : '',
+			'guid'          => isset( $activity['id'] ) ? \esc_url_raw( $activity['id'] ) : '',
+			'post_name'     => isset( $activity['id'] ) ? get_id_hash( $activity['id'] ) : '',
 		);
 	}
 
@@ -365,13 +452,15 @@ class Remote_Posts {
 	 *
 	 * @param int   $post_id         The post ID.
 	 * @param array $activity_object The activity object data.
+	 *
+	 * @return void
 	 */
 	private static function add_taxonomies( $post_id, $activity_object ) {
 		// Save Object Type as Taxonomy item.
-		\wp_set_post_terms( $post_id, array( $activity_object['type'] ), 'ap_object_type' );
+		\wp_set_post_terms( $post_id, array( string_or_empty( $activity_object['type'] ?? null ) ), 'ap_object_type' );
 
 		// Save the Hashtags as Taxonomy items.
-		$tags = self::extract_hashtags( $activity_object['tag'] ?? array() );
+		$tags = self::get_stored_hashtags( $activity_object['tag'] ?? array() );
 
 		\wp_set_post_terms( $post_id, $tags, 'ap_tag' );
 	}
@@ -380,12 +469,20 @@ class Remote_Posts {
 	 * Extract media attachments from an activity object.
 	 *
 	 * Extracts attachments with URL, alt text, and media type for appending to content.
+	 * Inspects at most 20 candidates, or the requested limit if higher, including unusable items.
 	 *
-	 * @param array $activity_object The activity object data.
+	 * @param array  $activity_object The activity object data.
+	 * @param int    $limit           Maximum number of attachments. Default 20.
+	 * @param string $attachment_type Optional media type to include, such as 'image'.
 	 *
-	 * @return array Array of attachments with 'url', 'alt', and 'type' keys.
+	 * @return array<int, array{url: string, alt: string, type: string}> Array of attachments with 'url', 'alt', and 'type' keys.
 	 */
-	private static function extract_attachments( $activity_object ) {
+	public static function extract_attachments( $activity_object, $limit = 20, $attachment_type = '' ) {
+		$limit = (int) $limit;
+		if ( $limit <= 0 ) {
+			return array();
+		}
+
 		$items = $activity_object['attachment'] ?? array();
 
 		/*
@@ -394,20 +491,16 @@ class Remote_Posts {
 		 */
 		if ( empty( $items ) && ! empty( $activity_object['image'] ) ) {
 			$items = $activity_object['image'];
+		}
 
-			// AS2 allows a bare URL string for `image`.
-			if ( \is_string( $items ) ) {
-				$items = array( 'url' => $items );
-			}
-
-			if ( \is_object( $items ) ) {
-				$items = \get_object_vars( $items );
-			}
-
-			// A single `Image` object rather than a list of them.
-			if ( \is_array( $items ) && ! \array_is_list( $items ) ) {
-				$items = array( $items );
-			}
+		if ( \is_string( $items ) ) {
+			$items = array( 'url' => $items );
+		}
+		if ( \is_object( $items ) ) {
+			$items = \get_object_vars( $items );
+		}
+		if ( \is_array( $items ) && ! \array_is_list( $items ) ) {
+			$items = array( $items );
 		}
 
 		if ( empty( $items ) || ! \is_array( $items ) ) {
@@ -415,7 +508,7 @@ class Remote_Posts {
 		}
 
 		$attachments = array();
-		foreach ( $items as $attachment ) {
+		foreach ( \array_slice( $items, 0, \max( 20, $limit ) ) as $attachment ) {
 			if ( \is_object( $attachment ) ) {
 				$attachment = \get_object_vars( $attachment );
 			}
@@ -431,23 +524,44 @@ class Remote_Posts {
 			if ( empty( $url ) || ! \is_string( $url ) ) {
 				continue;
 			}
+			$mime_type = \strtolower( string_or_empty( $attachment['mediaType'] ?? null ) );
 
-			$mime_type = $attachment['mediaType'] ?? '';
-
-			if ( \str_starts_with( $mime_type, 'video/' ) ) {
+			if ( '' === $mime_type ) {
+				// Without a media type, only the object type can mark audio or video.
+				$type = \strtolower( string_or_empty( $attachment['type'] ?? null ) );
+				$type = \in_array( $type, array( 'audio', 'video' ), true ) ? $type : 'image';
+			} elseif ( \str_starts_with( $mime_type, 'video/' ) ) {
 				$type = 'video';
 			} elseif ( \str_starts_with( $mime_type, 'audio/' ) ) {
 				$type = 'audio';
-			} else {
+			} elseif ( \str_starts_with( $mime_type, 'image/' ) ) {
 				$type = 'image';
+			} else {
+				$type = 'document';
+			}
+
+			if ( $attachment_type && $attachment_type !== $type ) {
+				continue;
+			}
+
+			// Only absolute HTTP(S) URLs; the media cache checks the host before downloading.
+			if (
+				! \wp_parse_url( $url, PHP_URL_HOST ) ||
+				! \in_array( \strtolower( \wp_parse_url( $url, PHP_URL_SCHEME ) ?? '' ), array( 'http', 'https' ), true ) ||
+				! \esc_url_raw( $url, array( 'http', 'https' ) )
+			) {
+				continue;
 			}
 
 			$attachments[] = array(
 				'url'  => $url,
-				// Same treatment the import path gives this field: remote JSON can hand us an array.
-				'alt'  => \is_string( $attachment['name'] ?? null ) ? \wp_strip_all_tags( $attachment['name'] ) : '',
+				// Descriptions are plain text; HTML attribute escaping happens when building the image.
+				'alt'  => \wp_check_invalid_utf8( string_or_empty( $attachment['name'] ?? null ) ),
 				'type' => $type,
 			);
+			if ( \count( $attachments ) >= $limit ) {
+				break;
+			}
 		}
 
 		return $attachments;
@@ -550,6 +664,8 @@ class Remote_Posts {
 	 *
 	 * @param int   $post_id  The post ID.
 	 * @param int[] $user_ids The user ID or array of user IDs to add.
+	 *
+	 * @return void
 	 */
 	public static function add_recipients( $post_id, $user_ids ) {
 		foreach ( $user_ids as $user_id ) {

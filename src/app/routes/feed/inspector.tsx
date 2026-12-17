@@ -14,7 +14,8 @@ import type { UseNavigateResult } from '@wordpress/route';
  * WordPress dependencies
  */
 import { Button, Spinner, Card, CardBody, CardHeader } from '@wordpress/components';
-import { useEntityRecord, useEntityRecords } from '@wordpress/core-data';
+import { useEntityRecords, store as coreStore } from '@wordpress/core-data';
+import { useSelect } from '@wordpress/data';
 import type { Term } from '@wordpress/core-data';
 import { sprintf, __ } from '@wordpress/i18n';
 import { decodeEntities } from '@wordpress/html-entities';
@@ -27,7 +28,7 @@ import { close } from '@wordpress/icons';
 import Avatar from '../../components/avatar';
 import { getRelativeTime, safeUrl } from '../../utils';
 import { useTagFilter } from '../../hooks/use-tag-filter';
-import { useSearch, useNavigate } from '../../router';
+import { useSearch, useNavigate } from '@wordpress/route';
 import type { ActorInfo, Comment, FeedPost } from '../../types';
 
 interface RenderHTMLProps {
@@ -50,26 +51,47 @@ const RenderHTML = ( { html }: RenderHTMLProps ): ReactNode => (
 );
 
 interface SearchParams {
-	postId?: number;
+	postIds?: string[];
 }
 
 export default function FeedInspector(): ReactNode {
 	const search: SearchParams = useSearch( { strict: false } ) as SearchParams;
 	const navigate: UseNavigateResult< string > = useNavigate();
-	const id: number | undefined = search.postId;
+	const id: number | undefined = search.postIds?.[ 0 ] ? Number( search.postIds[ 0 ] ) : undefined;
 
-	// Close inspector by removing postId from search params
+	// Close inspector by removing postIds from search params
 	const onClose: () => void = (): void => {
 		void navigate( {
 			search: ( ( prev: Record< string, unknown > ): Record< string, unknown > => {
-				const { postId: _, ...rest } = prev as SearchParams;
+				const { postIds: _, ...rest } = prev as SearchParams;
 				return rest;
 			} ) as never,
+			viewTransition: false,
 		} );
 	};
 
-	const { record: post, isResolving: isLoading } = useEntityRecord< FeedPost >( 'postType', 'ap_post', id ?? 0 );
+	/*
+	 * `useEntityRecord()` always asks in the edit context, which core only answers for a post the
+	 * user may edit. The view context returns the same fields to everybody who may read the post.
+	 */
+	const { record: post, isResolving: isLoading } = useSelect(
+		( select ): { record: FeedPost | undefined; isResolving: boolean } => {
+			const args: [ string, string, number, { context: string } ] = [
+				'postType',
+				'ap_post',
+				id ?? 0,
+				{ context: 'view' },
+			];
+
+			return {
+				record: select( coreStore ).getEntityRecord< FeedPost >( ...args ),
+				isResolving: select( coreStore ).isResolving( 'getEntityRecord', args ),
+			};
+		},
+		[ id ]
+	);
 	const { records: comments, isResolving: isLoadingComments } = useEntityRecords< Comment >( 'root', 'comment', {
+		context: 'view',
 		post: id ?? 0,
 		order: 'asc',
 		orderby: 'date',
@@ -78,6 +100,7 @@ export default function FeedInspector(): ReactNode {
 	// Fetch tag terms if the post has tags - must be called before early return
 	const tagIds: number[] = post?.ap_tag || [];
 	const { records: terms } = useEntityRecords< Term >( 'taxonomy', 'ap_tag', {
+		context: 'view',
 		include: tagIds,
 	} );
 

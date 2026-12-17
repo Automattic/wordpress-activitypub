@@ -58,6 +58,8 @@ class Blocked_Actors extends \WP_List_Table {
 
 	/**
 	 * Process action.
+	 *
+	 * @return void
 	 */
 	public function process_action() {
 		if ( ! \current_user_can( 'edit_user', $this->user_id ) ) {
@@ -154,6 +156,8 @@ class Blocked_Actors extends \WP_List_Table {
 
 	/**
 	 * Process admin notices based on query parameters.
+	 *
+	 * @return void
 	 */
 	public function process_admin_notices() {
 		\settings_errors( 'activitypub' );
@@ -161,6 +165,8 @@ class Blocked_Actors extends \WP_List_Table {
 
 	/**
 	 * Prepare items.
+	 *
+	 * @return void
 	 */
 	public function prepare_items() {
 		$page_num = $this->get_pagenum();
@@ -188,8 +194,8 @@ class Blocked_Actors extends \WP_List_Table {
 		$this->items = array();
 		$this->set_pagination_args(
 			array(
-				'total_items' => $counter,
-				'total_pages' => \ceil( $counter / $per_page ),
+				'total_items' => (int) $counter,
+				'total_pages' => (int) \ceil( $counter / $per_page ),
 				'per_page'    => $per_page,
 			)
 		);
@@ -231,7 +237,12 @@ class Blocked_Actors extends \WP_List_Table {
 	 * @return string
 	 */
 	public function column_cb( $item ) {
-		return \sprintf( '<input type="checkbox" name="blocked[]" value="%s" />', \esc_attr( $item['id'] ) );
+		return \sprintf(
+			'<input id="cb-select-%1$s" type="checkbox" name="blocked[]" value="%1$s" /><label for="cb-select-%1$s"><span class="screen-reader-text">%2$s</span></label>',
+			\esc_attr( $item['id'] ),
+			/* translators: %s: Username of the blocked account. */
+			\esc_html( \sprintf( \__( 'Select %s', 'activitypub' ), $item['username'] ) )
+		);
 	}
 
 	/**
@@ -284,6 +295,8 @@ class Blocked_Actors extends \WP_List_Table {
 
 	/**
 	 * Message to be displayed when there are no blocked actors.
+	 *
+	 * @return void
 	 */
 	public function no_items() {
 		\esc_html_e( 'No blocked actors found.', 'activitypub' );
@@ -322,6 +335,8 @@ class Blocked_Actors extends \WP_List_Table {
 	 * Single row.
 	 *
 	 * @param array $item Item.
+	 *
+	 * @return void
 	 */
 	public function single_row( $item ) {
 		\printf(

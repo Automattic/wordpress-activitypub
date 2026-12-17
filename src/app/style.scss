@@ -16,11 +16,15 @@
 	right: 0;
 	bottom: 0;
 
-	.boot-layout__inspector {
+	// Line boot's inspector column up with the stage card; the corner radius
+	// stays boot's, its view transitions are drawn with that radius. Boot's
+	// class names are not stable (hashed since WordPress 7.2), so the column
+	// is found by the inspector it holds.
+	:has(> .activitypub-inspector, > .activitypub-inspector-loading) {
 
 		@include mixins.break-medium() {
-			margin: var(--wpds-spacing-40, 16px) var(--wpds-spacing-40, 16px) var(--wpds-spacing-40, 16px) 0;
-			border-radius: var(--wpds-border-radius-large, 8px);
+			margin-block: var(--wpds-dimension-gap-lg, 16px);
+			margin-inline: 0 var(--wpds-dimension-gap-lg, 16px);
 		}
 	}
 }

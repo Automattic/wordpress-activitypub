@@ -22,6 +22,8 @@ class Dashboard {
 
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_action( 'wp_dashboard_setup', array( self::class, 'add_dashboard_widgets' ) );
@@ -30,6 +32,8 @@ class Dashboard {
 
 	/**
 	 * Add Dashboard widgets.
+	 *
+	 * @return void
 	 */
 	public static function add_dashboard_widgets() {
 		// Plugin news widget.
@@ -75,6 +79,8 @@ class Dashboard {
 	 * Enqueue scripts for the dashboard widgets.
 	 *
 	 * @param string $hook The current admin page.
+	 *
+	 * @return void
 	 */
 	public static function enqueue_scripts( $hook ) {
 		if ( 'index.php' !== $hook ) {
@@ -148,6 +154,8 @@ class Dashboard {
 
 	/**
 	 * Render the ActivityPub.blog news feed widget.
+	 *
+	 * @return void
 	 */
 	public static function render_news_widget() {
 		echo '<div class="rss-widget">';
@@ -165,6 +173,8 @@ class Dashboard {
 
 	/**
 	 * Render the ActivityPub Author profile widget.
+	 *
+	 * @return void
 	 */
 	public static function render_author_profile_widget() {
 		$user = Actors::get_by_id( \get_current_user_id() );
@@ -175,7 +185,7 @@ class Dashboard {
 		<p><label for="activitypub-user-identifier"><?php \esc_html_e( 'Username', 'activitypub' ); ?></label><input type="text" class="large-text code" id="activitypub-user-identifier" value="<?php echo \esc_attr( $user->get_webfinger() ); ?>" readonly /></p>
 		<p><label for="activitypub-user-url"><?php \esc_html_e( 'Profile URL', 'activitypub' ); ?></label><input type="text" class="large-text code" id="activitypub-user-url" value="<?php echo \esc_attr( $user->get_url() ); ?>" readonly /></p>
 		<p>
-			<?php \esc_html_e( 'Authors who can not access this settings page will find their username on the "Edit Profile" page.', 'activitypub' ); ?>
+			<?php \esc_html_e( 'Authors who cannot access this settings page will find their username on the "Edit Profile" page.', 'activitypub' ); ?>
 			<a href="<?php echo \esc_url( \admin_url( '/profile.php#activitypub' ) ); ?>">
 			<?php \esc_html_e( 'Customize username on "Edit Profile" page.', 'activitypub' ); ?>
 			</a>
@@ -185,6 +195,8 @@ class Dashboard {
 
 	/**
 	 * Render the ActivityPub Blog profile widget.
+	 *
+	 * @return void
 	 */
 	public static function render_blog_profile_widget() {
 		$user = new Blog();
@@ -192,8 +204,8 @@ class Dashboard {
 		<p>
 			<?php \esc_html_e( 'People can follow your blog by using:', 'activitypub' ); ?>
 		</p>
-		<p><label for="activitypub-user-identifier"><?php \esc_html_e( 'Username', 'activitypub' ); ?></label><input type="text" class="large-text code" id="activitypub-user-identifier" value="<?php echo \esc_attr( $user->get_webfinger() ); ?>" readonly /></p>
-		<p><label for="activitypub-user-url"><?php \esc_html_e( 'Profile URL', 'activitypub' ); ?></label><input type="text" class="large-text code" id="activitypub-user-url" value="<?php echo \esc_attr( $user->get_url() ); ?>" readonly /></p>
+		<p><label for="activitypub-blog-identifier"><?php \esc_html_e( 'Username', 'activitypub' ); ?></label><input type="text" class="large-text code" id="activitypub-blog-identifier" value="<?php echo \esc_attr( $user->get_webfinger() ); ?>" readonly /></p>
+		<p><label for="activitypub-blog-url"><?php \esc_html_e( 'Profile URL', 'activitypub' ); ?></label><input type="text" class="large-text code" id="activitypub-blog-url" value="<?php echo \esc_attr( $user->get_url() ); ?>" readonly /></p>
 		<p>
 			<?php \esc_html_e( 'This blog profile will federate all posts written on your blog, regardless of the author who posted it.', 'activitypub' ); ?>
 			<?php if ( \current_user_can( 'manage_options' ) ) : ?>
@@ -207,6 +219,8 @@ class Dashboard {
 
 	/**
 	 * Render the stats widget container.
+	 *
+	 * @return void
 	 */
 	public static function render_stats_widget() {
 		echo '<div id="activitypub-stats-widget-root"></div>';

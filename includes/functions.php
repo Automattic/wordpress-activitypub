@@ -14,7 +14,7 @@ namespace Activitypub;
  *
  * Returns the canonical ActivityPub URI for a WP_Post or WP_Comment.
  *
- * @param \WP_Post|\WP_Comment $wp_object The WordPress post or comment.
+ * @param mixed $wp_object The WordPress post or comment; anything else yields null.
  *
  * @return string|null The ActivityPub ID (a URL), or null if unsupported type.
  */
@@ -256,8 +256,8 @@ function custom_large_numbers( $formatted, $number ) {
  */
 function esc_hashtag( $input ) {
 	$hashtag = \wp_specialchars_decode( $input, ENT_QUOTES );
-	// Remove all characters that are not letters, numbers, or hyphens.
-	$hashtag = \preg_replace( '/[^\p{L}\p{Nd}-]+/u', '-', $hashtag );
+	// Remove all characters that are not letters, numbers, underscores, or hyphens.
+	$hashtag = \preg_replace( '/[^\p{L}\p{Nd}_-]+/u', '-', $hashtag );
 
 	// Capitalize every letter that is preceded by a hyphen.
 	$hashtag = \preg_replace_callback(
@@ -294,6 +294,11 @@ function esc_hashtag( $input ) {
  * @return string The content with links, mentions, hashtags, etc.
  */
 function enrich_content_data( $content, $regex, $regex_callback ) {
+	// Documents from other servers can hold any type here; only text is enriched.
+	if ( ! \is_string( $content ) ) {
+		return $content;
+	}
+
 	// Small protection against execution timeouts: limit to 1 MB.
 	if ( \mb_strlen( $content ) > MB_IN_BYTES ) {
 		return $content;
@@ -362,104 +367,11 @@ function get_embed_html( $url, $inline_css = true ) {
 	return Embed::get_html( $url, $inline_css );
 }
 
-/**
- * Get the client IP address for rate-limiting purposes.
- *
- * Walks the ordered list of $_SERVER keys returned by the
- * `activitypub_client_ip_sources` filter (default: `['REMOTE_ADDR']`) and
- * returns the first value that parses as a valid IP literal, validated via
- * `filter_var( ..., FILTER_VALIDATE_IP )`. The result can be overridden
- * outright via the `activitypub_client_ip` filter; that filter's output is
- * also validated and replaced with `''` when it isn't a valid IP, so a
- * misbehaving filter can't collide all callers into the same rate-limit
- * bucket.
- *
- * Trusting any source other than `REMOTE_ADDR` is only safe behind a
- * reverse proxy that sets and overwrites the corresponding header — see
- * the `activitypub_client_ip_sources` filter docblock for guidance.
- *
- * Callers using the return value as a rate-limit key should treat an
- * empty return as "client unidentifiable" and fail closed rather than
- * share a single bucket across every such request.
- *
- * @since 8.1.0
- *
- * @return string A valid IP address, or '' when no IP could be determined.
- */
-function get_client_ip() {
-	// phpcs:disable WordPressVIPMinimum.Variables.ServerVariables.UserControlledHeaders
-	$ip = '';
-
-	/**
-	 * Filter the ordered list of $_SERVER keys to consult as a source for the
-	 * client IP. The first key whose value parses as a valid IP wins.
-	 *
-	 * Default: array( 'REMOTE_ADDR' ) — the actual TCP peer, the only value
-	 * that an HTTP client cannot spoof. Trusting any other $_SERVER key is
-	 * only safe when a reverse proxy in front of the site sets that key and
-	 * overwrites any client-supplied version; otherwise an attacker can spoof
-	 * the value and bypass the per-IP rate limits that depend on it.
-	 *
-	 * Common operator overrides:
-	 *   array( 'HTTP_CF_CONNECTING_IP' )                      on Cloudflare.
-	 *   array( 'HTTP_TRUE_CLIENT_IP', 'REMOTE_ADDR' )         Akamai with a fallback.
-	 *   array( 'HTTP_X_REAL_IP' )                             nginx that strips the client copy.
-	 *
-	 * X-Forwarded-For pitfall: even with a trusted proxy, an attacker can
-	 * prepend their own value before the proxy appends the real client IP.
-	 * This helper takes the leftmost entry, which is correct only when the
-	 * trusted proxy fully overwrites the header. If you trust X-Forwarded-For
-	 * end-to-end, prefer to resolve from the right by your known proxy count
-	 * via the activitypub_client_ip filter.
-	 *
-	 * @since 8.2.0
-	 *
-	 * @param string[] $sources $_SERVER keys to consult, in priority order.
-	 */
-	$sources = \apply_filters( 'activitypub_client_ip_sources', array( 'REMOTE_ADDR' ) );
-
-	if ( ! \is_array( $sources ) ) {
-		$sources = array( 'REMOTE_ADDR' );
-	}
-
-	foreach ( $sources as $source ) {
-		if ( ! \is_string( $source ) || empty( $_SERVER[ $source ] ) ) {
-			continue;
-		}
-
-		// Some headers (e.g. X-Forwarded-For) may contain a comma-separated list; use the first IP.
-		$ip_list   = \sanitize_text_field( \wp_unslash( $_SERVER[ $source ] ) );
-		$candidate = \trim( \explode( ',', $ip_list )[0] );
-
-		if ( \filter_var( $candidate, FILTER_VALIDATE_IP ) ) {
-			$ip = $candidate;
-			break;
-		}
-	}
-	// phpcs:enable WordPressVIPMinimum.Variables.ServerVariables.UserControlledHeaders
-
-	/**
-	 * Filter the client IP address used for rate limiting.
-	 *
-	 * @since 8.1.0
-	 *
-	 * @param string $ip The detected client IP address (empty when none could be determined).
-	 */
-	$ip = \apply_filters( 'activitypub_client_ip', $ip );
-
-	// Tolerate surrounding whitespace from filter callbacks; FILTER_VALIDATE_IP would otherwise reject it.
-	if ( \is_string( $ip ) ) {
-		$ip = \trim( $ip );
-	}
-
-	// Re-validate so a misbehaving filter can't return a sentinel string that would collapse all callers into one bucket.
-	return \is_string( $ip ) && \filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
-}
 
 /**
  * Check whether terms of a taxonomy are federated.
  *
- * @since unreleased
+ * @since 9.4.0
  *
  * @param string $taxonomy The taxonomy name.
  *
@@ -478,4 +390,84 @@ function is_supported_taxonomy( $taxonomy ) {
 	$supported_taxonomies = \apply_filters( 'activitypub_supported_taxonomies', array( 'category', 'post_tag' ) );
 
 	return \in_array( $taxonomy, $supported_taxonomies, true );
+}
+
+/**
+ * Check whether an import is running.
+ *
+ * Core defines `WP_IMPORTING` for importers that run from the Tools → Import screen.
+ * Importers also fire `import_start` and `import_end`, which covers an import that
+ * runs somewhere else, for example from WP-CLI.
+ *
+ * @since 9.4.1
+ *
+ * @return bool True while an import is running.
+ */
+function is_importing() {
+	$importing = ( \defined( 'WP_IMPORTING' ) && WP_IMPORTING ) || \did_action( 'import_start' ) > \did_action( 'import_end' );
+
+	/**
+	 * Filters whether an import is running.
+	 *
+	 * @since 9.4.1
+	 *
+	 * @param bool $importing True while an import is running.
+	 */
+	return (bool) \apply_filters( 'activitypub_is_importing', $importing );
+}
+
+/**
+ * Get the IDs of the meta rows that hold exactly a value.
+ *
+ * Unlike a lookup by value through the metadata API, the value is matched byte for byte.
+ *
+ * @since 9.4.4
+ *
+ * @param string $meta_type  The object type: 'post', 'comment' or 'user'.
+ * @param int    $object_id  The object ID.
+ * @param string $meta_key   The meta key.
+ * @param string $meta_value The meta value.
+ *
+ * @return int[] The meta IDs.
+ */
+function get_meta_ids_by_value( $meta_type, $object_id, $meta_key, $meta_value ) {
+	global $wpdb;
+
+	$table = \_get_meta_table( $meta_type );
+
+	if ( ! $table ) {
+		return array();
+	}
+
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$meta_ids = $wpdb->get_col(
+		$wpdb->prepare(
+			'SELECT %i FROM %i WHERE %i = %d AND meta_key = %s AND CAST(meta_value AS BINARY) = %s',
+			'user' === $meta_type ? 'umeta_id' : 'meta_id',
+			$table,
+			$meta_type . '_id',
+			$object_id,
+			$meta_key,
+			// Stored unslashed, see add_metadata().
+			\wp_unslash( $meta_value )
+		)
+	);
+
+	return \array_map( 'intval', $meta_ids );
+}
+
+/**
+ * Encode the opening bracket of shortcodes in HTML with text from other servers or from the request.
+ *
+ * Browsers show `&#091;` as `[` again, in text and in attributes. Both `[` and `&#91;` are
+ * written in this form, which core keeps as text.
+ *
+ * @since 9.6.0
+ *
+ * @param string $html The HTML.
+ *
+ * @return string The HTML with `[` encoded.
+ */
+function encode_shortcode_brackets( $html ) {
+	return \str_replace( array( '[', '&#91;' ), '&#091;', (string) $html );
 }

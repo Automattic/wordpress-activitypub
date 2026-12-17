@@ -8,8 +8,14 @@
 namespace Activitypub\Tests\Handler;
 
 use Activitypub\Activity\Activity;
+use Activitypub\Collection\Actors;
+use Activitypub\Collection\Followers;
+use Activitypub\Collection\Outbox;
 use Activitypub\Handler\Announce;
 use Activitypub\Model\Blog;
+use Activitypub\Moderation;
+
+use function Activitypub\camel_to_snake_case;
 
 /**
  * Test class for Activitypub Announce Handler.
@@ -192,6 +198,279 @@ class Test_Announce extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * An announced activity is relayed on the hook the inbox uses for its type, and only the types groups relay are.
+	 *
+	 * Loops over every activity type. A new type is not relayed until it is added to the list in the handler.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_relays_on_the_inbox_hook_name() {
+		foreach ( Activity::TYPES as $type ) {
+			// An announced Announce is a chain of its own, its relay is not a hook name question.
+			if ( 'Announce' === $type ) {
+				continue;
+			}
+
+			$activity_url = \sprintf( 'https://example.com/activities/%s', $type );
+			$fetch        = function ( $pre, $url_or_object ) use ( $activity_url, $type ) {
+				if ( $activity_url !== $url_or_object ) {
+					return $pre;
+				}
+
+				return array(
+					'id'     => $activity_url,
+					'type'   => $type,
+					'actor'  => 'https://example.com/user',
+					'object' => $this->post_permalink,
+				);
+			};
+			\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+
+			$hook   = \sprintf( 'activitypub_inbox_%s', camel_to_snake_case( $type ) );
+			$typed  = new \MockAction();
+			$global = new \MockAction();
+			\add_action( $hook, array( $typed, 'action' ), 0 );
+			\add_action( 'activitypub_inbox', array( $global, 'action' ), 10, 4 );
+
+			$announce = array(
+				'actor'  => 'https://booster.example/user',
+				'type'   => 'Announce',
+				'id'     => \sprintf( 'https://booster.example/a/%s', $type ),
+				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'object' => $activity_url,
+			);
+			Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+
+			\remove_action( $hook, array( $typed, 'action' ), 0 );
+			\remove_action( 'activitypub_inbox', array( $global, 'action' ), 10 );
+			\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+
+			$expected = \in_array( $type, array( 'Create', 'Update', 'Delete', 'Like', 'Dislike' ), true ) ? 1 : 0;
+			$this->assertSame( $expected, $typed->get_call_count(), \sprintf( 'Announced %s on %s.', $type, $hook ) );
+			$this->assertSame( $expected, $global->get_call_count(), \sprintf( 'Announced %s on activitypub_inbox.', $type ) );
+
+			if ( $expected ) {
+				$this->assertSame( camel_to_snake_case( $type ), $global->get_args()[0][2], \sprintf( 'The type passed for an announced %s.', $type ) );
+			}
+		}
+	}
+
+	/**
+	 * An announced Undo is not relayed, whatever it undoes.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_does_not_relay_an_undo() {
+		foreach ( array( 'Like', 'Dislike', 'Follow', 'Block' ) as $type ) {
+			$activity_url = \sprintf( 'https://example.com/activities/undo-%s', $type );
+			$fetch        = function ( $pre, $url_or_object ) use ( $activity_url, $type ) {
+				if ( $activity_url !== $url_or_object ) {
+					return $pre;
+				}
+
+				return array(
+					'id'     => $activity_url,
+					'type'   => 'Undo',
+					'actor'  => 'https://example.com/user',
+					'object' => array(
+						'id'     => \sprintf( 'https://example.com/activities/%s', $type ),
+						'type'   => $type,
+						'actor'  => 'https://example.com/user',
+						'object' => $this->post_permalink,
+					),
+				);
+			};
+			\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+
+			$inbox = new \MockAction();
+			\add_action( 'activitypub_inbox_undo', array( $inbox, 'action' ), 0 );
+
+			$announce = array(
+				'actor'  => 'https://booster.example/user',
+				'type'   => 'Announce',
+				'id'     => \sprintf( 'https://booster.example/a/undo-%s', $type ),
+				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'object' => $activity_url,
+			);
+			Announce::handle_announce( $announce, $this->user_id );
+
+			\remove_action( 'activitypub_inbox_undo', array( $inbox, 'action' ), 0 );
+			\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+
+			$this->assertSame( 0, $inbox->get_call_count(), \sprintf( 'Announced Undo of a %s.', $type ) );
+		}
+	}
+
+	/**
+	 * An announced Follow, served by its actor's own server, neither adds a follower nor answers it.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_of_a_follow_changes_nothing() {
+		$follower     = 'https://example.com/users/follower';
+		$activity_url = 'https://example.com/activities/follow-1';
+		$profile      = array(
+			'id'                => $follower,
+			'type'              => 'Person',
+			'preferredUsername' => 'follower',
+			'inbox'             => 'https://example.com/users/follower/inbox',
+		);
+		$metadata     = static function ( $pre, $actor ) use ( $follower, $profile ) {
+			return $follower === $actor ? $profile : $pre;
+		};
+		$fetch        = function ( $pre, $url_or_object ) use ( $follower, $profile, $activity_url ) {
+			if ( $follower === $url_or_object ) {
+				return $profile;
+			}
+
+			if ( $activity_url !== $url_or_object ) {
+				return $pre;
+			}
+
+			return array(
+				'id'     => $activity_url,
+				'type'   => 'Follow',
+				'actor'  => $follower,
+				'object' => Actors::get_by_id( $this->user_id )->get_id(),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata, 10, 2 );
+
+		$outbox = static function () {
+			return \get_posts(
+				array(
+					'post_type'   => Outbox::POST_TYPE,
+					'post_status' => 'any',
+					'fields'      => 'ids',
+					'numberposts' => -1,
+				)
+			);
+		};
+
+		$followers_before = Followers::count( $this->user_id );
+		$outbox_before    = $outbox();
+
+		$announce = array(
+			'actor'  => 'https://booster.example/user',
+			'type'   => 'Announce',
+			'id'     => 'https://booster.example/a/follow-1',
+			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'object' => $activity_url,
+		);
+		Announce::handle_announce( $announce, $this->user_id );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata, 10 );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+
+		$this->assertSame( $followers_before, Followers::count( $this->user_id ), 'An announced Follow must not add a follower.' );
+		$this->assertSame( $outbox_before, $outbox(), 'An announced Follow must not be answered.' );
+	}
+
+	/**
+	 * An announced activity from an actor the post owner blocked is not relayed.
+	 *
+	 * The inbox checks blocks against the Announce, so an unblocked booster must not carry a
+	 * blocked actor's Like past the owner's block.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_does_not_relay_owner_blocked_activity() {
+		$activity_url = 'https://example.com/activities/like-1';
+		$fetch        = function ( $pre, $url_or_object ) use ( $activity_url ) {
+			if ( 'https://example.com/user' === $url_or_object ) {
+				return array(
+					'id'                => 'https://example.com/user',
+					'type'              => 'Person',
+					'preferredUsername' => 'user',
+					'inbox'             => 'https://example.com/user/inbox',
+				);
+			}
+
+			if ( $activity_url !== $url_or_object ) {
+				return $pre;
+			}
+
+			return array(
+				'id'     => $activity_url,
+				'type'   => 'Like',
+				'actor'  => 'https://example.com/user',
+				'object' => $this->post_permalink,
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+		$this->assertTrue( Moderation::add_user_block( $this->user_id, Moderation::TYPE_ACTOR, 'https://example.com/user' ) );
+
+		$inbox = new \MockAction();
+		\add_action( 'activitypub_inbox', array( $inbox, 'action' ) );
+
+		$announce = array(
+			'actor'  => 'https://booster.example/user',
+			'type'   => 'Announce',
+			'id'     => 'https://booster.example/a/1',
+			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'object' => $activity_url,
+		);
+		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+
+		$this->assertSame( 0, $inbox->get_call_count(), 'A Like the post owner blocked must not be relayed.' );
+	}
+
+	/**
+	 * An announced activity is not relayed to a recipient who blocked its actor.
+	 *
+	 * The inbox checked the recipient's blocks against the booster, not against the actor whose
+	 * activity the Announce carries.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_does_not_relay_to_recipient_who_blocked_actor() {
+		$activity_url = 'https://example.com/activities/like-2';
+		$fetch        = function ( $pre, $url_or_object ) use ( $activity_url ) {
+			if ( 'https://example.com/user' === $url_or_object ) {
+				return array(
+					'id'                => 'https://example.com/user',
+					'type'              => 'Person',
+					'preferredUsername' => 'user',
+					'inbox'             => 'https://example.com/user/inbox',
+				);
+			}
+
+			if ( $activity_url !== $url_or_object ) {
+				return $pre;
+			}
+
+			// A remote target, so no content owner decides and only the recipient's block applies.
+			return array(
+				'id'     => $activity_url,
+				'type'   => 'Like',
+				'actor'  => 'https://example.com/user',
+				'object' => 'https://elsewhere.example/post/1',
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+		$this->assertTrue( Moderation::add_user_block( $this->user_id, Moderation::TYPE_ACTOR, 'https://example.com/user' ) );
+
+		$inbox = new \MockAction();
+		\add_action( 'activitypub_inbox', array( $inbox, 'action' ) );
+
+		$announce = array(
+			'actor'  => 'https://booster.example/user',
+			'type'   => 'Announce',
+			'id'     => 'https://booster.example/a/2',
+			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'object' => $activity_url,
+		);
+		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+
+		$this->assertSame( 0, $inbox->get_call_count(), 'An activity from an actor the recipient blocked must not be relayed to them.' );
+	}
+
+	/**
 	 * An announced activity that declares no id is still relayed.
 	 *
 	 * `Http::get_remote_object()` returns an id-less document as served, so it was never re-fetched
@@ -326,7 +605,7 @@ class Test_Announce extends \WP_UnitTestCase {
 			// Served by attacker.test but claims a victim actor on another host.
 			return array(
 				'id'     => $activity_url,
-				'type'   => 'Undo',
+				'type'   => 'Like',
 				'actor'  => 'https://victim.test/users/carol',
 				'object' => 'https://victim.test/acts/reply-1',
 			);
@@ -351,26 +630,134 @@ class Test_Announce extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * The reported PoC shape: an Undo naming a victim actor, embedded inline in the
+	 * The relay forbids redirects for the fetch of the announced activity, also when the
+	 * announced URL carries a fragment.
+	 *
+	 * `Proxy::get()` strips the fragment before it fetches, so the guard has to recognize the
+	 * request by the same normalized URL, or a redirect would be followed and the host check
+	 * below would still see the trusted host.
+	 *
+	 * @dataProvider announced_url_provider
+	 *
+	 * @covers ::handle_announce
+	 *
+	 * @param string $object_url The URL the Announce names.
+	 * @param string $message    Assertion message.
+	 */
+	public function test_handle_announce_forbids_redirects_for_the_announced_activity( $object_url, $message ) {
+		$fetched  = 'https://example.com/activities/undo-1';
+		$captured = array();
+
+		$capture = function ( $args, $url ) use ( &$captured ) {
+			$captured[ $url ] = $args['redirection'] ?? null;
+
+			return $args;
+		};
+		$serve   = function ( $pre, $args, $url ) use ( $fetched ) {
+			if ( $fetched !== $url ) {
+				return $pre;
+			}
+
+			return array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array( 'content-type' => 'application/activity+json' ),
+				'body'     => \wp_json_encode(
+					array(
+						'id'     => $fetched,
+						'type'   => 'Undo',
+						'actor'  => 'https://example.com/users/bob',
+						'object' => 'https://example.com/acts/reply-1',
+					)
+				),
+			);
+		};
+
+		\add_filter( 'http_request_args', $capture, 99, 2 );
+		\add_filter( 'pre_http_request', $serve, 10, 3 );
+
+		$announce = array(
+			'actor'  => 'https://example.com/users/bob',
+			'type'   => 'Announce',
+			'id'     => 'https://example.com/a/1',
+			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'object' => $object_url,
+		);
+		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+
+		\remove_filter( 'pre_http_request', $serve, 10 );
+		\remove_filter( 'http_request_args', $capture, 99 );
+
+		$this->assertSame( 0, $captured[ $fetched ] ?? null, $message );
+	}
+
+	/**
+	 * An announced URL that hides its authority behind `user@host` is not fetched at all.
+	 *
+	 * RFC 9110 asks a recipient to treat userinfo in an http(s) URI as an error, so the proxy
+	 * refuses the identifier instead of cleaning it up into a URL the sender never sent.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_refuses_an_announced_url_with_userinfo() {
+		$requested = array();
+		$watch     = function ( $pre, $args, $url ) use ( &$requested ) {
+			$requested[] = $url;
+
+			return $pre;
+		};
+		\add_filter( 'pre_http_request', $watch, 10, 3 );
+
+		$inbox = new \MockAction();
+		\add_action( 'activitypub_inbox', array( $inbox, 'action' ) );
+
+		$announce = array(
+			'actor'  => 'https://example.com/users/bob',
+			'type'   => 'Announce',
+			'id'     => 'https://example.com/a/1',
+			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'object' => 'https://anything@example.com/activities/undo-1',
+		);
+		Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+
+		\remove_filter( 'pre_http_request', $watch, 10 );
+
+		$this->assertSame( array(), $requested, 'An identifier with userinfo is never requested.' );
+		$this->assertSame( 0, $inbox->get_call_count(), 'Nothing is relayed for it.' );
+	}
+
+	/**
+	 * URL spellings the announced activity may arrive as.
+	 *
+	 * @return array[]
+	 */
+	public function announced_url_provider() {
+		return array(
+			'plain'    => array( 'https://example.com/activities/undo-1', 'A plain URL is fetched without redirects.' ),
+			'fragment' => array( 'https://example.com/activities/undo-1#x', 'A fragment must not lift the redirect ban.' ),
+		);
+	}
+
+	/**
+	 * A Like naming an actor on another host, embedded inline in the
 	 * Announce, must never be dispatched from that inline copy. It is resolved from
 	 * its id, and an unfetchable / unverifiable activity is dropped.
 	 *
 	 * @covers ::handle_announce
 	 */
 	public function test_handle_announce_does_not_relay_embedded_activity() {
-		$undo_id = 'https://attacker.test/acts/undo-2';
-		$fetch   = function ( $pre, $url_or_object ) use ( $undo_id ) {
-			if ( $undo_id !== $url_or_object ) {
+		$like_id = 'https://attacker.test/acts/like-2';
+		$fetch   = function ( $pre, $url_or_object ) use ( $like_id ) {
+			if ( $like_id !== $url_or_object ) {
 				return $pre;
 			}
 
-			// The inline Undo is not served at its id (transient activity).
+			// The inline Like is not served at its id (transient activity).
 			return new \WP_Error( 'http_request_failed', 'not found' );
 		};
 		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
 
 		$inbox = new \MockAction();
-		\add_action( 'activitypub_inbox_undo', array( $inbox, 'action' ) );
+		\add_action( 'activitypub_inbox_like', array( $inbox, 'action' ) );
 
 		$announce = array(
 			'actor'  => 'https://attacker.test/users/mallory',
@@ -378,8 +765,8 @@ class Test_Announce extends \WP_UnitTestCase {
 			'id'     => 'https://attacker.test/a/2',
 			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			'object' => array(
-				'type'   => 'Undo',
-				'id'     => $undo_id,
+				'type'   => 'Like',
+				'id'     => $like_id,
 				'actor'  => 'https://victim.test/users/carol',
 				'object' => 'https://victim.test/acts/reply-2',
 			),
@@ -389,6 +776,60 @@ class Test_Announce extends \WP_UnitTestCase {
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
 
 		$this->assertSame( 0, $inbox->get_call_count(), 'An embedded inner activity must not be dispatched from its inline copy.' );
+	}
+
+	/**
+	 * An announced Announce is not fetched further or handed on.
+	 *
+	 * A chain of Announces, each pointing at the next, goes through the registered Announce
+	 * handler. Only the first one is fetched, and nothing is relayed.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_does_not_relay_an_announce() {
+		$fetched = array();
+		$fetch   = function ( $pre, $url_or_object ) use ( &$fetched ) {
+			$prefix = 'https://chain.example/announces/';
+
+			if ( ! \is_string( $url_or_object ) || 0 !== \strpos( $url_or_object, $prefix ) ) {
+				return $pre;
+			}
+
+			$fetched[] = $url_or_object;
+			$level     = (int) \substr( $url_or_object, \strlen( $prefix ) );
+
+			// Ends the chain, so a missing bound fails the assertions below instead of the run.
+			if ( $level > 10 ) {
+				return new \WP_Error( 'http_request_failed', 'not found' );
+			}
+
+			return array(
+				'id'     => $url_or_object,
+				'type'   => 'Announce',
+				'actor'  => 'https://chain.example/users/alice',
+				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'object' => \sprintf( '%s%d', $prefix, $level + 1 ),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+
+		$inbox = new \MockAction();
+		\add_action( 'activitypub_inbox', array( $inbox, 'action' ) );
+
+		$announce = array(
+			'actor'  => 'https://booster.example/user',
+			'type'   => 'Announce',
+			'id'     => 'https://booster.example/a/1',
+			'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'object' => 'https://chain.example/announces/1',
+		);
+		\do_action( 'activitypub_inbox_announce', $announce, array( $this->user_id ), Activity::init_from_array( $announce ) );
+
+		\remove_action( 'activitypub_inbox', array( $inbox, 'action' ) );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+
+		$this->assertSame( array( 'https://chain.example/announces/1' ), $fetched, 'Only the announced Announce may be fetched.' );
+		$this->assertSame( 0, $inbox->get_call_count(), 'An announced Announce must not be relayed.' );
 	}
 
 	/**
@@ -588,5 +1029,60 @@ class Test_Announce extends \WP_UnitTestCase {
 		$this->assertInstanceOf( 'WP_Comment', $result[0] );
 
 		\remove_action( 'activitypub_handled_announce', array( $handled_action, 'action' ) );
+	}
+
+	/**
+	 * An announced activity is handed on only with a string id, and with its actor read as an id, like at the inbox.
+	 *
+	 * @covers ::handle_announce
+	 */
+	public function test_handle_announce_relays_only_values_of_the_expected_type() {
+		$activity_url = 'https://example.com/activities/types-1';
+		$documents    = array(
+			array(
+				'id'     => array( $activity_url ),
+				'type'   => 'Like',
+				'actor'  => 'https://example.com/user',
+				'object' => $this->post_permalink,
+			),
+			array(
+				'id'     => $activity_url,
+				'type'   => 'Like',
+				'actor'  => array(
+					'id'   => 'https://example.com/user',
+					'type' => 'Person',
+				),
+				'object' => $this->post_permalink,
+			),
+		);
+
+		$actors = array();
+		$inbox  = static function ( $data ) use ( &$actors ) {
+			$actors[] = $data['actor'];
+		};
+		\add_action( 'activitypub_inbox', $inbox );
+
+		foreach ( $documents as $document ) {
+			$fetch = static function ( $pre, $url_or_object ) use ( $activity_url, $document ) {
+				return $activity_url === $url_or_object ? $document : $pre;
+			};
+			\add_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10, 2 );
+
+			$announce = array(
+				'actor'  => 'https://booster.example/user',
+				'type'   => 'Announce',
+				'id'     => 'https://booster.example/a/types',
+				'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'object' => $activity_url,
+			);
+			Announce::handle_announce( $announce, $this->user_id, Activity::init_from_array( $announce ) );
+
+			\remove_filter( 'activitypub_pre_http_get_remote_object', $fetch, 10 );
+		}
+
+		\remove_action( 'activitypub_inbox', $inbox );
+
+		// Only the second document is handed on, with the actor as its id.
+		$this->assertSame( array( 'https://example.com/user' ), $actors );
 	}
 }

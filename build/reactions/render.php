@@ -6,8 +6,10 @@
  */
 
 use Activitypub\Blocks;
+use Activitypub\Collection\Interactions;
 use Activitypub\Comment;
 
+use function Activitypub\encode_shortcode_brackets;
 use function Activitypub\get_post_id;
 use function Activitypub\get_reaction_author_name;
 use function Activitypub\is_activitypub_request;
@@ -27,6 +29,7 @@ $attributes = wp_parse_args(
 		'align'        => null,
 		'displayStyle' => $default_display_style,
 		'showActions'  => false,
+		'showLabels'   => true,
 	)
 );
 
@@ -57,6 +60,60 @@ if ( ! is_post_publicly_queryable( $_post_id ) ) {
 	return;
 }
 
+// The counts style is a line of plain links, for example in place of the comments link in a query loop.
+if ( str_contains( $attributes['className'] ?? '', 'is-style-counts' ) ) {
+	$links = array();
+
+	foreach ( Blocks::get_reaction_types() as $_type => $type_object ) {
+		if ( 'comment' === $_type ) {
+			// Like the comments link, the comment count shows as long as comments are open.
+			$count = (int) get_comments_number( $_post_id );
+			if ( ! $count && ! comments_open( $_post_id ) ) {
+				continue;
+			}
+
+			$links[] = array(
+				'url'   => get_comments_link( $_post_id ),
+				'icon'  => $type_object['icon'],
+				'count' => $count,
+				'label' => get_comments_number_text( false, false, false, $_post_id ),
+			);
+			continue;
+		}
+
+		$count = Interactions::count_by_type( $_post_id, $_type );
+
+		if ( ! $count ) {
+			continue;
+		}
+
+		// There is no page that lists reactions, so they link to the post with the full reactions block.
+		$links[] = array(
+			'url'   => get_permalink( $_post_id ),
+			'icon'  => $type_object['icon'],
+			'count' => $count,
+			// phpcs:ignore WordPress.WP.I18n
+			'label' => sprintf( _n( $type_object['count_single'], $type_object['count_plural'], $count, 'activitypub' ), number_format_i18n( $count ) ),
+		);
+	}
+
+	if ( empty( $links ) ) {
+		echo '<!-- Reactions block: No reactions found. -->';
+		return;
+	}
+	?>
+<div <?php echo get_block_wrapper_attributes( array( 'class' => $attributes['className'] ) ); // phpcs:ignore WordPress.Security.EscapeOutput ?>>
+	<?php foreach ( $links as $_link ) : ?>
+	<a class="reaction-count" href="<?php echo esc_url( $_link['url'] ); ?>" aria-label="<?php echo esc_attr( $_link['label'] ); ?>" title="<?php echo esc_attr( $_link['label'] ); ?>">
+		<?php echo $_link['icon']; // phpcs:ignore WordPress.Security.EscapeOutput ?>
+		<span class="reaction-count__text"><?php echo esc_html( $attributes['showLabels'] || ! $_link['icon'] ? $_link['label'] : number_format_i18n( $_link['count'] ) ); ?></span>
+	</a>
+	<?php endforeach; ?>
+</div>
+	<?php
+	return;
+}
+
 // Generate a unique ID for the block.
 $block_id = 'activitypub-reactions-block-' . wp_unique_id();
 $error_id = $block_id . '-remote-profile-error';
@@ -71,7 +128,8 @@ if ( ! $has_style_class ) {
 	$attributes['displayStyle'] = $default_display_style;
 }
 
-$show_avatars = 'facepile' === $attributes['displayStyle'];
+// The Discussion setting "Show Avatars" also applies to an explicitly chosen facepile.
+$show_avatars = 'facepile' === $attributes['displayStyle'] && get_option( 'show_avatars', true );
 
 // Fetch reactions.
 $reactions = array();
@@ -134,6 +192,7 @@ if ( $attributes['showActions'] ) {
 	$config['i18n'] = array(
 		'copied'              => __( 'Copied!', 'activitypub' ),
 		'copy'                => __( 'Copy', 'activitypub' ),
+		'copyFailed'          => __( 'Could not copy. Select the text in the field and copy it.', 'activitypub' ),
 		'emptyProfileError'   => __( 'Please enter a profile URL or handle.', 'activitypub' ),
 		'genericError'        => __( 'An error occurred. Please try again.', 'activitypub' ),
 		'intentLabelLike'     => __( 'Like this post', 'activitypub' ),
@@ -180,6 +239,7 @@ $context = array(
 if ( $attributes['showActions'] ) {
 	$context['modal']['intent']   = '';
 	$context['copyButtonText']    = __( 'Copy', 'activitypub' );
+	$context['copyStatus']        = '';
 	$context['errorMessage']      = '';
 	$context['isError']           = false;
 	$context['isLoading']         = false;
@@ -195,6 +255,13 @@ $intent_map = array(
 	'quote'  => 'announce',
 );
 
+// Map comment types to the verbs of web actions (https://indieweb.org/webactions).
+$webactions = array(
+	'like'   => 'like',
+	'repost' => 'repost',
+	'quote'  => 'repost',
+);
+
 // Build reactions content.
 ob_start();
 ?>
@@ -205,24 +272,39 @@ ob_start();
 		/* translators: %s: reaction type. */
 		$aria_label = sprintf( __( 'View all %s', 'activitypub' ), Comment::get_comment_type_attr( $_type, 'label' ) );
 		$intent     = isset( $intent_map[ $_type ] ) ? $intent_map[ $_type ] : '';
+		$singular   = $attributes['showActions'] ? Comment::get_comment_type_attr( $_type, 'singular' ) : '';
 		?>
 	<div class="reaction-group" data-reaction-type="<?php echo esc_attr( $_type ); ?>">
 		<?php if ( $attributes['showActions'] && $intent ) : ?>
+		<indie-action do="<?php echo esc_attr( $webactions[ $_type ] ); ?>" with="<?php echo esc_url( $context['postUrl'] ); ?>">
 		<button
 			class="reaction-action-button has-text-color has-background"
 			data-intent="<?php echo esc_attr( $intent ); ?>"
 			data-wp-on--click="actions.openIntentModal"
 			type="button"
-			aria-label="<?php echo esc_attr( Comment::get_comment_type_attr( $_type, 'singular' ) ); ?>"
+			aria-label="<?php echo esc_attr( $singular ); ?>"
 		>
-			<?php echo esc_html( Comment::get_comment_type_attr( $_type, 'singular' ) ); ?>
+			<?php echo esc_html( $singular ); ?>
 		</button>
+		</indie-action>
+		<?php elseif ( $attributes['showActions'] && $singular ) : ?>
+		<span class="reaction-action-placeholder" aria-hidden="true"><?php echo esc_html( $singular ); ?></span>
 		<?php endif; ?>
-		<?php if ( $show_avatars ) : ?>
-		<ul class="reaction-avatars">
-			<template data-wp-each="context.reactions.<?php echo esc_attr( $_type ); ?>.items">
-				<li>
+		<div class="reaction-summary">
+		<?php
+		if ( $show_avatars ) :
+			$each_path = 'context.reactions.' . $_type . '.items';
+
+			/*
+			 * One avatar, as the template for the browser or, with its data, as rendered on the
+			 * server. The server renders the avatars itself (`data-wp-each-child`), so the names
+			 * from other servers are encoded like other remote text.
+			 */
+			$render_avatar = static function ( $item = null ) use ( $each_path ) {
+				?>
+				<li<?php echo $item ? ' data-wp-each-child="' . esc_attr( 'activitypub/reactions::' . $each_path ) . '"' : ''; ?>>
 					<a
+						<?php echo $item ? 'href="' . esc_url( $item['url'] ) . '" title="' . esc_attr( $item['name'] ) . '"' : ''; ?>
 						data-wp-bind--href="context.item.url"
 						data-wp-bind--title="context.item.name"
 						target="_blank"
@@ -235,12 +317,25 @@ ob_start();
 							class="reaction-avatar"
 							height="32"
 							width="32"
-							src=""
-							alt=""
+							src="<?php echo $item ? esc_url( $item['avatar'] ) : ''; ?>"
+							alt="<?php echo $item ? esc_attr( $item['name'] ) : ''; ?>"
 						/>
 					</a>
 				</li>
+				<?php
+			};
+			?>
+		<ul class="reaction-avatars">
+			<template data-wp-each="<?php echo esc_attr( $each_path ); ?>">
+				<?php $render_avatar(); ?>
 			</template>
+			<?php
+			ob_start();
+			foreach ( $reaction['items'] as $item ) {
+				$render_avatar( $item );
+			}
+			echo encode_shortcode_brackets( ob_get_clean() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in $render_avatar().
+			?>
 		</ul>
 		<?php endif; ?>
 		<button
@@ -252,6 +347,7 @@ ob_start();
 		>
 			<?php echo esc_html( $reaction['label'] ); ?>
 		</button>
+		</div>
 	</div>
 	<?php endforeach; ?>
 	<?php
@@ -262,16 +358,21 @@ ob_start();
 		if ( ! empty( $empty_types ) ) :
 			?>
 	<div class="reaction-actions-only" role="group" aria-label="<?php esc_attr_e( 'Reaction actions', 'activitypub' ); ?>">
-			<?php foreach ( $empty_types as $_type => $intent ) : ?>
+			<?php
+			foreach ( $empty_types as $_type => $intent ) :
+				$singular = Comment::get_comment_type_attr( $_type, 'singular' );
+				?>
+		<indie-action do="<?php echo esc_attr( $webactions[ $_type ] ); ?>" with="<?php echo esc_url( $context['postUrl'] ); ?>">
 		<button
 			class="reaction-action-button has-text-color has-background"
 			data-intent="<?php echo esc_attr( $intent ); ?>"
 			data-wp-on--click="actions.openIntentModal"
 			type="button"
-			aria-label="<?php echo esc_attr( Comment::get_comment_type_attr( $_type, 'singular' ) ); ?>"
+			aria-label="<?php echo esc_attr( $singular ); ?>"
 		>
-				<?php echo esc_html( Comment::get_comment_type_attr( $_type, 'singular' ) ); ?>
+				<?php echo esc_html( $singular ); ?>
 		</button>
+		</indie-action>
 			<?php endforeach; ?>
 	</div>
 			<?php
@@ -328,11 +429,12 @@ ob_start();
 			<button
 				aria-label="<?php esc_attr_e( 'Copy URL to clipboard', 'activitypub' ); ?>"
 				class="wp-element-button"
-				data-wp-on--click="actions.copyPostUrl"
+				data-wp-on--click="actions.copyToClipboard"
 				type="button"
 			>
 				<span data-wp-text="context.copyButtonText"></span>
 			</button>
+			<span class="screen-reader-text" data-wp-text="context.copyStatus" role="status"></span>
 		</div>
 	</div>
 	<div class="activitypub-dialog__section">
@@ -408,7 +510,8 @@ $wrapper_attrs = array(
 	'id'                  => $block_id,
 	'class'               => $attributes['className'] ?? '',
 	'data-wp-interactive' => 'activitypub/reactions',
-	'data-wp-context'     => wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ),
+	// Core runs the content's shortcodes in attributes too; the browser decodes the attribute before reading the JSON.
+	'data-wp-context'     => encode_shortcode_brackets( wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ) ),
 	'data-wp-init'        => 'callbacks.initReactions',
 );
 

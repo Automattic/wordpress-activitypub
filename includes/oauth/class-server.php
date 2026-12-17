@@ -26,6 +26,8 @@ class Server {
 	 * Initialize the OAuth server.
 	 *
 	 * Registered on `init`, so the setting is read once the site context is settled.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		if ( ! \get_option( 'activitypub_api', false ) ) {
@@ -34,6 +36,7 @@ class Server {
 
 		// Hook into REST authentication - priority 20 to run after default auth.
 		\add_filter( 'rest_authentication_errors', array( self::class, 'authenticate_oauth' ), 20 );
+		\add_filter( 'rest_pre_dispatch', array( self::class, 'restrict_to_plugin_routes' ), 10, 3 );
 
 		// Schedule cleanup cron.
 		if ( ! \wp_next_scheduled( 'activitypub_oauth_cleanup' ) ) {
@@ -70,9 +73,9 @@ class Server {
 		 * ignores the token's granted scope, since scope is only enforced where
 		 * the plugin opts in via check_oauth_permission() (CWE-863). Every C2S
 		 * endpoint lives under ACTIVITYPUB_REST_NAMESPACE, so restricting here
-		 * does not affect legitimate clients. Direct callers (outbox permalinks,
-		 * SSE query-param auth) invoke this method outside REST dispatch and are
-		 * trusted to have scoped the context themselves.
+		 * does not affect legitimate clients. The one direct caller (outbox
+		 * permalinks) invokes this method outside REST dispatch and is trusted
+		 * to have scoped the context itself.
 		 */
 		if ( ! self::is_authenticatable_request() ) {
 			return $result;
@@ -115,7 +118,55 @@ class Server {
 			return ! \wp_is_serving_rest_request();
 		}
 
-		$route     = '/' . \ltrim( $route, '/' );
+		$route = '/' . \ltrim( $route, '/' );
+
+		/*
+		 * The client configuration (FEP-65ca) is the same for every requester,
+		 * and an invalid or expired token must still get it, not a 401.
+		 */
+		$client_config = '/' . \trim( ACTIVITYPUB_REST_NAMESPACE, '/' ) . '/client-config';
+		if ( $route === $client_config || 0 === \strpos( $route, $client_config . '/' ) ) {
+			return false;
+		}
+
+		return self::is_plugin_route( $route );
+	}
+
+	/**
+	 * Keep a request authenticated by an OAuth token on the plugin's own routes.
+	 *
+	 * The token is checked against the route of the request, but a response can make core
+	 * dispatch further requests as the same user, for embedded links (`_embed`) or in a batch.
+	 * Core runs this filter for each of them.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @param mixed            $result  Response to replace the requested version with.
+	 * @param \WP_REST_Server  $server  Server instance.
+	 * @param \WP_REST_Request $request Request used to generate the response.
+	 *
+	 * @return mixed The unchanged result, or an error for a route outside the plugin.
+	 */
+	public static function restrict_to_plugin_routes( $result, $server, $request ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found, VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable
+		if ( ! self::is_oauth_request() || self::is_plugin_route( $request->get_route() ) ) {
+			return $result;
+		}
+
+		return new \WP_Error(
+			'activitypub_oauth_not_allowed',
+			\__( 'OAuth authentication is not allowed for this endpoint.', 'activitypub' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	/**
+	 * Whether a REST route belongs to the plugin.
+	 *
+	 * @param string $route The REST route, with a leading slash.
+	 *
+	 * @return bool True if the route is under the plugin's namespace.
+	 */
+	private static function is_plugin_route( $route ) {
 		$namespace = '/' . \trim( ACTIVITYPUB_REST_NAMESPACE, '/' );
 
 		return $route === $namespace || 0 === \strpos( $route, $namespace . '/' );
@@ -312,7 +363,11 @@ class Server {
 				'activitypub_insufficient_scope',
 				/* translators: %s: The required scope */
 				\sprintf( \__( 'This action requires the "%s" scope.', 'activitypub' ), $scope ),
-				array( 'status' => 403 )
+				array(
+					'status' => 403,
+					'type'   => 'https://w3id.org/fep/c180#client-not-authorized',
+					'title'  => 'Client not authorized',
+				)
 			);
 		}
 
@@ -321,6 +376,8 @@ class Server {
 
 	/**
 	 * Run cleanup tasks for OAuth data.
+	 *
+	 * @return void
 	 */
 	public static function cleanup() {
 		// Clean up expired tokens.
@@ -361,11 +418,32 @@ class Server {
 	 * Handle OAuth authorization consent page via wp-login.php.
 	 *
 	 * This is triggered by wp-login.php?action=activitypub_authorize
+	 *
+	 * @return void
 	 */
 	public static function login_form_authorize() {
+		// The consent page belongs to the API, like the OAuth routes.
+		if ( ! \get_option( 'activitypub_api', false ) ) {
+			return;
+		}
+
 		// Require user to be logged in.
 		if ( ! \is_user_logged_in() ) {
 			\auth_redirect();
+		}
+
+		/*
+		 * An account without the ActivityPub capability has nothing to hand out, so it never reaches the
+		 * consent form, the client lookup behind it, or the rows that a consent would write. The
+		 * capability is read directly rather than through `user_can_activitypub()`, which also answers
+		 * false in blog-only and single-user mode, where a capable user still authorizes apps, the same
+		 * distinction `Token::validate_user_access()` makes.
+		 */
+		if ( ! \current_user_can( 'activitypub' ) ) {
+			\status_header( 403 );
+			$error_message = \__( 'Your account is not enabled for ActivityPub, so it cannot authorize apps.', 'activitypub' ); // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- Used in template.
+			include ACTIVITYPUB_PLUGIN_DIR . 'templates/oauth-error.php';
+			exit;
 		}
 
 		$request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? \sanitize_text_field( \wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
@@ -381,6 +459,8 @@ class Server {
 
 	/**
 	 * Render the OAuth authorization consent form.
+	 *
+	 * @return void
 	 */
 	private static function render_authorize_form() {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Initial form display, nonce checked on POST.
@@ -449,6 +529,8 @@ class Server {
 
 	/**
 	 * Process the OAuth authorization consent form submission.
+	 *
+	 * @return void
 	 */
 	private static function process_authorize_form() {
 		// Verify nonce. It is bound to the client, so a consent form for one app can't approve another.
@@ -552,6 +634,8 @@ class Server {
 	 *
 	 * @param string $redirect_uri The client's redirect URI.
 	 * @param array  $params       Query parameters to append.
+	 *
+	 * @return void
 	 */
 	private static function redirect_to_client( $redirect_uri, $params ) {
 		$url = Sanitize::redirect_uri( \add_query_arg( $params, $redirect_uri ) );

@@ -7,6 +7,7 @@
 
 namespace Activitypub;
 
+use Activitypub\Collection\Remote_Actors;
 use Activitypub\Signature\Http_Message_Signature;
 use Activitypub\Signature\Http_Signature_Draft;
 
@@ -20,6 +21,8 @@ class Signature {
 
 	/**
 	 * Initialize the class.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_filter( 'http_request_args', array( self::class, 'sign_request' ), 0, 2 ); // Ahead of all other filters, so signature is set.
@@ -127,15 +130,18 @@ class Signature {
 	/**
 	 * Verifies the http signatures
 	 *
-	 * On success the verified keyId is returned (a truthy string), so callers can bind it to
-	 * the activity actor without re-parsing headers, which cannot tell which signature label
-	 * actually validated. Pass/fail callers should branch on {@see is_wp_error()} as before.
+	 * On success the id of the actor that owns the verified key is returned (a truthy string), so
+	 * callers can bind the signer to the activity actor without re-parsing headers, which cannot
+	 * tell which signature label actually validated. Pass/fail callers should branch on
+	 * {@see is_wp_error()} as before.
 	 *
 	 * @since 9.0.0 Returns the verified keyId on success instead of `true`.
+	 * @since 9.4.0 Returns the id of the actor that owns the verified key instead of the keyId.
+	 * @since 9.4.0 Refreshes a stored actor once when its key does not verify.
 	 *
 	 * @param \WP_REST_Request|array $request The request object or $_SERVER array.
 	 *
-	 * @return string|\WP_Error The verified keyId on success, WP_Error on failure.
+	 * @return string|\WP_Error The id of the actor that owns the verified key on success, WP_Error on failure.
 	 */
 	public static function verify_http_signature( $request ) {
 		if ( \is_object( $request ) ) { // REST Request object.
@@ -144,29 +150,33 @@ class Signature {
 			$headers['(request-target)'][0] = \strtolower( $request->get_method() ) . ' ' . self::get_route( $request );
 		} else {
 			$headers                        = self::format_server_request( $request );
-			$headers['(request-target)'][0] = \strtolower( $headers['request_method'][0] ) . ' ' . $headers['request_uri'][0];
+			$headers['(request-target)'][0] = \sprintf( '%s %s', \strtolower( \wp_unslash( $request['REQUEST_METHOD'] ?? '' ) ), \wp_unslash( $request['REQUEST_URI'] ?? '' ) );
 		}
 
-		$signature = isset( $headers['signature_input'] ) ? new Http_Message_Signature() : new Http_Signature_Draft();
+		$signature = self::get_verifier( $headers );
+		$result    = $signature->verify( $headers, $body ?? null );
 
-		return $signature->verify( $headers, $body ?? null );
+		/*
+		 * A known key that does not verify, or whose type no longer matches the algorithm, may have
+		 * been rotated. Refresh the stored actor from its own host once and verify again, as
+		 * Mastodon does.
+		 */
+		if ( \is_wp_error( $result ) && \array_intersect( array( 'activitypub_signature', 'alg_key_mismatch' ), $result->get_error_codes() ) && \is_object( $request ) ) {
+			$key_id = self::get_key_id( $request );
+
+			if ( $key_id && Remote_Actors::refresh_public_key( $key_id ) ) {
+				$result = $signature->verify( $headers, $body ?? null );
+			}
+		}
+
+		return $result;
 	}
 
 	/**
 	 * Extract the signing keyId that {@see Signature::verify_http_signature()} would verify against.
 	 *
-	 * The returned keyId is only trustworthy if it identifies the key the signature is
-	 * actually checked with, so this mirrors the verifier's header choice rather than
-	 * scanning headers in an arbitrary order:
-	 *
-	 * - When a `Signature-Input` header is present the RFC 9421 verifier is used, so the
-	 *   keyId is taken from there and a draft `Signature` header (which the verifier ignores)
-	 *   is not consulted. The RFC 9421 verifier accepts whichever of several signature labels
-	 *   validates, so a `Signature-Input` carrying more than one keyId is ambiguous: we cannot
-	 *   know in advance which key will verify and must not guess, so `null` is returned.
-	 * - Otherwise the draft HTTP Signatures form is used, taking the first `keyId` from the
-	 *   `Signature` header or, failing that, the `Authorization` header — matching the draft
-	 *   verifier, which reads `signature ?? authorization`.
+	 * The verifier accepts whichever of several keyIds validates, so more than one is ambiguous:
+	 * we cannot know in advance which key will verify and must not guess, so `null` is returned.
 	 *
 	 * @since 9.0.0
 	 *
@@ -175,29 +185,39 @@ class Signature {
 	 * @return string|null The keyId, or null when none is present or the choice is ambiguous.
 	 */
 	public static function get_key_id( $request ) {
-		$signature_input = $request->get_header( 'signature-input' );
-		if ( $signature_input ) {
-			/*
-			 * keyid is a `;`-delimited parameter whose value may be quoted or unquoted.
-			 * Anchoring on `;` (or string start) avoids matching a `keyid=` substring inside
-			 * another parameter's value. Count every label's keyId: more than one is ambiguous.
-			 */
-			$count = \preg_match_all( '/(?:^|;)\s*keyid="?([^";,\s]+)/i', $signature_input, $matches );
+		$key_ids = self::get_key_ids( $request );
 
-			return 1 === $count ? $matches[1][0] : null;
-		}
+		return 1 === \count( $key_ids ) ? $key_ids[0] : null;
+	}
 
-		// A draft signature may arrive in the Signature header or, less commonly, Authorization.
-		$signature = $request->get_header( 'signature' );
-		if ( ! $signature ) {
-			$signature = $request->get_header( 'authorization' );
-		}
+	/**
+	 * Extract every keyId that {@see Signature::verify_http_signature()} would try.
+	 *
+	 * The key that verifies a request is always one of these: the verifier the request selects
+	 * reads them with its own parser.
+	 *
+	 * @since 9.4.4
+	 *
+	 * @param \WP_REST_Request $request The request object.
+	 *
+	 * @return string[] The distinct keyIds, empty when none is present.
+	 */
+	public static function get_key_ids( $request ) {
+		$headers = $request->get_headers();
 
-		if ( $signature && \preg_match( '/keyId="([^"]+)"/i', $signature, $matches ) ) {
-			return $matches[1];
-		}
+		return self::get_verifier( $headers )->get_key_ids( $headers );
+	}
 
-		return null;
+	/**
+	 * The verifier a request selects: RFC 9421 when a `Signature-Input` header is present, even an
+	 * empty one, otherwise the draft HTTP Signatures form.
+	 *
+	 * @param array $headers The HTTP headers.
+	 *
+	 * @return Http_Message_Signature|Http_Signature_Draft The verifier.
+	 */
+	private static function get_verifier( $headers ) {
+		return isset( $headers['signature_input'] ) ? new Http_Message_Signature() : new Http_Signature_Draft();
 	}
 
 	/**
@@ -233,20 +253,20 @@ class Signature {
 	 * Formats the $_SERVER to resemble the WP_REST_REQUEST array,
 	 * for use with verify_http_signature().
 	 *
+	 * Only the request headers are taken, as the REST API does, so a signature can only cover
+	 * what the client sent.
+	 *
+	 * @since 9.6.0 Returns only the request headers.
+	 *
 	 * @param array $server The $_SERVER array.
 	 *
 	 * @return array $request The formatted request array.
 	 */
 	public static function format_server_request( $server ) {
-		$headers = array();
+		$request = new \WP_REST_Request();
+		$request->set_headers( ( new \WP_REST_Server() )->get_headers( \wp_unslash( $server ) ) );
 
-		foreach ( $server as $key => $value ) {
-			$key               = \str_replace( 'http_', '', \strtolower( $key ) );
-			$headers[ $key ][] = \wp_unslash( $value );
-
-		}
-
-		return $headers;
+		return $request->get_headers();
 	}
 
 	/**
@@ -319,6 +339,8 @@ class Signature {
 	 * Set RFC-9421 signature unsupported for a given host.
 	 *
 	 * @param string $url The URL to set.
+	 *
+	 * @return void
 	 */
 	private static function rfc9421_add_unsupported_host( $url ) {
 		$list = \get_option( 'activitypub_rfc9421_unsupported', array() );

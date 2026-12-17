@@ -7,9 +7,12 @@
 
 namespace Activitypub\Rest;
 
+use Activitypub\Moderation;
 use Activitypub\Signature;
 
+use function Activitypub\camel_to_snake_case;
 use function Activitypub\maybe_set_no_store;
+use function Activitypub\object_to_id;
 use function Activitypub\use_authorized_fetch;
 
 /**
@@ -22,9 +25,12 @@ use function Activitypub\use_authorized_fetch;
 class Server {
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_filter( 'rest_pre_dispatch', array( self::class, 'normalize_route' ), 1, 3 );
+		\add_filter( 'rest_pre_dispatch', array( self::class, 'reject_blocked_sender' ), 5, 3 );
 		\add_filter( 'rest_pre_dispatch', array( self::class, 'maybe_add_actor_from_signature' ), 10, 3 );
 		\add_filter( 'rest_request_before_callbacks', array( self::class, 'validate_requests' ), 9, 3 );
 		\add_filter( 'rest_request_parameter_order', array( self::class, 'request_parameter_order' ), 10, 2 );
@@ -44,6 +50,9 @@ class Server {
 	 * Lowercasing it once here, before `WP_REST_Server::match_request_to_handler()` runs, keeps a
 	 * case-varied request from being served while slipping past those checks. Every route this plugin
 	 * registers is lowercase ASCII, so this is a no-op for the spelling a caller normally sends.
+	 *
+	 * The namespace is recognized the way WordPress recognizes it, so a request that reaches one of our
+	 * handlers always carries the registered route.
 	 *
 	 * Routes outside the ActivityPub namespace are left alone: their segments belong to other endpoints,
 	 * which may well treat them as case-sensitive.
@@ -66,10 +75,13 @@ class Server {
 			return $result;
 		}
 
-		$route = \strtolower( $request->get_route() );
+		$route = $request->get_route();
 
-		if ( \str_starts_with( $route, '/' . ACTIVITYPUB_REST_NAMESPACE ) ) {
-			$request->set_route( $route );
+		if ( \preg_match( \sprintf( '@^/%s(?=/|$)@i', ACTIVITYPUB_REST_NAMESPACE ), $route, $matches ) ) {
+			// Nothing is left behind the registered route.
+			$path = \rtrim( \strtolower( \substr( $route, \strlen( $matches[0] ) ) ), "\n" );
+
+			$request->set_route( \sprintf( '/%s%s', ACTIVITYPUB_REST_NAMESPACE, $path ) );
 		}
 
 		return $result;
@@ -99,16 +111,21 @@ class Server {
 			return $response;
 		}
 
-		$params = $request->get_json_params();
+		// A user's own post to the outbox is not incoming; every other route is checked, however it is spelled.
+		if ( \WP_REST_Server::CREATABLE !== $request->get_method() || \str_ends_with( $route, '/outbox' ) ) {
+			return $response;
+		}
 
-		// Type is required for ActivityPub requests, so it fail later in the process.
-		if ( ! isset( $params['type'] ) ) {
+		// The type is read the way the inbox controllers read it, so the check sees what they dispatch.
+		$type = $request->get_param( 'type' );
+
+		if ( ! \is_string( $type ) ) {
 			return $response;
 		}
 
 		if (
 			ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS &&
-			\in_array( $params['type'], array( 'Create', 'Like', 'Announce' ), true )
+			\in_array( camel_to_snake_case( $type ), array( 'create', 'like', 'announce' ), true )
 		) {
 			return new \WP_Error(
 				'activitypub_server_does_not_accept_incoming_interactions',
@@ -150,6 +167,70 @@ class Server {
 			'URL',
 			'defaults',
 		);
+	}
+
+	/**
+	 * Stop a request from a site-wide blocked sender before its signature is verified.
+	 *
+	 * Verifying fetches the sender's key, so a blocked domain would still hear from the site with
+	 * every request. Only here, before verification, is the activity type known, and retractions
+	 * still go on: verifying them is worth the request, see Moderation::RETRACTION_TYPES.
+	 *
+	 * @since 9.4.0
+	 *
+	 * @param mixed            $result  Response to replace the requested version with.
+	 * @param \WP_REST_Server  $server  Server instance.
+	 * @param \WP_REST_Request $request Request used to generate the response.
+	 *
+	 * @return mixed The response, the accepted answer for a blocked sender's delivery, or a WP_Error for its other requests.
+	 */
+	public static function reject_blocked_sender( $result, $server, $request ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable
+		if ( null !== $result || ! \str_starts_with( $request->get_route(), '/' . ACTIVITYPUB_REST_NAMESPACE ) ) {
+			return $result;
+		}
+
+		$json = $request->get_json_params();
+		$json = \is_array( $json ) ? $json : array();
+
+		// The key that verifies is one of these, and the actor is bound to it, so the sender is blocked when any of them is.
+		$senders   = Signature::get_key_ids( $request );
+		$senders[] = object_to_id( $json['actor'] ?? null );
+		$blocked   = \array_filter(
+			$senders,
+			static function ( $sender ) {
+				return \is_string( $sender ) && Moderation::is_actor_blocked( \strip_fragment_from_url( $sender ) );
+			}
+		);
+
+		if ( ! $blocked ) {
+			return $result;
+		}
+
+		if ( \in_array( $json['type'] ?? '', Moderation::RETRACTION_TYPES, true ) ) {
+			return $result;
+		}
+
+		// Deliveries get the answer of an accepted delivery, so the sender does not keep retrying.
+		if ( \WP_REST_Server::CREATABLE === $request->get_method() ) {
+			return self::accepted_response();
+		}
+
+		return new \WP_Error( 'activitypub_sender_blocked', \__( 'The sender is blocked.', 'activitypub' ), array( 'status' => 403 ) );
+	}
+
+	/**
+	 * The answer to an inbox delivery.
+	 *
+	 * Accepted deliveries get an empty `202 Accepted`, also when a filter or a block stopped
+	 * the activity. A site that turns off incoming interactions refuses those with a `202`
+	 * of its own, see validate_requests().
+	 *
+	 * @since 9.5.0
+	 *
+	 * @return \WP_REST_Response The response.
+	 */
+	public static function accepted_response() {
+		return new \WP_REST_Response( null, 202 );
 	}
 
 	/**
@@ -216,6 +297,11 @@ class Server {
 	/**
 	 * Filters the REST API response to properly handle the ActivityPub error formatting.
 	 *
+	 * Errors are sent as RFC 9457 problem details. An error sets its FEP-c180 problem type and
+	 * title as `type` and `title` in its error data; without them, the type is `about:blank` and
+	 * the title is the error code.
+	 *
+	 * @see https://www.rfc-editor.org/rfc/rfc9457
 	 * @see https://codeberg.org/fediverse/fep/src/branch/main/fep/c180/fep-c180.md
 	 *
 	 * @param \WP_HTTP_Response $response Result to send to the client. Usually a `WP_REST_Response`.
@@ -250,9 +336,17 @@ class Server {
 			$data     = $response->get_data();
 		}
 
+		/*
+		 * Error data can be anything, an object included; only an array carries a problem type.
+		 * Its title is used only with a type, so an untyped error keeps the error code as title.
+		 */
+		$error_data = \is_array( $data['data'] ?? null ) ? $data['data'] : array();
+		$type       = \is_string( $error_data['type'] ?? null ) ? $error_data['type'] : 'about:blank';
+		$title      = 'about:blank' !== $type && \is_string( $error_data['title'] ?? null ) ? $error_data['title'] : ( $data['code'] ?? '' );
+
 		$error = array(
-			'type'     => 'about:blank',
-			'title'    => $data['code'] ?? '',
+			'type'     => $type,
+			'title'    => $title,
 			'detail'   => $data['message'] ?? '',
 			'status'   => $response->get_status(),
 
@@ -265,6 +359,7 @@ class Server {
 		);
 
 		$response->set_data( $error );
+		$response->header( 'Content-Type', 'application/problem+json; charset=' . \get_option( 'blog_charset' ) );
 
 		return $response;
 	}
@@ -420,6 +515,8 @@ class Server {
 	 * (e.g. SSE streams that call exit() instead of returning a WP_REST_Response).
 	 *
 	 * @since 8.1.0
+	 *
+	 * @return void
 	 */
 	public static function send_cors_headers() {
 		\header( 'Access-Control-Allow-Origin: *' );

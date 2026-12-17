@@ -12,15 +12,15 @@ use Activitypub\Collection\Actors;
 use Activitypub\Collection\Following;
 use Activitypub\Collection\Inbox;
 use Activitypub\Collection\Remote_Actors;
-use Activitypub\Http;
 use Activitypub\Moderation;
+use Activitypub\Proxy;
 
 use function Activitypub\camel_to_snake_case;
 use function Activitypub\extract_recipients_from_activity;
 use function Activitypub\is_activity_public;
 use function Activitypub\is_collection;
 use function Activitypub\is_same_domain;
-use function Activitypub\object_to_uri;
+use function Activitypub\object_to_id;
 use function Activitypub\user_can_activitypub;
 
 /**
@@ -50,6 +50,8 @@ class Inbox_Controller extends \WP_REST_Controller {
 
 	/**
 	 * Register routes.
+	 *
+	 * @return void
 	 */
 	public function register_routes() {
 		\register_rest_route(
@@ -71,7 +73,7 @@ class Inbox_Controller extends \WP_REST_Controller {
 							'description'       => 'The actor performing the activity.',
 							'type'              => 'string',
 							'required'          => true,
-							'sanitize_callback' => '\Activitypub\object_to_uri',
+							'sanitize_callback' => '\Activitypub\object_to_id',
 						),
 						'type'   => array(
 							'description'       => 'The type of the activity.',
@@ -79,8 +81,8 @@ class Inbox_Controller extends \WP_REST_Controller {
 							'required'          => true,
 							'sanitize_callback' => 'sanitize_html_class',
 							'validate_callback' => static function ( $param ) {
-								// Reject values that sanitize to empty so dynamic hook names always have a suffix.
-								return '' !== \sanitize_html_class( (string) $param );
+								// Reject values that are not text or sanitize to empty, so dynamic hook names always have a suffix.
+								return \is_string( $param ) && '' !== \sanitize_html_class( $param );
 							},
 						),
 						'object' => array(
@@ -283,18 +285,7 @@ class Inbox_Controller extends \WP_REST_Controller {
 			}
 		}
 
-		$response = \rest_ensure_response(
-			array(
-				'type'   => 'https://w3id.org/fep/c180#approval-required',
-				'title'  => 'Approval Required',
-				'status' => '202',
-				'detail' => 'This activity requires approval before it can be processed.',
-			)
-		);
-		$response->set_status( 202 );
-		$response->header( 'Content-Type', 'application/activity+json; charset=' . \get_option( 'blog_charset' ) );
-
-		return $response;
+		return Server::accepted_response();
 	}
 
 	/**
@@ -394,7 +385,7 @@ class Inbox_Controller extends \WP_REST_Controller {
 		$max_remote_fetches = (int) \apply_filters( 'activitypub_max_remote_recipient_fetches', 10 );
 
 		// AS2 allows actor and followers to be either an IRI string or an inline object; normalize to a URI.
-		$actor_uri           = ! empty( $activity['actor'] ) ? object_to_uri( $activity['actor'] ) : null;
+		$actor_uri           = ! empty( $activity['actor'] ) ? object_to_id( $activity['actor'] ) : null;
 		$actor_followers_url = $this->get_cached_followers_url( $actor_uri );
 
 		if ( is_activity_public( $activity ) ) {
@@ -466,7 +457,7 @@ class Inbox_Controller extends \WP_REST_Controller {
 				}
 				++$remote_fetches;
 
-				$collection = Http::get_remote_object( $recipient );
+				$collection = Proxy::get( $recipient );
 
 				if ( \is_wp_error( $collection ) ) {
 					continue;
@@ -533,6 +524,6 @@ class Inbox_Controller extends \WP_REST_Controller {
 			return null;
 		}
 
-		return object_to_uri( $actor_data['followers'] );
+		return object_to_id( $actor_data['followers'] );
 	}
 }

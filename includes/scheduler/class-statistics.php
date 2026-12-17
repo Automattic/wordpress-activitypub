@@ -20,6 +20,8 @@ class Statistics {
 
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_action( 'activitypub_collect_monthly_stats', array( self::class, 'collect_all_monthly_stats' ) );
@@ -30,6 +32,8 @@ class Statistics {
 	 * Collect monthly statistics for all active users.
 	 *
 	 * This runs on the 1st of each month and collects stats for the previous month.
+	 *
+	 * @return void
 	 */
 	public static function collect_all_monthly_stats() {
 		$user_ids = Statistics_Collector::get_active_user_ids();
@@ -69,6 +73,8 @@ class Statistics {
 	 * @todo Create a shareable landing page instead of just sending an email.
 	 *       The email should link to a public page where stats can be viewed
 	 *       and shared. Consider adding a summary image generator.
+	 *
+	 * @return void
 	 */
 	public static function compile_and_send_annual_stats() {
 		$user_ids = Statistics_Collector::get_active_user_ids();
@@ -99,6 +105,8 @@ class Statistics {
 	 * @param int   $year    The year.
 	 * @param array $summary The annual summary data.
 	 * @param bool  $force   Whether to bypass user preference checks.
+	 *
+	 * @return void
 	 */
 	public static function send_annual_email( $user_id, $year, $summary, $force = false ) {
 		if ( ! $force && ! self::should_send_report( $user_id, $summary, 'activitypub_mailer_annual_report', '1' ) ) {
@@ -158,6 +166,7 @@ class Statistics {
 				'most_active_month_name' => $most_active_month_name,
 				'followers_text'         => $followers_text,
 				'supporter_text'         => $supporter_text,
+				'stats_url'              => \admin_url( 'index.php#activitypub_stats' ),
 				'user_id'                => $user_id,
 			)
 		);
@@ -165,7 +174,7 @@ class Statistics {
 		$subject = \sprintf(
 			/* translators: 1: Blog name, 2: Year */
 			\__( '[%1$s] Your %2$d Fediverse Year in Review', 'activitypub' ),
-			\esc_html( \get_option( 'blogname' ) ),
+			Mailer::get_blogname(),
 			$year
 		);
 
@@ -188,6 +197,10 @@ class Statistics {
 			$alt_body .= \sprintf( \__( "Most active month: %s\n", 'activitypub' ), $most_active_month_name );
 		}
 
+		$alt_body .= "\n";
+		/* translators: %s: URL of the Fediverse Stats dashboard widget */
+		$alt_body .= \sprintf( \__( "View your stats: %s\n", 'activitypub' ), $args['stats_url'] );
+
 		Mailer::send( $user_id, $subject, 'stats-report', $args, $alt_body );
 	}
 
@@ -198,6 +211,8 @@ class Statistics {
 	 * @param int  $year    The year.
 	 * @param int  $month   The month (1-12).
 	 * @param bool $force   Whether to bypass user preference checks.
+	 *
+	 * @return void
 	 */
 	public static function send_monthly_email( $user_id, $year, $month, $force = false ) {
 		$option_name = Statistics_Collector::get_monthly_option_name( $user_id, $year, $month );
@@ -258,6 +273,7 @@ class Statistics {
 				'closing'        => \__( 'Keep sharing great content on the Fediverse!', 'activitypub' ),
 				'followers_text' => $followers_text,
 				'supporter_text' => $supporter_text,
+				'stats_url'      => \admin_url( 'index.php#activitypub_stats' ),
 				'user_id'        => $user_id,
 			)
 		);
@@ -265,7 +281,7 @@ class Statistics {
 		$subject = \sprintf(
 			/* translators: 1: Blog name, 2: Month and year */
 			\__( '[%1$s] Your Fediverse Stats for %2$s', 'activitypub' ),
-			\esc_html( \get_option( 'blogname' ) ),
+			Mailer::get_blogname(),
 			$month_name
 		);
 
@@ -282,6 +298,10 @@ class Statistics {
 			/* translators: %d: New follower count */
 			$alt_body .= \sprintf( \__( "New followers: %+d\n", 'activitypub' ), $stats['followers_count'] );
 		}
+
+		$alt_body .= "\n";
+		/* translators: %s: URL of the Fediverse Stats dashboard widget */
+		$alt_body .= \sprintf( \__( "View your stats: %s\n", 'activitypub' ), $args['stats_url'] );
 
 		Mailer::send( $user_id, $subject, 'stats-report', $args, $alt_body );
 	}
@@ -330,17 +350,6 @@ class Statistics {
 		}
 
 		// Check that there is meaningful activity.
-		if ( ! empty( $stats['posts_count'] ) || ! empty( $stats['followers_count'] ) ) {
-			return true;
-		}
-
-		$comment_types = \array_keys( Statistics_Collector::get_comment_types_for_stats() );
-		foreach ( $comment_types as $type ) {
-			if ( ! empty( $stats[ $type . '_count' ] ) ) {
-				return true;
-			}
-		}
-
-		return false;
+		return Statistics_Collector::has_activity( $stats );
 	}
 }

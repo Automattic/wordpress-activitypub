@@ -10,11 +10,11 @@ namespace Activitypub\Handler;
 use Activitypub\Collection\Following;
 use Activitypub\Collection\Outbox;
 use Activitypub\Collection\Remote_Actors;
-use Activitypub\Http;
+use Activitypub\Proxy;
 
 use function Activitypub\add_to_outbox;
 use function Activitypub\is_same_actor;
-use function Activitypub\object_to_uri;
+use function Activitypub\object_to_id;
 
 /**
  * Handle "Reject" requests.
@@ -22,6 +22,8 @@ use function Activitypub\object_to_uri;
 class Reject {
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		\add_action( 'activitypub_inbox_reject', array( self::class, 'handle_reject' ), 10, 2 );
@@ -33,6 +35,8 @@ class Reject {
 	 *
 	 * @param array     $reject   The activity-object.
 	 * @param int|int[] $user_ids The user ID(s).
+	 *
+	 * @return void
 	 */
 	public static function handle_reject( $reject, $user_ids ) {
 		// Validate that there is a preceding Activity.
@@ -59,6 +63,8 @@ class Reject {
 	 *
 	 * @param array     $reject   The activity-object.
 	 * @param int|int[] $user_ids The user ID(s).
+	 *
+	 * @return void
 	 */
 	private static function reject_follow( $reject, $user_ids ) {
 		/*
@@ -66,8 +72,8 @@ class Reject {
 		 * Without this, a signed Reject from one actor could cancel a Follow that
 		 * targeted another actor by referencing that pending Follow's outbox GUID.
 		 */
-		$reject_actor   = object_to_uri( $reject['actor'] ?? '' );
-		$followed_actor = object_to_uri( $reject['object']['object'] ?? '' );
+		$reject_actor   = object_to_id( $reject['actor'] ?? '' );
+		$followed_actor = object_to_id( $reject['object']['object'] ?? '' );
 		if ( ! $reject_actor || ! $followed_actor || $reject_actor !== $followed_actor ) {
 			return;
 		}
@@ -96,11 +102,13 @@ class Reject {
 	/**
 	 * Reject a "QuoteRequest" of ours: the quote part is dropped from the post.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param array     $reject      The activity-object.
 	 * @param \WP_Post  $outbox_post Our QuoteRequest outbox item.
 	 * @param int[]|int $user_ids    The local user IDs.
+	 *
+	 * @return void
 	 */
 	private static function reject_quote_request( $reject, $outbox_post, $user_ids ) {
 		$request = Outbox::get_activity( $outbox_post );
@@ -110,14 +118,14 @@ class Reject {
 		}
 
 		// The request's `object` is the quoted URI; our post is its `instrument`.
-		$post_id = \url_to_postid( object_to_uri( $request->get_instrument() ) );
+		$post_id = \url_to_postid( object_to_id( $request->get_instrument() ) );
 		$post    = $post_id ? \get_post( $post_id ) : null;
 
 		if ( ! $post ) {
 			return;
 		}
 
-		$quoted_uri = object_to_uri( $request->get_object() );
+		$quoted_uri = object_to_id( $request->get_object() );
 
 		// A Reject for a request the post has since superseded with another quoted URL is ignored.
 		if ( \get_post_meta( $post->ID, '_activitypub_quote_request', true ) !== $quoted_uri ) {
@@ -131,7 +139,7 @@ class Reject {
 		\update_post_meta( $post->ID, '_activitypub_quote_rejected', '1' );
 		\delete_post_meta( $post->ID, '_activitypub_quote_authorization' );
 
-		add_to_outbox( $post, 'Update', $post->post_author );
+		add_to_outbox( $post, 'Update', (int) $post->post_author );
 
 		/** This action is documented in includes/handler/class-reject.php */
 		\do_action( 'activitypub_handled_reject', $reject, (array) $user_ids, true, $post );
@@ -140,7 +148,7 @@ class Reject {
 	/**
 	 * Only the quoted object's author may answer our QuoteRequest.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param array  $reject     The activity-object.
 	 * @param string $quoted_uri The quoted object URI.
@@ -152,7 +160,7 @@ class Reject {
 			return false;
 		}
 
-		$quoted = Http::get_remote_object( $quoted_uri );
+		$quoted = Proxy::get( $quoted_uri );
 
 		if ( \is_wp_error( $quoted ) || empty( $quoted['attributedTo'] ) ) {
 			return false;

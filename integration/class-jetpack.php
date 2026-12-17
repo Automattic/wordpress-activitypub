@@ -9,7 +9,8 @@ namespace Activitypub\Integration;
 
 use Activitypub\Collection\Followers;
 use Activitypub\Collection\Following;
-use Activitypub\Http;
+use Activitypub\Comment;
+use Activitypub\Proxy;
 use Automattic\Jetpack\Connection\Manager;
 use Automattic\Jetpack\Podcast\Feed\Customize_Feed;
 use Automattic\Jetpack\Podcast\Feed\Episode_Block_Tags;
@@ -27,6 +28,8 @@ class Jetpack {
 
 	/**
 	 * Initialize the class, registering WordPress hooks.
+	 *
+	 * @return void
 	 */
 	public static function init() {
 		if ( ! \defined( 'IS_WPCOM' ) ) {
@@ -52,6 +55,77 @@ class Jetpack {
 		// like Podlove/SSP: a subclass is winner-take-all, so a site running one of those alongside a
 		// Jetpack podcast would get one behaviour instead of both.
 		\add_filter( 'activitypub_attachments', array( self::class, 'add_podcast_attachments' ), 10, 2 );
+		\add_filter( 'activitypub_block_media', array( self::class, 'add_block_media' ), 10, 2 );
+		\add_filter( 'activitypub_block_class', array( self::class, 'add_block_class' ), 10, 2 );
+	}
+
+	/**
+	 * Name the class of the VideoPress block, which is not the one WordPress generates for it.
+	 *
+	 * @since 9.5.0
+	 *
+	 * @param string $block_class The class that tells that the block's own markup is in its output.
+	 * @param string $block_name  The block name.
+	 *
+	 * @return string The class.
+	 */
+	public static function add_block_class( $block_class, $block_name ) {
+		return 'videopress/video' === $block_name ? 'wp-block-jetpack-videopress' : $block_class;
+	}
+
+	/**
+	 * Add the media of the Jetpack and VideoPress blocks.
+	 *
+	 * @since 9.5.0
+	 *
+	 * @param array $media The media array grouped by type.
+	 * @param array $block The parsed block.
+	 *
+	 * @return array The media array with the media of the block.
+	 */
+	public static function add_block_media( $media, $block ) {
+		switch ( $block['blockName'] ) {
+			case 'videopress/video':
+				if ( ! empty( $block['attrs']['id'] ) ) {
+					$video = array( 'id' => $block['attrs']['id'] );
+
+					// The poster is stored as an HTML attribute on the <video> tag, not in block attrs.
+					$processor = new \WP_HTML_Tag_Processor( $block['innerHTML'] );
+					if ( $processor->next_tag( array( 'tag_name' => 'video' ) ) ) {
+						$poster = $processor->get_attribute( 'poster' );
+						if ( ! empty( $poster ) ) {
+							$video['icon'] = \esc_url_raw( $poster );
+						}
+					}
+
+					$media['video'][] = $video;
+				}
+				break;
+			case 'jetpack/slideshow':
+			case 'jetpack/tiled-gallery':
+				if ( ! empty( $block['attrs']['ids'] ) ) {
+					$media['image'] = \array_merge(
+						$media['image'],
+						\array_map(
+							static function ( $id ) {
+								return array( 'id' => $id );
+							},
+							$block['attrs']['ids']
+						)
+					);
+				}
+				break;
+			case 'jetpack/image-compare':
+				if ( ! empty( $block['attrs']['beforeImageId'] ) ) {
+					$media['image'][] = array( 'id' => $block['attrs']['beforeImageId'] );
+				}
+				if ( ! empty( $block['attrs']['afterImageId'] ) ) {
+					$media['image'][] = array( 'id' => $block['attrs']['afterImageId'] );
+				}
+				break;
+		}
+
+		return $media;
 	}
 
 	/**
@@ -111,7 +185,12 @@ class Jetpack {
 		$comment_types[] = 'quote';
 		$comment_types[] = 'repost';
 
-		return \array_unique( $comment_types );
+		// Types other plugins register are only known after init, the built-in ones above always are.
+		if ( \did_action( 'init' ) ) {
+			$comment_types = \array_merge( $comment_types, Comment::get_comment_type_slugs() );
+		}
+
+		return \array_values( \array_unique( $comment_types ) );
 	}
 
 	/**
@@ -165,6 +244,8 @@ class Jetpack {
 
 	/**
 	 * Adapt the parameters for a post share request to be compatible with the Federated Reply block.
+	 *
+	 * @return void
 	 */
 	public static function adapt_post_share() {
 		if ( ! isset( $_GET['is_post_share'], $_GET['url'] ) || ! $_GET['is_post_share'] ) { // phpcs:ignore WordPress.Security
@@ -173,7 +254,7 @@ class Jetpack {
 
 		$url = \sanitize_url( \wp_unslash( $_GET['url'] ) ); // phpcs:ignore WordPress.Security.NonceVerification
 
-		if ( is_activity_object( Http::get_remote_object( $url ) ) ) {
+		if ( is_activity_object( Proxy::get( $url ) ) ) {
 			$args = array(
 				'post_type'   => 'post',
 				'in_reply_to' => $url,
