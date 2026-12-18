@@ -1,4 +1,5 @@
 import { useOptions } from '../use-options';
+import { applyDefaultAvatar } from '../apply-default-avatar';
 
 /**
  * Component to display a single actor (follower/following).
@@ -29,11 +30,7 @@ export function ActorItem( { name, icon, url, webfinger } ) {
 					src={ avatar }
 					className="activitypub-actor-avatar"
 					alt={ name }
-					onError={ ( event ) => {
-						if ( event.target.getAttribute( 'src' ) !== defaultAvatarUrl ) {
-							event.target.src = defaultAvatarUrl;
-						}
-					} }
+					onError={ ( event ) => applyDefaultAvatar( event.target, defaultAvatarUrl ) }
 				/>
 			) }
 			<div className="activitypub-actor-info">

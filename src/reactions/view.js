@@ -2,6 +2,7 @@ import { getContext, getElement, store, withScope, getConfig } from '@wordpress/
 import './view-style.scss';
 import { createModalStore } from '../shared/modal';
 import { isSafeUrl } from '../shared/safe-url';
+import { applyDefaultAvatar } from '../shared/apply-default-avatar';
 
 createModalStore( 'activitypub/reactions' );
 
@@ -281,12 +282,7 @@ const { actions, callbacks, state } = store( 'activitypub/reactions', {
 		 * @param {Object} event The error event.
 		 */
 		setDefaultAvatar( event ) {
-			const { defaultAvatarUrl } = getConfig();
-
-			// Falls back only once: a default avatar that fails to load is not set again.
-			if ( event.target.getAttribute( 'src' ) !== defaultAvatarUrl ) {
-				event.target.src = defaultAvatarUrl;
-			}
+			applyDefaultAvatar( event.target, getConfig().defaultAvatarUrl );
 		},
 
 		/**

@@ -1,4 +1,4 @@
 Significance: patch
 Type: fixed
 
-A profile picture that fails to load is now replaced by the default picture only once, instead of being requested again and again.
+When the default profile picture cannot be loaded either, it is no longer requested again and again.

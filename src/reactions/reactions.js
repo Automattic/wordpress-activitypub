@@ -3,6 +3,7 @@ import { Popover, Button } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
 import { useOptions } from '../shared/use-options';
+import { applyDefaultAvatar } from '../shared/apply-default-avatar';
 
 /**
  * Map reaction type keys to action button labels.
@@ -46,11 +47,7 @@ const FacepileRow = ( { reactions, displayStyle } ) => {
 								className={ classes }
 								width="32"
 								height="32"
-								onError={ ( e ) => {
-									if ( e.target.getAttribute( 'src' ) !== defaultAvatarUrl ) {
-										e.target.src = defaultAvatarUrl;
-									}
-								} }
+								onError={ ( e ) => applyDefaultAvatar( e.target, defaultAvatarUrl ) }
 							/>
 						</a>
 					</li>
@@ -84,11 +81,7 @@ const ReactionList = ( { reactions, displayStyle } ) => {
 									alt={ reaction.name }
 									width="32"
 									height="32"
-									onError={ ( e ) => {
-										if ( e.target.getAttribute( 'src' ) !== defaultAvatarUrl ) {
-											e.target.src = defaultAvatarUrl;
-										}
-									} }
+									onError={ ( e ) => applyDefaultAvatar( e.target, defaultAvatarUrl ) }
 								/>
 							) }
 							<span className="reaction-name">{ reaction.name }</span>
