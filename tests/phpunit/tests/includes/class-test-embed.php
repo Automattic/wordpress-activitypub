@@ -628,6 +628,47 @@ class Test_Embed extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The check of the editor returns the id of the post, also for a link that another server answered.
+	 *
+	 * @covers ::oembed_fediverse_fallback
+	 */
+	public function test_oembed_fediverse_fallback_returns_the_object_id() {
+		$link = 'https://a.example/@user@b.example/123';
+		$id   = 'https://b.example/users/user/statuses/456';
+
+		$filter = static function ( $pre, $url ) use ( $link, $id ) {
+			if ( $link !== $url ) {
+				return new \WP_Error( 'test', 'not found' );
+			}
+
+			return array(
+				'id'      => $id,
+				'type'    => 'Note',
+				'content' => 'Hello',
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $filter, 10, 2 );
+
+		$request = new \WP_REST_Request( 'GET', '/oembed/1.0/proxy' );
+		$request->set_param( 'url', $link );
+		$request->set_param( 'activitypub', true );
+
+		// The other server has an oEmbed answer of its own.
+		$oembed   = (object) array(
+			'provider_name' => 'Mastodon',
+			'html'          => '<iframe src="https://a.example/embed"></iframe>',
+		);
+		$response = Embed::oembed_fediverse_fallback( $oembed, array(), $request );
+		$this->assertSame( $id, $response->activitypub_id );
+
+		// It has none, so the card is built from the object.
+		$response = Embed::oembed_fediverse_fallback( new \WP_Error( 'oembed_invalid_url', 'Not Found' ), array(), $request );
+		$this->assertSame( $id, $response->get_data()->activitypub_id );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $filter );
+	}
+
+	/**
 	 * Data provider for the ways an author embeds a post from another server.
 	 *
 	 * @return array[]

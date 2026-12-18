@@ -297,11 +297,11 @@ class Embed {
 	/**
 	 * Fallback for oEmbed requests to the Fediverse.
 	 *
-	 * @param \WP_REST_Response|\WP_Error $response Result to send to the client.
-	 * @param array                       $handler  Route handler used for the request.
-	 * @param \WP_REST_Request            $request  Request used to generate the response.
+	 * @param \WP_REST_Response|\WP_Error|\stdClass $response Result to send to the client. Core passes the oEmbed data as an object.
+	 * @param array                                 $handler  Route handler used for the request.
+	 * @param \WP_REST_Request                      $request  Request used to generate the response.
 	 *
-	 * @return \WP_REST_Response|\WP_Error The response to send to the client.
+	 * @return \WP_REST_Response|\WP_Error|\stdClass The response to send to the client.
 	 */
 	public static function oembed_fediverse_fallback( $response, $handler, $request ) {
 		if ( '/oembed/1.0/proxy' !== $request->get_route() ) {
@@ -309,15 +309,18 @@ class Embed {
 		}
 
 		if ( ( \is_wp_error( $response ) && 'oembed_invalid_url' === $response->get_error_code() ) || empty( $response->html ) ) {
-			$url  = $request->get_param( 'url' );
-			$html = self::get_html( $url );
+			$url    = $request->get_param( 'url' );
+			$object = Proxy::get( $url );
+			$html   = \is_wp_error( $object ) || ! is_activity_object( $object ) ? false : self::get_html_for_object( $object );
 
 			if ( $html ) {
 				$args = $request->get_params();
 				$data = (object) array(
-					'provider_name' => 'ActivityPub oEmbed',
-					'html'          => $html,
-					'scripts'       => array(),
+					'provider_name'  => 'ActivityPub oEmbed',
+					'html'           => $html,
+					'scripts'        => array(),
+					// A link to a post as another server shows it is answered by the post itself, so the editor can point the block at it.
+					'activitypub_id' => object_to_id( $object ),
 				);
 
 				/** This filter is documented in wp-includes/class-wp-oembed.php */
@@ -344,6 +347,8 @@ class Embed {
 
 			if ( \is_wp_error( $object ) || ! is_activity_object( $object ) ) {
 				$response = new \WP_Error( 'oembed_invalid_url', \get_status_header_desc( 404 ), array( 'status' => 404 ) );
+			} elseif ( $response instanceof \stdClass ) {
+				$response->activitypub_id = object_to_id( $object );
 			}
 		}
 
