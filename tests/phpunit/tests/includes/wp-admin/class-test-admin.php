@@ -146,6 +146,22 @@ class Test_Admin extends \WP_UnitTestCase {
 		$this->assertSame( ACTIVITYPUB_CONTENT_VISIBILITY_LOCAL, \get_post_meta( $federated, 'activitypub_content_visibility', true ) );
 		$this->assertSame( ACTIVITYPUB_OBJECT_STATE_PENDING, \get_post_meta( $pending, 'activitypub_status', true ) );
 		$this->assertEmpty( \get_post_meta( $pending, 'activitypub_content_visibility', true ) );
+
+		// The Delete goes to everyone and no longer carries the content.
+		$outbox = \get_posts(
+			array(
+				'post_type'   => 'ap_outbox',
+				'post_status' => 'any',
+				'meta_key'    => '_activitypub_activity_type', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+				'meta_value'  => 'Delete', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+			)
+		);
+		$this->assertCount( 1, $outbox );
+
+		$activity = \json_decode( $outbox[0]->post_content, true );
+		$this->assertSame( 'Tombstone', $activity['object']['type'] );
+		$this->assertArrayNotHasKey( 'content', $activity['object'] );
+		$this->assertContains( 'https://www.w3.org/ns/activitystreams#Public', $activity['to'] );
 	}
 
 	/**
@@ -186,6 +202,14 @@ class Test_Admin extends \WP_UnitTestCase {
 		$this->assertStringContainsString( 'activitypub_deleted=0', $result );
 		$this->assertStringContainsString( 'activitypub_not_deleted=1', $result );
 		$this->assertEmpty( \get_post_meta( $post_id, 'activitypub_content_visibility', true ) );
+
+		// A visibility the post had before is put back as well.
+		\update_post_meta( $post_id, 'activitypub_content_visibility', ACTIVITYPUB_CONTENT_VISIBILITY_QUIET_PUBLIC );
+		\add_filter( 'wp_insert_post_empty_content', $fail_outbox, 10, 2 );
+		Admin::handle_post_bulk_request( \admin_url( 'edit.php' ), 'activitypub_delete', array( $post_id ) );
+		\remove_filter( 'wp_insert_post_empty_content', $fail_outbox, 10 );
+
+		$this->assertSame( ACTIVITYPUB_CONTENT_VISIBILITY_QUIET_PUBLIC, \get_post_meta( $post_id, 'activitypub_content_visibility', true ) );
 	}
 
 	/**

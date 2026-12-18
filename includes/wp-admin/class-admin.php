@@ -1183,16 +1183,24 @@ document.addEventListener( "submit", function ( event ) {
 			return false;
 		}
 
-		// The Delete has to be queued while the post is still public; a local post gets no audience.
-		$result = add_to_outbox( $post, 'Delete', (int) $post->post_author );
-
-		if ( ! $result || \is_wp_error( $result ) ) {
-			return false;
-		}
-
+		// Local first, like a change of the visibility in the editor: the Delete is then a Tombstone without the content.
+		$visibility = \get_post_meta( $post->ID, 'activitypub_content_visibility', true );
 		\update_post_meta( $post->ID, 'activitypub_content_visibility', ACTIVITYPUB_CONTENT_VISIBILITY_LOCAL );
 
-		return true;
+		$result = add_to_outbox( $post, 'Delete', (int) $post->post_author );
+
+		if ( $result && ! \is_wp_error( $result ) ) {
+			return true;
+		}
+
+		// Nothing was sent, so the post keeps the visibility it had.
+		if ( $visibility ) {
+			\update_post_meta( $post->ID, 'activitypub_content_visibility', $visibility );
+		} else {
+			\delete_post_meta( $post->ID, 'activitypub_content_visibility' );
+		}
+
+		return false;
 	}
 
 	/**
