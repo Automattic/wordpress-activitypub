@@ -1568,6 +1568,15 @@ class Test_Functions_Activity extends \WP_UnitTestCase {
 				)
 			)
 		);
+		$this->assertTrue(
+			is_reference(
+				array(
+					'type' => 'Mention',
+					'href' => 'https://remote.example/users/alice',
+					'name' => '@alice',
+				)
+			)
+		);
 		$this->assertFalse( is_reference( 42 ) );
 	}
 }

@@ -1,27 +1,21 @@
 <?php
 /**
- * Conversation Collection Reader file.
+ * Collection file.
  *
  * @package Activitypub
  */
 
-namespace Activitypub\Conversation;
-
-use Activitypub\Proxy;
-
-use function Activitypub\is_collection;
-use function Activitypub\object_to_id;
+namespace Activitypub;
 
 /**
- * Reads the items out of an ActivityStreams collection.
+ * Reads the items of an ActivityStreams collection on another server.
  *
- * Both the `context` collection of FEP-2931 and Mastodon's `replies` are collections that may be
- * split across pages, and nothing in the plugin walked one before this: `Scheduler\Collection_Sync`
- * reads `orderedItems` off the first document and never follows `next`.
+ * A collection may be split across pages, so reading it means following `first` and `next`.
+ * `Proxy::get()` fetches one document, this reads what a collection lists.
  *
  * @since unreleased
  */
-class Collection_Reader {
+class Collection {
 
 	/**
 	 * How many documents one read may traverse, including embedded pages.
@@ -54,21 +48,37 @@ class Collection_Reader {
 	public static function read( $collection ) {
 		$items    = array();
 		$seen     = array();
-		$page     = self::fetch( $collection );
-		$requests = 1;
+		$next     = $collection;
+		$requests = 0;
 
-		$id = object_to_id( $collection );
+		while ( $requests < self::MAX_REQUESTS ) {
+			/*
+			 * A repeat means a cycle. The request cap alone would stop it, but only after paying
+			 * for the whole budget, and it cannot tell a short loop from a long collection.
+			 */
+			$next_id = object_to_id( $next );
+			if ( $next_id && isset( $seen[ $next_id ] ) ) {
+				break;
+			}
 
-		if ( \is_string( $id ) && $id ) {
-			$seen[ $id ] = true;
-		}
+			$page = self::fetch( $next );
+			++$requests;
+			if ( ! $page ) {
+				break;
+			}
 
-		while ( $page ) {
 			// A fetched document can have a different id than the reference used to reach it.
 			$id = $page['id'] ?? null;
+			if ( \is_string( $id ) && isset( $seen[ $id ] ) ) {
+				break;
+			}
+			if ( $next_id ) {
+				$seen[ $next_id ] = true;
+			}
 			if ( \is_string( $id ) && $id ) {
 				$seen[ $id ] = true;
 			}
+
 			$page_items = $page['orderedItems'] ?? $page['items'] ?? array();
 			// JSON-LD may unwrap a single object or URI instead of returning a list.
 			if ( \is_string( $page_items ) || ( \is_array( $page_items ) && ! \array_is_list( $page_items ) ) ) {
@@ -90,29 +100,8 @@ class Collection_Reader {
 			 * that carries both would otherwise hand back the same objects a second time.
 			 */
 			$next = $page['next'] ?? ( $page_items ? null : ( $page['first'] ?? null ) );
-
-			/*
-			 * A repeat means a cycle. The request cap alone would stop it, but only after paying
-			 * for the whole budget, and it cannot tell a short loop from a long collection.
-			 */
-			if ( ( ! \is_string( $next ) && ! \is_array( $next ) ) || $requests >= self::MAX_REQUESTS ) {
+			if ( ! \is_string( $next ) && ! \is_array( $next ) ) {
 				break;
-			}
-
-			$next_id = object_to_id( $next );
-			if ( \is_string( $next_id ) && $next_id ) {
-				if ( isset( $seen[ $next_id ] ) ) {
-					break;
-				}
-			}
-			$page = self::fetch( $next );
-			++$requests;
-			$id = $page['id'] ?? null;
-			if ( \is_string( $id ) && isset( $seen[ $id ] ) ) {
-				break;
-			}
-			if ( \is_string( $next_id ) && $next_id ) {
-				$seen[ $next_id ] = true;
 			}
 		}
 
@@ -141,12 +130,12 @@ class Collection_Reader {
 		}
 
 		$uri = object_to_id( $document );
-		if ( ! \is_string( $uri ) || ! $uri ) {
+		if ( ! $uri ) {
 			return null;
 		}
 		$document = Proxy::get( $uri );
 
-		if ( \is_wp_error( $document ) || ! \is_array( $document ) || ! is_collection( $document ) ) {
+		if ( ! \is_array( $document ) || ! is_collection( $document ) ) {
 			return null;
 		}
 

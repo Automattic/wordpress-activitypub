@@ -37,7 +37,7 @@ interface Source {
 	 *
 	 * @param array $activity_object The ActivityPub object.
 	 *
-	 * @return array The ActivityPub objects discovered.
+	 * @return array The ActivityPub objects discovered, or the references that name them.
 	 */
 	public function parse( $activity_object );
 }

@@ -1,21 +1,20 @@
 <?php
 /**
- * Test file for the conversation Collection_Reader.
+ * Test file for Collection.
  *
  * @package Activitypub
  */
 
-namespace Activitypub\Tests\Conversation;
+namespace Activitypub\Tests;
 
-use Activitypub\Conversation\Collection_Reader;
-use Activitypub\Tests\Remote_Object_Stub;
+use Activitypub\Collection;
 
 /**
- * Test class for Collection_Reader.
+ * Test class for Collection.
  *
- * @coversDefaultClass \Activitypub\Conversation\Collection_Reader
+ * @coversDefaultClass \Activitypub\Collection
  */
-class Test_Collection_Reader extends \WP_UnitTestCase {
+class Test_Collection extends \WP_UnitTestCase {
 
 	use Remote_Object_Stub;
 
@@ -48,7 +47,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			}
 		}
 
-		$this->assertSame( $expected, Collection_Reader::read( $collection ) );
+		$this->assertSame( $expected, Collection::read( $collection ) );
 		$this->assertSame( array( $url ), $this->requested );
 	}
 
@@ -96,7 +95,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			'next'  => $first_ref,
 		);
 
-		$items = Collection_Reader::read(
+		$items = Collection::read(
 			array(
 				'type'  => 'Collection',
 				'first' => $first_ref,
@@ -144,7 +143,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 
 		$this->assertSame(
 			$document['items'],
-			Collection_Reader::read(
+			Collection::read(
 				$linked ? array(
 					'type' => 'Link',
 					'href' => $uri,
@@ -170,7 +169,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 		);
 		$this->documents[ $alias ] = $this->documents[ $first ];
 
-		$this->assertSame( $this->documents[ $first ]['items'], Collection_Reader::read( $first ) );
+		$this->assertSame( $this->documents[ $first ]['items'], Collection::read( $first ) );
 		$this->assertSame( array( $first, $alias ), $this->requested );
 	}
 
@@ -195,7 +194,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 		foreach ( array( 'items', 'orderedItems' ) as $property ) {
 			$this->assertSame(
 				array(),
-				Collection_Reader::read(
+				Collection::read(
 					array(
 						'id'      => 'https://remote.example/empty',
 						'type'    => 'Collection',
@@ -219,7 +218,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 		);
 		$this->assertSame(
 			array( $object ),
-			Collection_Reader::read(
+			Collection::read(
 				array(
 					'type'  => 'Collection',
 					'items' => $object,
@@ -236,7 +235,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 	public function test_ignores_invalid_scalar_items() {
 		$this->assertSame(
 			array(),
-			Collection_Reader::read(
+			Collection::read(
 				array(
 					'type'  => 'Collection',
 					'items' => true,
@@ -251,14 +250,14 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 	 * @covers ::read
 	 */
 	public function test_stops_at_the_remaining_item_budget() {
-		$first  = \array_fill( 0, Collection_Reader::MAX_ITEMS - 1, 'https://remote.example/notes/1' );
-		$second = \array_fill( 0, Collection_Reader::MAX_ITEMS + 50, 'https://remote.example/notes/2' );
+		$first  = \array_fill( 0, Collection::MAX_ITEMS - 1, 'https://remote.example/notes/1' );
+		$second = \array_fill( 0, Collection::MAX_ITEMS + 50, 'https://remote.example/notes/2' );
 		$this->documents['https://remote.example/page/2'] = array(
 			'type'  => 'CollectionPage',
 			'items' => $second,
 			'next'  => 'https://remote.example/page/3',
 		);
-		$items = Collection_Reader::read(
+		$items = Collection::read(
 			array(
 				'id'    => 'https://remote.example/page/1',
 				'type'  => 'CollectionPage',
@@ -266,8 +265,8 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 				'next'  => 'https://remote.example/page/2',
 			)
 		);
-		$this->assertCount( Collection_Reader::MAX_ITEMS, $items );
-		$this->assertSame( 'https://remote.example/notes/2', $items[ Collection_Reader::MAX_ITEMS - 1 ] );
+		$this->assertCount( Collection::MAX_ITEMS, $items );
+		$this->assertSame( 'https://remote.example/notes/2', $items[ Collection::MAX_ITEMS - 1 ] );
 		$this->assertSame( array( 'https://remote.example/page/2' ), $this->requested );
 	}
 
@@ -278,7 +277,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 	 */
 	public function test_reads_an_embedded_first_page() {
 		$object = array( 'id' => 'https://remote.example/notes/1' );
-		$items  = Collection_Reader::read(
+		$items  = Collection::read(
 			array(
 				'type'  => 'Collection',
 				'first' => array(
@@ -298,7 +297,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 	 */
 	public function test_bounds_anonymous_embedded_pages() {
 		$page = array();
-		for ( $i = 0; $i < Collection_Reader::MAX_REQUESTS + 2; ++$i ) {
+		for ( $i = 0; $i < Collection::MAX_REQUESTS + 2; ++$i ) {
 			$page = array(
 				'type'  => 'CollectionPage',
 				'items' => array( 'https://remote.example/notes/' . $i ),
@@ -306,7 +305,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			);
 		}
 
-		$this->assertCount( Collection_Reader::MAX_REQUESTS, Collection_Reader::read( $page ) );
+		$this->assertCount( Collection::MAX_REQUESTS, Collection::read( $page ) );
 		$this->assertSame( array(), $this->requested );
 	}
 
@@ -325,7 +324,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			),
 		);
 
-		$items = Collection_Reader::read( 'https://remote.example/context/1' );
+		$items = Collection::read( 'https://remote.example/context/1' );
 
 		$this->assertCount( 2, $items );
 		$this->assertSame( 'https://remote.example/notes/1', $items[0]['id'] );
@@ -355,7 +354,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			'orderedItems' => array( array( 'id' => 'https://remote.example/notes/2' ) ),
 		);
 
-		$items = Collection_Reader::read( 'https://remote.example/context/2' );
+		$items = Collection::read( 'https://remote.example/context/2' );
 
 		$this->assertCount( 2, $items, 'Items from every page have to be collected.' );
 		$this->assertSame( 'https://remote.example/notes/1', $items[0]['id'] );
@@ -378,10 +377,10 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			'next'         => 'https://remote.example/loop',
 		);
 
-		$items = Collection_Reader::read( 'https://remote.example/loop' );
+		$items = Collection::read( 'https://remote.example/loop' );
 
 		$this->assertLessThanOrEqual(
-			Collection_Reader::MAX_REQUESTS,
+			Collection::MAX_REQUESTS,
 			\count( $this->requested ),
 			'The reader must not fetch more than its own request cap.'
 		);
@@ -415,7 +414,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			),
 		);
 
-		$items = Collection_Reader::read( 'https://remote.example/both' );
+		$items = Collection::read( 'https://remote.example/both' );
 
 		$this->assertCount( 2, $items, 'The same objects must not be collected twice.' );
 	}
@@ -442,7 +441,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			'next'         => 'https://remote.example/cycle/a',
 		);
 
-		$items = Collection_Reader::read( 'https://remote.example/cycle/a' );
+		$items = Collection::read( 'https://remote.example/cycle/a' );
 
 		$this->assertCount( 2, $items, 'Both pages are read once.' );
 		$this->assertCount( 2, $this->requested, 'A page already fetched must not be fetched again.' );
@@ -460,7 +459,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			'items' => array( array( 'id' => 'https://remote.example/notes/1' ) ),
 		);
 
-		$items = Collection_Reader::read( 'https://remote.example/unordered' );
+		$items = Collection::read( 'https://remote.example/unordered' );
 
 		$this->assertCount( 1, $items );
 	}
@@ -471,7 +470,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 	 * @covers ::read
 	 */
 	public function test_returns_nothing_for_an_unreachable_collection() {
-		$this->assertSame( array(), Collection_Reader::read( 'https://remote.example/missing' ) );
+		$this->assertSame( array(), Collection::read( 'https://remote.example/missing' ) );
 	}
 
 	/**
@@ -486,7 +485,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			'orderedItems' => array(),
 		);
 
-		$this->assertSame( array(), Collection_Reader::read( 'https://remote.example/empty' ) );
+		$this->assertSame( array(), Collection::read( 'https://remote.example/empty' ) );
 	}
 
 	/**
@@ -499,7 +498,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 	 */
 	public function test_stops_collecting_at_the_item_cap() {
 		$items = array();
-		for ( $i = 0; $i < Collection_Reader::MAX_ITEMS + 50; $i++ ) {
+		for ( $i = 0; $i < Collection::MAX_ITEMS + 50; $i++ ) {
 			$items[] = array( 'id' => "https://remote.example/notes/$i" );
 		}
 
@@ -509,7 +508,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			'orderedItems' => $items,
 		);
 
-		$this->assertCount( Collection_Reader::MAX_ITEMS, Collection_Reader::read( 'https://remote.example/huge' ) );
+		$this->assertCount( Collection::MAX_ITEMS, Collection::read( 'https://remote.example/huge' ) );
 	}
 
 	/**
@@ -527,7 +526,7 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 			'items' => 'https://remote.example/notes/1',
 		);
 
-		$items = Collection_Reader::read( 'https://remote.example/unwrapped' );
+		$items = Collection::read( 'https://remote.example/unwrapped' );
 
 		$this->assertSame( array( 'https://remote.example/notes/1' ), $items );
 	}

@@ -7,6 +7,7 @@
 
 namespace Activitypub\Conversation;
 
+use Activitypub\Collection;
 use Activitypub\Proxy;
 
 use function Activitypub\is_reference;
@@ -82,8 +83,11 @@ class Replies implements Source {
 	public function parse( $activity_object ) {
 		$seen   = array();
 		$budget = self::MAX_REPLIES;
+		$found  = array();
 
-		return $this->descend( $activity_object, 0, $seen, $budget );
+		$this->descend( $activity_object, 0, $seen, $budget, $found );
+
+		return $found;
 	}
 
 	/**
@@ -93,21 +97,22 @@ class Replies implements Source {
 	 * @param int   $depth           How many levels below the starting object this is.
 	 * @param array $seen            Visited collections, keyed by URI when available.
 	 * @param int   $budget          How many replies the walk may still read.
+	 * @param array $found           The ActivityPub objects found so far.
 	 *
-	 * @return array The ActivityPub objects found.
+	 * @return void
 	 */
-	private function descend( $activity_object, $depth, &$seen, &$budget ) {
+	private function descend( $activity_object, $depth, &$seen, &$budget, &$found ) {
 		if ( $depth >= self::MAX_DEPTH || \count( $seen ) >= self::MAX_COLLECTIONS || ! $this->supports( $activity_object ) ) {
-			return array();
+			return;
 		}
 
 		$collection = $activity_object['replies'];
 		$uri        = object_to_id( $collection );
 
 		// A reply naming an ancestor's collection would otherwise walk the thread in circles.
-		if ( \is_string( $uri ) && $uri ) {
+		if ( $uri ) {
 			if ( isset( $seen[ $uri ] ) ) {
-				return array();
+				return;
 			}
 			$seen[ $uri ] = true;
 		} else {
@@ -115,9 +120,7 @@ class Replies implements Source {
 			$seen[] = true;
 		}
 
-		$found = array();
-
-		foreach ( Collection_Reader::read( $collection ) as $reply ) {
+		foreach ( Collection::read( $collection ) as $reply ) {
 			if ( $budget <= 0 ) {
 				break;
 			}
@@ -125,11 +128,11 @@ class Replies implements Source {
 
 			// A reference names an object, it does not carry the replies of that object.
 			if ( is_reference( $reply ) ) {
-				$uri = object_to_id( $reply );
-				if ( ! \is_string( $uri ) || ! $uri ) {
+				$reply_id = object_to_id( $reply );
+				if ( ! $reply_id ) {
 					continue;
 				}
-				$reply = Proxy::get( $uri );
+				$reply = Proxy::get( $reply_id );
 			}
 
 			if ( ! \is_array( $reply ) ) {
@@ -138,12 +141,7 @@ class Replies implements Source {
 
 			$found[] = $reply;
 
-			// Appended rather than merged: `array_merge` copies the left side on every item.
-			foreach ( $this->descend( $reply, $depth + 1, $seen, $budget ) as $descendant ) {
-				$found[] = $descendant;
-			}
+			$this->descend( $reply, $depth + 1, $seen, $budget, $found );
 		}
-
-		return $found;
 	}
 }

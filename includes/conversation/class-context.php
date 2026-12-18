@@ -7,6 +7,8 @@
 
 namespace Activitypub\Conversation;
 
+use Activitypub\Collection;
+
 /**
  * Reaches a conversation through the `context` property.
  *
@@ -42,13 +44,9 @@ class Context implements Source {
 	 *
 	 * @param array $activity_object The ActivityPub object.
 	 *
-	 * @return array The ActivityPub objects in the context.
+	 * @return array The objects in the context, or the references that name them.
 	 */
 	public function parse( $activity_object ) {
-		if ( ! $this->supports( $activity_object ) ) {
-			return array();
-		}
-
-		return Collection_Reader::read( $activity_object['context'] );
+		return Collection::read( $activity_object['context'] ?? null );
 	}
 }

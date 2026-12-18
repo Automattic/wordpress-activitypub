@@ -66,7 +66,7 @@ class In_Reply_To implements Source {
 			$uri    = object_to_id( $parent );
 
 			// Objects claiming to reply to each other would otherwise climb forever.
-			if ( \is_string( $uri ) && $uri ) {
+			if ( $uri ) {
 				if ( isset( $seen[ $uri ] ) ) {
 					break;
 				}
@@ -78,13 +78,13 @@ class In_Reply_To implements Source {
 			 * separately. A parent that is only named does not carry its own `inReplyTo`.
 			 */
 			if ( is_reference( $parent ) || ! is_activity_object( $parent ) ) {
-				if ( ! \is_string( $uri ) || ! $uri ) {
+				if ( ! $uri ) {
 					break;
 				}
 				$parent = Proxy::get( $uri );
 			}
 
-			if ( \is_wp_error( $parent ) || ! \is_array( $parent ) ) {
+			if ( ! \is_array( $parent ) ) {
 				break;
 			}
 

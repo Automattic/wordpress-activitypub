@@ -7,10 +7,10 @@
 
 namespace Activitypub\Conversation;
 
-use Activitypub\Activity\Activity;
 use Activitypub\Moderation;
 use Activitypub\Proxy;
 
+use function Activitypub\date_to_timestamp;
 use function Activitypub\is_same_host;
 use function Activitypub\object_to_id;
 
@@ -100,7 +100,7 @@ class Builder {
 	public function build( $names = null ) {
 		$activity_object = Proxy::get( $this->object_id );
 
-		if ( \is_wp_error( $activity_object ) || ! \is_array( $activity_object ) ) {
+		if ( ! \is_array( $activity_object ) ) {
 			return array();
 		}
 
@@ -131,7 +131,7 @@ class Builder {
 				}
 
 				$id = object_to_id( $found );
-				if ( ! \is_string( $id ) || ! $id || isset( $collected[ $id ] ) ) {
+				if ( ! $id || isset( $collected[ $id ] ) ) {
 					continue;
 				}
 
@@ -147,7 +147,7 @@ class Builder {
 	/**
 	 * Keep an object, if it is one we may keep and have not already got.
 	 *
-	 * @param mixed $activity_object The object a source reported.
+	 * @param mixed $activity_object The object, as it was served under its own id.
 	 * @param array $collected       The objects kept so far, keyed by id.
 	 *
 	 * @return void
@@ -174,9 +174,8 @@ class Builder {
 	 * be relied upon, so each object has to stand on its own under the binding the rest of the
 	 * plugin already applies: an id belongs to its author's host.
 	 *
-	 * None of them passed an inbox either, so the blocks an inbox applies are applied here, to the
-	 * object as the `Create` of its author: the blocks of the site, and those of whoever owns the
-	 * local content it replies to.
+	 * None of them passed an inbox either, so the blocks an inbox applies are applied here, see
+	 * {@see Moderation::object_is_blocked()}.
 	 *
 	 * @param array $activity_object The ActivityPub object.
 	 *
@@ -185,21 +184,7 @@ class Builder {
 	private function is_trustworthy( $activity_object ) {
 		// An object naming no author cannot be bound at all, which would make omitting the
 		// property the way around this check.
-		if ( ! is_same_host( $activity_object['id'], $activity_object['attributedTo'] ?? '' ) ) {
-			return false;
-		}
-
-		$activity = Activity::init_from_array(
-			array(
-				// Without an id of its own the activity would build one from the object's dates.
-				'id'     => $activity_object['id'],
-				'type'   => 'Create',
-				'actor'  => object_to_id( $activity_object['attributedTo'] ),
-				'object' => $activity_object,
-			)
-		);
-
-		return $activity instanceof Activity && ! Moderation::activity_is_blocked( $activity );
+		return is_same_host( $activity_object['id'], $activity_object['attributedTo'] ?? '' ) && ! Moderation::object_is_blocked( $activity_object );
 	}
 
 	/**
@@ -219,7 +204,8 @@ class Builder {
 		\uasort(
 			$objects,
 			function ( $a, $b ) {
-				return self::published_at( $a ) <=> self::published_at( $b );
+				// Instants, not spellings: `09:00:00+02:00` is an hour before `08:00:00Z`.
+				return (int) date_to_timestamp( $a['published'] ?? null ) <=> (int) date_to_timestamp( $b['published'] ?? null );
 			}
 		);
 
@@ -231,22 +217,6 @@ class Builder {
 		}
 
 		return $ordered;
-	}
-
-	/**
-	 * The instant an object was published.
-	 *
-	 * `published` is RFC3339, so one instant has several spellings and an offset sorts against a
-	 * `Z` however the digits happen to fall. Comparing the strings would order `09:00:00+02:00`
-	 * after `08:00:00Z`, though it is an hour earlier.
-	 *
-	 * @param array $activity_object The ActivityPub object.
-	 *
-	 * @return int The Unix timestamp, or zero when there is no usable date.
-	 */
-	private static function published_at( $activity_object ) {
-		$published = $activity_object['published'] ?? '';
-		return \is_string( $published ) ? (int) \strtotime( $published ) : 0;
 	}
 
 	/**

@@ -662,7 +662,7 @@ function is_collection( $data ) {
 /**
  * Check if `$data` only names an object, so that the object itself still has to be fetched.
  *
- * That is a URI, a Link, or an object that carries nothing but its identity.
+ * That is a URI, a Link or Mention, or an object that carries nothing but its identity.
  *
  * @since unreleased
  *
@@ -675,7 +675,7 @@ function is_reference( $data ) {
 		return \is_string( $data );
 	}
 
-	return 'Link' === ( $data['type'] ?? '' ) || ! \array_diff_key(
+	return \in_array( $data['type'] ?? '', array( 'Link', 'Mention' ), true ) || ! \array_diff_key(
 		$data,
 		array(
 			'id'       => true,
