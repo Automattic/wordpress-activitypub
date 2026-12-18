@@ -36,8 +36,8 @@ class Dislike {
 	 * @return void
 	 */
 	public static function handle_dislike( $dislike, $user_ids ) {
-		// Dislikes are opt-in.
-		if ( '1' !== \get_option( 'activitypub_allow_dislikes', '0' ) ) {
+		// Dislikes are opt-in, see Options::init().
+		if ( ! Comment::is_comment_type_enabled( 'dislike' ) ) {
 			return;
 		}
 

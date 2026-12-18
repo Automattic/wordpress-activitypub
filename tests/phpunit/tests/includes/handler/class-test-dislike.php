@@ -7,7 +7,9 @@
 
 namespace Activitypub\Tests\Handler;
 
+use Activitypub\Comment;
 use Activitypub\Handler\Dislike;
+use Activitypub\Statistics;
 
 /**
  * Test class for the Dislike handler.
@@ -156,5 +158,23 @@ class Test_Dislike extends \WP_UnitTestCase {
 		\do_action( 'activitypub_inbox_dislike', $this->dislike(), 1 );
 
 		$this->assertSame( 1, $this->count_dislikes() );
+	}
+
+	/**
+	 * Dislikes are off until a site turns them on, for every part of the plugin that asks.
+	 *
+	 * @covers ::handle_dislike
+	 */
+	public function test_dislikes_are_off_by_default() {
+		\delete_option( 'activitypub_allow_dislikes' );
+
+		$this->assertFalse( Comment::is_comment_type_enabled( 'dislike' ) );
+		$this->assertTrue( Comment::is_comment_type_enabled( 'like' ) );
+		$this->assertArrayNotHasKey( 'dislike', Statistics::get_comment_types_for_stats() );
+
+		\update_option( 'activitypub_allow_dislikes', '1' );
+
+		$this->assertTrue( Comment::is_comment_type_enabled( 'dislike' ) );
+		$this->assertArrayHasKey( 'dislike', Statistics::get_comment_types_for_stats() );
 	}
 }

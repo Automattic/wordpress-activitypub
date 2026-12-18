@@ -39,6 +39,8 @@ class Options {
 		\add_filter( 'pre_option_activitypub_allow_reposts', array( self::class, 'maybe_disable_interactions' ) );
 
 		\add_filter( 'default_option_activitypub_negotiate_content', array( self::class, 'default_option_activitypub_negotiate_content' ) );
+		// Dislikes are opt-in, whatever default a caller passes: Comment::is_comment_type_enabled() passes "on".
+		\add_filter( 'default_option_activitypub_allow_dislikes', '__return_zero' );
 		\add_filter( 'option_activitypub_max_image_attachments', array( self::class, 'default_max_image_attachments' ) );
 		\add_filter( 'option_activitypub_support_post_types', array( self::class, 'support_post_types_ensure_array' ) );
 		\add_filter( 'option_activitypub_object_type', array( self::class, 'default_object_type' ) );

@@ -781,6 +781,11 @@ class Statistics {
 		$result        = array();
 
 		foreach ( $comment_types as $slug => $type ) {
+			// A type the site does not receive has nothing to report.
+			if ( ! Comment::is_comment_type_enabled( $slug ) ) {
+				continue;
+			}
+
 			$result[ $slug ] = array(
 				'slug'     => $slug,
 				'label'    => $type['label'] ?? \ucfirst( $slug ),
