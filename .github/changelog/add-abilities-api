@@ -1,0 +1,4 @@
+Significance: minor
+Type: added
+
+Agents and other plugins can now follow and unfollow Fediverse accounts, and list the followed accounts, through the WordPress Abilities API.
