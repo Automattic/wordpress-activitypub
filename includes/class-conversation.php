@@ -75,6 +75,11 @@ class Conversation {
 			if ( ! $id || isset( $seen[ $id ] ) ) {
 				continue;
 			}
+
+			// The walk ends at the site's own content: it is not requested, and it is already here.
+			if ( is_local_url( $id ) ) {
+				continue;
+			}
 			$seen[ $id ] = true;
 
 			// Being listed is a claim of whoever lists it; the object is what its own id serves.

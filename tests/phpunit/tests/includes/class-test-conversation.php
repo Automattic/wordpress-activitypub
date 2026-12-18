@@ -400,6 +400,20 @@ class Test_Conversation extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The site's own post is not requested and not part of the result.
+	 *
+	 * @covers ::get
+	 */
+	public function test_stops_at_the_own_site() {
+		$local = \get_permalink( self::factory()->post->create() );
+		$reply = $this->note( 1, array( 'inReplyTo' => $local ) );
+
+		$this->assertSame( array( $reply['id'] ), $this->ids( $reply['id'] ) );
+		$this->assertSame( array( $reply['id'] ), $this->requested );
+		$this->assertSame( array(), Conversation::get( $local ) );
+	}
+
+	/**
 	 * The order is by instant, not by how a date is spelled.
 	 *
 	 * @covers ::get
