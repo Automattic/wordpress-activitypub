@@ -4,6 +4,8 @@
  *
  * Used for both monthly and annual reports.
  * All texts are passed via $args to keep the template logic-free.
+ * The plain text alternative is built in `Scheduler\Statistics::get_plain_text()`:
+ * a section added here needs its lines there.
  *
  * Expected $args keys:
  * - title          (string) The email heading.
