@@ -44,8 +44,8 @@ class Collection {
 	 * @param string|array $collection The collection, or its URI.
 	 * @param int          $limit      Optional. How many items to read at most, no further page is
 	 *                                 requested once they are read. Never more than `MAX_ITEMS`.
-	 * @param int          $pages      Optional. How many documents to request at most. Never more
-	 *                                 than `MAX_REQUESTS`.
+	 * @param int          $pages      Optional. How many documents to read at most, the collection
+	 *                                 and its pages, embedded ones too. Never more than `MAX_REQUESTS`.
 	 *
 	 * @return array The items, in the order the collection listed them.
 	 */

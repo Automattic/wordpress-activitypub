@@ -45,10 +45,11 @@ class Conversation {
 	const MAX_COLLECTIONS = 20;
 
 	/**
-	 * How many documents of one collection a conversation may request.
+	 * How many documents of one collection a conversation may read.
 	 *
-	 * Together with the other two caps this bounds the requests of a whole walk: a server
-	 * decides how many pages a collection has, and how little each of them lists.
+	 * The collection and its pages count, embedded ones too. Together with the other two caps
+	 * this bounds the requests of a whole walk: a server decides how many pages a collection has,
+	 * and how little each of them lists.
 	 *
 	 * @var int
 	 */
