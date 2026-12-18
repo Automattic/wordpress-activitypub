@@ -2,6 +2,6 @@
 	'dependencies' => array(
 		'@wordpress/route'
 	),
-	'version' => 'baf6de9535d96edf35df',
+	'version' => '3149e9d27812ae7abce3',
 	'type' => 'module'
 );

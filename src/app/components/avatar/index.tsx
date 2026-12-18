@@ -11,6 +11,7 @@ import type { ReactNode, SyntheticEvent } from 'react';
  * Internal dependencies
  */
 import type { Actor, FeedPost } from '../../types';
+import { applyDefaultAvatar } from '../../../shared/apply-default-avatar';
 import './style.scss';
 
 export const DEFAULT_AVATAR =
@@ -30,7 +31,7 @@ export default function Avatar( { item }: AvatarProps ): ReactNode {
 			src={ avatarUrl }
 			className="activitypub-avatar"
 			onError={ ( e: SyntheticEvent< HTMLImageElement > ): void => {
-				( e.target as HTMLImageElement ).src = DEFAULT_AVATAR;
+				applyDefaultAvatar( e.currentTarget, DEFAULT_AVATAR );
 			} }
 			{ ...( ! altText && { role: 'presentation' } ) }
 		/>

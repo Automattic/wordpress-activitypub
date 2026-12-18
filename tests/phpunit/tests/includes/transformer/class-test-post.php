@@ -665,6 +665,59 @@ class Test_Post extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * An image marked as decorative is not attached, in a block and in classic content.
+	 *
+	 * @covers ::to_object
+	 * @covers ::get_media_from_blocks
+	 * @covers \Activitypub\Transformer\Base::parse_html_images
+	 */
+	public function test_decorative_images_are_not_attached() {
+		$decorative_id = $this->create_upload_object( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		$image_id      = $this->create_upload_object( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		$decorative    = \wp_get_attachment_image_src( $decorative_id )[0];
+		$image         = \wp_get_attachment_image_src( $image_id )[0];
+
+		// The alt text of the media library must not come back for a decorative image.
+		\update_post_meta( $decorative_id, '_wp_attachment_image_alt', 'Alt from the media library' );
+
+		$expected = array(
+			array(
+				'type'      => 'Image',
+				'url'       => $image,
+				'mediaType' => 'image/jpeg',
+			),
+		);
+
+		$contents = array(
+			'block'             => \sprintf(
+				'<!-- wp:image {"id":%1$d,"isDecorative":true} --><figure class="wp-block-image"><img src="%2$s" alt="" class="wp-image-%1$d" role="none"/></figure><!-- /wp:image --><!-- wp:image {"id":%3$d} --><figure class="wp-block-image"><img src="%4$s" alt="" class="wp-image-%3$d"/></figure><!-- /wp:image -->',
+				$decorative_id,
+				$decorative,
+				$image_id,
+				$image
+			),
+			'role none'         => \sprintf( '<p><img src="%s" alt="" role="none"/><img src="%s" alt=""/></p>', $decorative, $image ),
+			'role presentation' => \sprintf( '<p><img src="%s" alt="" role="Presentation"/><img src="%s" alt=""/></p>', $decorative, $image ),
+			'role list'         => \sprintf( '<p><img src="%s" alt="" role="none presentation"/><img src="%s" alt="" role="img presentation"/></p>', $decorative, $image ),
+		);
+
+		foreach ( $contents as $name => $content ) {
+			$post_id = \wp_insert_post(
+				array(
+					'post_author'  => 1,
+					'post_content' => $content,
+					'post_status'  => 'publish',
+				)
+			);
+
+			$this->assertEquals( $expected, Post::transform( \get_post( $post_id ) )->to_object()->get_attachment(), $name );
+		}
+
+		\wp_delete_attachment( $decorative_id, true );
+		\wp_delete_attachment( $image_id, true );
+	}
+
+	/**
 	 * Test get_media_from_blocks adds alt text to existing images.
 	 *
 	 * @covers ::get_media_from_blocks
