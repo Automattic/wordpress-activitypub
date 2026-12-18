@@ -47,7 +47,9 @@ const FacepileRow = ( { reactions, displayStyle } ) => {
 								width="32"
 								height="32"
 								onError={ ( e ) => {
-									e.target.src = defaultAvatarUrl;
+									if ( e.target.getAttribute( 'src' ) !== defaultAvatarUrl ) {
+										e.target.src = defaultAvatarUrl;
+									}
 								} }
 							/>
 						</a>
@@ -83,7 +85,9 @@ const ReactionList = ( { reactions, displayStyle } ) => {
 									width="32"
 									height="32"
 									onError={ ( e ) => {
-										e.target.src = defaultAvatarUrl;
+										if ( e.target.getAttribute( 'src' ) !== defaultAvatarUrl ) {
+											e.target.src = defaultAvatarUrl;
+										}
 									} }
 								/>
 							) }

@@ -30,7 +30,9 @@ export default function Avatar( { item }: AvatarProps ): ReactNode {
 			src={ avatarUrl }
 			className="activitypub-avatar"
 			onError={ ( e: SyntheticEvent< HTMLImageElement > ): void => {
-				( e.target as HTMLImageElement ).src = DEFAULT_AVATAR;
+				if ( e.currentTarget.getAttribute( 'src' ) !== DEFAULT_AVATAR ) {
+					e.currentTarget.src = DEFAULT_AVATAR;
+				}
 			} }
 			{ ...( ! altText && { role: 'presentation' } ) }
 		/>

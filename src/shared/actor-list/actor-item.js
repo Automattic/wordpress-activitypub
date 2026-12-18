@@ -30,7 +30,9 @@ export function ActorItem( { name, icon, url, webfinger } ) {
 					className="activitypub-actor-avatar"
 					alt={ name }
 					onError={ ( event ) => {
-						event.target.src = defaultAvatarUrl;
+						if ( event.target.getAttribute( 'src' ) !== defaultAvatarUrl ) {
+							event.target.src = defaultAvatarUrl;
+						}
 					} }
 				/>
 			) }

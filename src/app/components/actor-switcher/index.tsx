@@ -127,7 +127,9 @@ export default function ActorSwitcher(): ReactNode {
 						alt={ displayName }
 						className="actor-switcher__avatar"
 						onError={ ( e: SyntheticEvent< HTMLImageElement > ): void => {
-							e.currentTarget.src = DEFAULT_AVATAR;
+							if ( e.currentTarget.getAttribute( 'src' ) !== DEFAULT_AVATAR ) {
+								e.currentTarget.src = DEFAULT_AVATAR;
+							}
 						} }
 					/>
 				) }

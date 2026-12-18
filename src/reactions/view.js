@@ -281,7 +281,12 @@ const { actions, callbacks, state } = store( 'activitypub/reactions', {
 		 * @param {Object} event The error event.
 		 */
 		setDefaultAvatar( event ) {
-			event.target.src = getConfig().defaultAvatarUrl;
+			const { defaultAvatarUrl } = getConfig();
+
+			// Falls back only once: a default avatar that fails to load is not set again.
+			if ( event.target.getAttribute( 'src' ) !== defaultAvatarUrl ) {
+				event.target.src = defaultAvatarUrl;
+			}
 		},
 
 		/**
