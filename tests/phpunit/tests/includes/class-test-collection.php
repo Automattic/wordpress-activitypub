@@ -567,4 +567,25 @@ class Test_Collection extends \WP_UnitTestCase {
 		$this->assertSame( array(), $this->requested );
 		$this->assertCount( 4, Collection::read( 'https://remote.example/limited', Collection::MAX_ITEMS + 1 ) );
 	}
+
+	/**
+	 * A page limit ends the read, however little each page lists.
+	 *
+	 * @covers ::read
+	 */
+	public function test_stops_at_the_given_number_of_pages() {
+		for ( $i = 1; $i <= 4; $i++ ) {
+			$this->documents[ "https://remote.example/paged?page=$i" ] = array(
+				'id'    => "https://remote.example/paged?page=$i",
+				'type'  => 'CollectionPage',
+				'items' => array( "https://remote.example/notes/$i" ),
+				'next'  => 'https://remote.example/paged?page=' . ( $i + 1 ),
+			);
+		}
+
+		$items = Collection::read( 'https://remote.example/paged?page=1', Collection::MAX_ITEMS, 2 );
+
+		$this->assertSame( array( 'https://remote.example/notes/1', 'https://remote.example/notes/2' ), $items );
+		$this->assertCount( 2, $this->requested );
+	}
 }

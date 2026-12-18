@@ -45,6 +45,16 @@ class Conversation {
 	const MAX_COLLECTIONS = 20;
 
 	/**
+	 * How many documents of one collection a conversation may request.
+	 *
+	 * Together with the other two caps this bounds the requests of a whole walk: a server
+	 * decides how many pages a collection has, and how little each of them lists.
+	 *
+	 * @var int
+	 */
+	const MAX_PAGES = 5;
+
+	/**
 	 * The properties that name a collection of objects in the same conversation.
 	 *
 	 * @var string[]
@@ -100,7 +110,7 @@ class Conversation {
 				}
 
 				++$collections;
-				$references = \array_merge( $references, Collection::read( $collection ) );
+				$references = \array_merge( $references, Collection::read( $collection, self::MAX_OBJECTS, self::MAX_PAGES ) );
 			}
 
 			self::enqueue( $references, $queue, $seen );

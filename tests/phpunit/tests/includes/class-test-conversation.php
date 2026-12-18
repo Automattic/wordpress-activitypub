@@ -274,6 +274,31 @@ class Test_Conversation extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A collection is only read for its first pages, however many it has.
+	 *
+	 * @covers ::get
+	 */
+	public function test_does_not_read_more_pages_than_the_cap() {
+		$pages = Conversation::MAX_PAGES + 3;
+
+		for ( $i = 1; $i <= $pages; $i++ ) {
+			$this->note( $i + 1 );
+
+			$this->documents[ "https://remote.example/replies?page=$i" ] = array(
+				'id'    => "https://remote.example/replies?page=$i",
+				'type'  => 'CollectionPage',
+				'items' => array( 'https://remote.example/notes/' . ( $i + 1 ) ),
+				'next'  => 'https://remote.example/replies?page=' . ( $i + 1 ),
+			);
+		}
+
+		$note = $this->note( 1, array( 'replies' => 'https://remote.example/replies?page=1' ) );
+
+		// The object itself, and one reply from each page that was read.
+		$this->assertCount( 1 + Conversation::MAX_PAGES, Conversation::get( $note['id'] ) );
+	}
+
+	/**
 	 * A collection cannot put its own content in place of an object from another host.
 	 *
 	 * @covers ::get
