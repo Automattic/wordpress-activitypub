@@ -593,7 +593,7 @@ class Test_Options extends \WP_UnitTestCase {
 	/**
 	 * The server-wide switch for incoming interactions covers dislikes too.
 	 *
-	 * @covers ::init
+	 * @covers \Activitypub\Options::init
 	 */
 	public function test_dislikes_follow_the_interactions_switch() {
 		$this->assertNotFalse( \has_filter( 'pre_option_activitypub_allow_dislikes', array( Options::class, 'maybe_disable_interactions' ) ) );
