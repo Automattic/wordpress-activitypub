@@ -671,6 +671,13 @@ class Test_Emoji extends \WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'updated', $result );
 		// Emoji should still be wrapped.
 		$this->assertStringContainsString( '<!-- wp:activitypub/emoji', $result );
+
+		// A timestamp that is not a string is discarded too.
+		$activity['tag'][0]['updated'] = array( '2026-01-01T00:00:00Z' );
+		$result                        = Emoji::wrap_in_content( $text, $activity );
+
+		$this->assertStringNotContainsString( 'updated', $result );
+		$this->assertStringContainsString( '<!-- wp:activitypub/emoji', $result );
 	}
 
 	/**

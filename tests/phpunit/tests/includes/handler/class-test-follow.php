@@ -14,6 +14,9 @@ use Activitypub\Collection\Outbox;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Handler\Follow;
 
+use function Activitypub\is_activity_public;
+use function Activitypub\object_to_id;
+
 /**
  * Test class for Follow handler.
  *
@@ -230,6 +233,150 @@ class Test_Follow extends \WP_UnitTestCase {
 
 		// Clean up.
 		\remove_filter( 'pre_get_remote_metadata_by_actor', $mock_metadata_callback );
+	}
+
+	/**
+	 * Test that the Accept of a Follow is addressed only to the follower.
+	 *
+	 * @covers ::queue_accept
+	 */
+	public function test_queue_accept_addresses_only_the_follower() {
+		$actor = 'https://remote.example/users/alice';
+
+		$mock_metadata_callback = function () use ( $actor ) {
+			return array(
+				'id'                => $actor,
+				'type'              => 'Person',
+				'preferredUsername' => 'alice',
+				'inbox'             => 'https://remote.example/users/alice/inbox',
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $mock_metadata_callback );
+
+		$remote_actor = \get_post( Followers::add( self::$user_id, $actor ) );
+
+		$activity_object = array(
+			'id'     => 'https://remote.example/activities/follow-1',
+			'type'   => 'Follow',
+			'actor'  => $actor,
+			'object' => $this->object_with_audience( Actors::get_by_id( self::$user_id )->get_id() ),
+		);
+
+		Follow::queue_accept( $activity_object, self::$user_id, true, $remote_actor );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $mock_metadata_callback );
+
+		$outbox_posts = \get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'author'      => self::$user_id,
+				'post_status' => 'pending',
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'   => '_activitypub_activity_type',
+						'value' => 'Accept',
+					),
+				),
+			)
+		);
+		$this->assertCount( 1, $outbox_posts );
+
+		$accept = \json_decode( $outbox_posts[0]->post_content, true );
+		$this->assert_addressed_only_to( $actor, $accept );
+
+		// The shape other servers expect: the Follow with its id, actor and object.
+		$this->assertSame( $activity_object['id'], $accept['object']['id'] );
+		$this->assertSame( 'Follow', $accept['object']['type'] );
+		$this->assertSame( $actor, $accept['object']['actor'] );
+		$this->assertSame( Actors::get_by_id( self::$user_id )->get_id(), object_to_id( $accept['object']['object'] ) );
+	}
+
+	/**
+	 * Test that the Reject of a Follow to the Application is addressed only to the follower.
+	 *
+	 * @covers ::reject_application_follow
+	 */
+	public function test_reject_application_follow_addresses_only_the_follower() {
+		$actor = 'https://remote.example/users/alice';
+
+		Remote_Actors::upsert(
+			array(
+				'id'                => $actor,
+				'type'              => 'Person',
+				'inbox'             => 'https://remote.example/users/alice/inbox',
+				'preferredUsername' => 'alice',
+			)
+		);
+
+		$requests  = array();
+		$mock_http = function ( $preempt, $args, $url ) use ( &$requests ) {
+			$requests[] = array(
+				'url'  => $url,
+				'body' => $args['body'],
+			);
+
+			return array(
+				'headers'  => array(),
+				'body'     => '',
+				'response' => array(
+					'code'    => 202,
+					'message' => 'Accepted',
+				),
+			);
+		};
+		\add_filter( 'pre_http_request', $mock_http, 10, 3 );
+
+		Follow::reject_application_follow(
+			array(
+				'id'     => 'https://remote.example/activities/follow-2',
+				'type'   => 'Follow',
+				'actor'  => $actor,
+				'object' => $this->object_with_audience( Application::get_id() ),
+			),
+			array()
+		);
+
+		\remove_filter( 'pre_http_request', $mock_http );
+
+		$this->assertCount( 1, $requests, 'Only the follower gets the Reject.' );
+		$this->assertSame( 'https://remote.example/users/alice/inbox', $requests[0]['url'] );
+		$this->assert_addressed_only_to( $actor, \json_decode( $requests[0]['body'], true ) );
+	}
+
+	/**
+	 * An embedded object that carries its own audience and reply target.
+	 *
+	 * @param string $id The object ID.
+	 *
+	 * @return array The object.
+	 */
+	private function object_with_audience( $id ) {
+		return array(
+			'id'        => $id,
+			'type'      => 'Person',
+			'to'        => array( 'https://one.example/users/a' ),
+			'cc'        => array( 'https://www.w3.org/ns/activitystreams#Public', 'https://two.example/users/b' ),
+			'bto'       => array( 'https://four.example/users/d' ),
+			'bcc'       => array( 'https://five.example/users/e' ),
+			'audience'  => array( 'https://six.example/groups/f' ),
+			'inReplyTo' => 'https://seven.example/notes/g',
+		);
+	}
+
+	/**
+	 * Assert that a response is addressed only to the given actor.
+	 *
+	 * @param string $actor    The actor.
+	 * @param array  $response The response activity.
+	 */
+	private function assert_addressed_only_to( $actor, $response ) {
+		$this->assertSame( array( $actor ), $response['to'] );
+		foreach ( array( 'cc', 'bto', 'bcc', 'audience', 'inReplyTo' ) as $property ) {
+			$this->assertArrayNotHasKey( $property, $response, \sprintf( 'The response must not carry a %s.', $property ) );
+			$this->assertArrayNotHasKey( $property, $response['object'], \sprintf( 'The answered activity must not carry a %s.', $property ) );
+		}
+		$this->assertFalse( is_activity_public( $response ), 'A response is never public.' );
 	}
 
 	/**

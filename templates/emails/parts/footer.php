@@ -26,3 +26,6 @@ if ( Actors::BLOG_USER_ID === $args['user_id'] ) {
 		</p>
 	</div>
 </div><!-- .container -->
+
+</body>
+</html>

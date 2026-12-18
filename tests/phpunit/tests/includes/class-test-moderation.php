@@ -17,6 +17,7 @@ use Activitypub\Moderation;
  * @coversDefaultClass \Activitypub\Moderation
  */
 class Test_Moderation extends \WP_UnitTestCase {
+	use Uri_Test_Cases;
 
 	/**
 	 * Test user ID for testing.
@@ -1448,20 +1449,45 @@ class Test_Moderation extends \WP_UnitTestCase {
 	 */
 	public function test_block_applies_after_actor_update() {
 		$uri     = 'https://example.com/uri-test/?a=1&b=2';
-		$actor   = array(
-			'id'                => $uri,
-			'type'              => 'Person',
-			'url'               => $uri,
-			'inbox'             => 'https://example.com/inbox',
-			'preferredUsername' => 'uri-test',
-		);
+		$actor   = $this->actor_for_uri( $uri );
 		$user_id = self::factory()->user->create();
 		$post_id = Remote_Actors::create( $actor );
 
 		Moderation::add_user_block( $user_id, Moderation::TYPE_ACTOR, $uri );
-		Remote_Actors::update( $post_id, $actor );
+		$this->with_rewritten_guid(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
 
 		$this->assertTrue( Moderation::is_actor_blocked( $uri, $user_id ) );
 		$this->assertContains( $uri, Moderation::get_user_blocks( $user_id )['actors'] );
+	}
+
+	/**
+	 * An activity without a readable actor is blocked by any list that has entries.
+	 *
+	 * Neither the blocked actors nor their domains can be checked without one.
+	 *
+	 * @covers ::activity_is_blocked_for_user
+	 */
+	public function test_activity_without_actor_is_blocked() {
+		$activity = Activity::init_from_array(
+			array(
+				'id'     => 'https://remote.example/activities/1',
+				'type'   => 'Create',
+				'object' => array(
+					'id'      => 'https://remote.example/notes/1',
+					'type'    => 'Note',
+					'content' => 'Hello',
+				),
+			)
+		);
+
+		$this->assertFalse( Moderation::activity_is_blocked_for_user( $activity, $this->test_user_id ), 'Without blocks nothing is blocked.' );
+
+		Moderation::add_user_block( $this->test_user_id, 'domain', 'blocked.example' );
+
+		$this->assertTrue( Moderation::activity_is_blocked_for_user( $activity, $this->test_user_id ) );
 	}
 }

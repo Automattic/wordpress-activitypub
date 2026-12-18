@@ -10,6 +10,8 @@ namespace Activitypub\Tests\Model;
 use Activitypub\Model\Blog;
 use Activitypub\Move;
 
+use function Activitypub\get_rest_url_by_path;
+
 /**
  * Test class for Activitypub Blog Model.
  *
@@ -106,6 +108,30 @@ class Test_Blog extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test the profile URL of a site on the root of a domain ends with a slash, the form a browser resolves a link to.
+	 *
+	 * @covers ::get_url
+	 */
+	public function test_get_url() {
+		$home = static function () {
+			return 'https://example.com';
+		};
+		\add_filter( 'pre_option_home', $home );
+		$url = ( new Blog() )->get_url();
+		\remove_filter( 'pre_option_home', $home );
+		$this->assertSame( 'https://example.com/', $url );
+
+		// A path stays as it is, a browser does not add a slash to it.
+		$home = static function () {
+			return 'https://example.com/blog';
+		};
+		\add_filter( 'pre_option_home', $home );
+		$url = ( new Blog() )->get_url();
+		\remove_filter( 'pre_option_home', $home );
+		$this->assertSame( 'https://example.com/blog', $url );
+	}
+
+	/**
 	 * Test the custom blog name and its fallback to the site title.
 	 *
 	 * @covers ::get_name
@@ -198,5 +224,30 @@ class Test_Blog extends \WP_UnitTestCase {
 		\update_option( 'activitypub_header_image', $attachment_id );
 
 		$this->assertNull( ( new Blog() )->get_image() );
+	}
+
+	/**
+	 * Test that the OAuth endpoints are only advertised when the API is enabled.
+	 *
+	 * @covers ::get_endpoints
+	 */
+	public function test_oauth_endpoints_need_the_api() {
+		$oauth = array( 'oauthAuthorizationEndpoint', 'oauthTokenEndpoint', 'oauthRegistrationEndpoint' );
+
+		\delete_option( 'activitypub_api' );
+		$endpoints = ( new Blog() )->get_endpoints();
+
+		foreach ( $oauth as $key ) {
+			$this->assertArrayNotHasKey( $key, $endpoints );
+		}
+		$this->assertArrayHasKey( 'sharedInbox', $endpoints );
+
+		\update_option( 'activitypub_api', '1' );
+		$endpoints = ( new Blog() )->get_endpoints();
+
+		foreach ( $oauth as $key ) {
+			$this->assertArrayHasKey( $key, $endpoints );
+		}
+		$this->assertSame( get_rest_url_by_path( 'oauth/authorize' ), $endpoints['oauthAuthorizationEndpoint'] );
 	}
 }

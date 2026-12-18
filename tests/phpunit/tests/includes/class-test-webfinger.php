@@ -293,6 +293,38 @@ class Test_Webfinger extends \WP_UnitTestCase {
 	public function the_guess_provider() {
 		return array(
 			array(
+				array(
+					'id'                => 'https://example.org/users/alice%40victim.example',
+					'preferredUsername' => 'alice%40victim.example',
+				),
+				'example.org@example.org',
+			),
+			array(
+				array( 'id' => 'https://example.org/users/ren%C3%A9e' ),
+				'renée@example.org',
+			),
+			array(
+				array(
+					'id'                => 'https://example.org/users/42',
+					'preferredUsername' => '@alice',
+				),
+				'42@example.org',
+			),
+			array(
+				array(
+					'id'                => 'https://example.org/users/42',
+					'preferredUsername' => 'alïce',
+				),
+				'alïce@example.org',
+			),
+			array(
+				array(
+					'id'                => 'https://example.org/users/42',
+					'preferredUsername' => 'alice',
+				),
+				'alice@example.org',
+			),
+			array(
 				'http://example.org/?author=1',
 				'example.org@example.org',
 			),
@@ -385,6 +417,52 @@ class Test_Webfinger extends \WP_UnitTestCase {
 		$this->assertEquals( 'https://example.com/authorize_interaction?uri={uri}', $result );
 
 		\remove_filter( 'pre_http_request', $filter );
+	}
+
+	/**
+	 * Data provider for failed lookups of the remote host.
+	 *
+	 * @return array[]
+	 */
+	public function failed_lookup_provider() {
+		return array(
+			'transport error' => array( 'refused.example', new \WP_Error( 'http_request_failed', 'cURL error 7: Failed to connect to refused.example port 443' ) ),
+			'not found'       => array(
+				'missing.example',
+				array(
+					'response' => array( 'code' => 404 ),
+					'headers'  => array(),
+					'body'     => 'Not Found',
+				),
+			),
+		);
+	}
+
+	/**
+	 * A failed lookup gives visitors a fixed error, not the details of the request to the other host.
+	 *
+	 * @dataProvider failed_lookup_provider
+	 * @covers ::get_intent_endpoint
+	 *
+	 * @param string          $host     The host of the looked up account.
+	 * @param array|\WP_Error $response The response of the other host.
+	 */
+	public function test_get_intent_endpoint_hides_lookup_details( $host, $response ) {
+		$filter = static function () use ( $response ) {
+			return $response;
+		};
+		\add_filter( 'pre_http_request', $filter );
+
+		$result = Webfinger::get_intent_endpoint( 'user@' . $host, 'follow', true );
+
+		\remove_filter( 'pre_http_request', $filter );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'webfinger_lookup_failed', $result->get_error_code() );
+		$this->assertSame( array( 'status' => 400 ), $result->get_error_data() );
+
+		$invalid = Webfinger::get_intent_endpoint( 'not an identifier', 'follow', true );
+		$this->assertSame( 'webfinger_invalid_identifier', $invalid->get_error_code(), 'The input check is still passed on.' );
 	}
 
 	/**
@@ -1272,5 +1350,39 @@ class Test_Webfinger extends \WP_UnitTestCase {
 			'intent endpoint, no intent'       => array( static fn() => Webfinger::get_intent_endpoint( 'e@remote.example', 'like' ), $no_ap_link ),
 			'remote follow endpoint, no links' => array( static fn() => Webfinger::get_remote_follow_endpoint( 'f@remote.example' ), $document ),
 		);
+	}
+
+	/**
+	 * A WebFinger lookup asks for a small document and keeps the response for a day.
+	 *
+	 * @covers ::get_data
+	 */
+	public function test_get_data_limits_the_response_size() {
+		$limit   = null;
+		$lookup  = null;
+		$capture = static function ( $pre, $args, $url ) use ( &$limit, &$lookup ) {
+			if ( \str_contains( $url, '/.well-known/webfinger' ) ) {
+				$limit  = $args['limit_response_size'] ?? null;
+				$lookup = $url;
+
+				return array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => '{}',
+				);
+			}
+
+			return $pre;
+		};
+		\add_filter( 'pre_http_request', $capture, 10, 3 );
+
+		Webfinger::get_data( 'acct:alice@remote.example' );
+
+		\remove_filter( 'pre_http_request', $capture, 10 );
+
+		$this->assertSame( Http::SMALL_RESPONSE_SIZE, $limit );
+
+		$expires = (int) \get_option( '_transient_timeout_' . Http::generate_cache_key( $lookup ) );
+		$this->assertEqualsWithDelta( \time() + DAY_IN_SECONDS, $expires, 5 );
 	}
 }

@@ -294,6 +294,11 @@ function esc_hashtag( $input ) {
  * @return string The content with links, mentions, hashtags, etc.
  */
 function enrich_content_data( $content, $regex, $regex_callback ) {
+	// Documents from other servers can hold any type here; only text is enriched.
+	if ( ! \is_string( $content ) ) {
+		return $content;
+	}
+
 	// Small protection against execution timeouts: limit to 1 MB.
 	if ( \mb_strlen( $content ) > MB_IN_BYTES ) {
 		return $content;
@@ -449,4 +454,20 @@ function get_meta_ids_by_value( $meta_type, $object_id, $meta_key, $meta_value )
 	);
 
 	return \array_map( 'intval', $meta_ids );
+}
+
+/**
+ * Encode the opening bracket of shortcodes in HTML with text from other servers or from the request.
+ *
+ * Browsers show `&#091;` as `[` again, in text and in attributes. Both `[` and `&#91;` are
+ * written in this form, which core keeps as text.
+ *
+ * @since 9.6.0
+ *
+ * @param string $html The HTML.
+ *
+ * @return string The HTML with `[` encoded.
+ */
+function encode_shortcode_brackets( $html ) {
+	return \str_replace( array( '[', '&#91;' ), '&#091;', (string) $html );
 }

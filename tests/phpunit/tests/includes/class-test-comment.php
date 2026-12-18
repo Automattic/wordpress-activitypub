@@ -7,6 +7,7 @@
 
 namespace Activitypub\Tests;
 
+use Activitypub\Collection\Interactions;
 use Activitypub\Collection\Remote_Posts;
 use Activitypub\Comment;
 use Activitypub\Emoji;
@@ -2146,6 +2147,68 @@ class Test_Comment extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The replies to a comment are left out of the comment list while its type is, and comments are threaded.
+	 *
+	 * @covers ::hides_replies
+	 */
+	public function test_hides_replies() {
+		$post_id = self::factory()->post->create();
+		$comment = self::factory()->comment->create( array( 'comment_post_ID' => $post_id ) );
+		$types   = array();
+		foreach ( array( 'like', 'repost', 'quote' ) as $type ) {
+			// A pending reaction counts too.
+			$types[ $type ] = self::factory()->comment->create(
+				array(
+					'comment_post_ID'  => $post_id,
+					'comment_type'     => $type,
+					'comment_approved' => 'quote' === $type ? 0 : 1,
+				)
+			);
+		}
+		$threaded = \get_option( 'thread_comments' );
+		\update_option( 'thread_comments', '1' );
+
+		$this->assertFalse( \Activitypub\Comment::hides_replies( $comment ) );
+		$this->assertFalse( \Activitypub\Comment::hides_replies( 0 ) );
+		$this->assertFalse( \Activitypub\Comment::hides_replies( null ), 'No comment hides nothing, also with a comment in scope.' );
+		foreach ( $types as $type => $id ) {
+			$this->assertTrue( \Activitypub\Comment::hides_replies( $id ), $type );
+		}
+
+		// Code that shows quotes as comments takes the type off the list the comment query leaves out.
+		$show_quotes = static function ( $query ) {
+			$query->query_vars['type__not_in'] = \array_values( \array_diff( (array) $query->query_vars['type__not_in'], array( 'quote' ) ) );
+		};
+		\add_action( 'pre_get_comments', $show_quotes, 20 );
+		$quote_hides = \Activitypub\Comment::hides_replies( $types['quote'] );
+		$like_hides  = \Activitypub\Comment::hides_replies( $types['like'] );
+		\remove_action( 'pre_get_comments', $show_quotes, 20 );
+
+		$this->assertFalse( $quote_hides );
+		$this->assertTrue( $like_hides );
+
+		// In the admin, comments on a stored remote post are hidden, the question is still only about the type.
+		$remote = self::factory()->comment->create(
+			array(
+				'comment_post_ID' => self::factory()->post->create( array( 'post_type' => \Activitypub\Collection\Remote_Posts::POST_TYPE ) ),
+				'comment_type'    => 'quote',
+			)
+		);
+		\set_current_screen( 'edit-comments' );
+		\add_action( 'pre_get_comments', $show_quotes, 20 );
+		$remote_hides = \Activitypub\Comment::hides_replies( $remote );
+		\remove_action( 'pre_get_comments', $show_quotes, 20 );
+		\set_current_screen( 'front' );
+		$this->assertFalse( $remote_hides );
+
+		// Without threads every comment is listed on its own, so no reply is hidden.
+		\update_option( 'thread_comments', '0' );
+		$flat_hides = \Activitypub\Comment::hides_replies( $types['quote'] );
+		\update_option( 'thread_comments', $threaded );
+		$this->assertFalse( $flat_hides );
+	}
+
+	/**
 	 * Test that an explicit request for an AP comment type is respected.
 	 *
 	 * @covers ::comment_query
@@ -2378,6 +2441,104 @@ class Test_Comment extends \WP_UnitTestCase {
 		// Clean up.
 		\delete_option( 'activitypub_create_posts' );
 		\add_action( 'check_comment_flood', 'check_comment_flood_db', 10, 4 );
+	}
+
+	/**
+	 * Comments on remote posts are closed for the comment form and the REST API.
+	 *
+	 * @covers ::comments_open
+	 */
+	public function test_comments_closed_on_remote_posts() {
+		$ap_post_id = self::factory()->post->create( array( 'post_type' => Remote_Posts::POST_TYPE ) );
+		$post_id    = self::factory()->post->create();
+
+		$this->assertFalse( \comments_open( $ap_post_id ) );
+		$this->assertTrue( \comments_open( $post_id ), 'Other posts keep their comment status.' );
+
+		$form = array(
+			'comment_post_ID' => $ap_post_id,
+			'author'          => 'Visitor',
+			'email'           => 'visitor@example.com',
+			'comment'         => 'From the comment form.',
+		);
+
+		$result = \wp_handle_comment_submission( $form );
+		$this->assertWPError( $result );
+		$this->assertSame( 'comment_closed', $result->get_error_code() );
+
+		\wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$request = new \WP_REST_Request( 'POST', '/wp/v2/comments' );
+		$request->set_param( 'post', $ap_post_id );
+		$request->set_param( 'content', 'From the REST API.' );
+		$response = \rest_do_request( $request );
+		$this->assertSame( 'rest_comment_closed', $response->as_error()->get_error_code() );
+		$this->assertSame(
+			0,
+			(int) \get_comments(
+				array(
+					'post_id' => $ap_post_id,
+					'count'   => true,
+				)
+			)
+		);
+		\wp_set_current_user( 0 );
+	}
+
+	/**
+	 * A comment on a remote post that comes neither from the inbox nor from a local user is not approved.
+	 *
+	 * @covers ::pre_comment_approved
+	 */
+	public function test_comment_on_remote_post_is_not_approved_without_inbox_or_user() {
+		\remove_action( 'check_comment_flood', 'check_comment_flood_db' );
+		\update_option( 'comment_previously_approved', '1' );
+
+		$ap_post_id = self::factory()->post->create( array( 'post_type' => Remote_Posts::POST_TYPE ) );
+		$comment    = array(
+			'comment_type'         => 'comment',
+			'comment_author'       => 'Visitor',
+			'comment_author_email' => 'visitor@example.com',
+			'comment_author_url'   => '',
+			'comment_post_ID'      => $ap_post_id,
+		);
+
+		$this->assertSame( '0', \get_comment( \wp_new_comment( \array_merge( $comment, array( 'comment_content' => 'Anonymous.' ) ) ) )->comment_approved );
+
+		\add_action( 'check_comment_flood', 'check_comment_flood_db', 10, 4 );
+	}
+
+	/**
+	 * A local user's reply to a remote reply on a remote post is stored and approved.
+	 *
+	 * @covers ::pre_comment_approved
+	 */
+	public function test_local_reply_to_remote_post_reply_is_approved() {
+		$ap_post_id = self::factory()->post->create( array( 'post_type' => Remote_Posts::POST_TYPE ) );
+		$parent_id  = self::factory()->comment->create(
+			array(
+				'comment_post_ID'  => $ap_post_id,
+				'comment_approved' => '1',
+			)
+		);
+		\add_comment_meta( $parent_id, 'protocol', 'activitypub' );
+		\add_comment_meta( $parent_id, 'source_id', 'https://remote.example/replies/1' );
+
+		$user_id  = self::factory()->user->create( array( 'role' => 'author' ) );
+		$activity = array(
+			'type'   => 'Create',
+			'actor'  => \get_author_posts_url( $user_id ),
+			'object' => array(
+				'id'        => 'https://local.example/replies/2',
+				'type'      => 'Note',
+				'content'   => 'A local reply.',
+				'inReplyTo' => 'https://remote.example/replies/1',
+			),
+		);
+
+		$comment = \get_comment( Interactions::add_comment( $activity, $user_id ) );
+
+		$this->assertSame( (string) $ap_post_id, $comment->comment_post_ID );
+		$this->assertSame( '1', $comment->comment_approved );
 	}
 
 	/**
@@ -2804,6 +2965,13 @@ class Test_Comment extends \WP_UnitTestCase {
 
 		// Should contain the remote reply block.
 		$this->assertStringContainsString( 'activitypub-remote-reply', $result, 'Should show remote reply block for non-logged-in users.' );
+
+		// The reply link is a web action for the comment.
+		$tags = new \WP_HTML_Tag_Processor( $result );
+		$this->assertTrue( $tags->next_tag( 'indie-action' ) );
+		$this->assertSame( 'reply', $tags->get_attribute( 'do' ) );
+		$this->assertSame( Comment::generate_id( $comment ), $tags->get_attribute( 'with' ) );
+		$this->assertTrue( $tags->next_tag() && $tags->has_class( 'activitypub-remote-reply__link' ), 'The web action wraps the reply link.' );
 	}
 
 	/**
@@ -3298,5 +3466,30 @@ class Test_Comment extends \WP_UnitTestCase {
 		\add_comment_meta( $other_id, 'source_id', \esc_url_raw( $requested ) );
 
 		$this->assertSame( $other_id, Comment::url_to_commentid( $requested ) );
+	}
+
+	/**
+	 * A moderator may edit a reply to a cached post, although nobody may edit the post itself.
+	 *
+	 * Core derives `edit_comment` from `edit_post` of the post the comment belongs to.
+	 *
+	 * @covers ::map_meta_cap
+	 */
+	public function test_moderator_edits_a_reply_to_a_cached_post() {
+		$post_id    = \wp_insert_post(
+			array(
+				'post_type'   => 'ap_post',
+				'post_status' => 'publish',
+				'post_title'  => 'cached',
+			)
+		);
+		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => $post_id ) );
+
+		\wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertFalse( \current_user_can( 'edit_post', $post_id ) );
+		$this->assertTrue( \current_user_can( 'edit_comment', $comment_id ) );
+
+		\wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$this->assertFalse( \current_user_can( 'edit_comment', $comment_id ) );
 	}
 }

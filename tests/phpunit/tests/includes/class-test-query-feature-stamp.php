@@ -57,7 +57,7 @@ class Test_Query_Feature_Stamp extends \WP_UnitTestCase {
 	 */
 	public function test_actor_stamp_resolves_to_feature_authorization() {
 		$instrument = 'https://other.example.com/users/curator/featured/77';
-		$umeta_id   = add_user_meta( self::$user_id, '_activitypub_featured_by', $instrument );
+		$umeta_id   = add_user_meta( self::$user_id, Feature_Request::get_stamp_key(), $instrument );
 
 		set_query_var( 'actor', self::$user_id );
 		set_query_var( 'stamp', $umeta_id );
@@ -81,7 +81,7 @@ class Test_Query_Feature_Stamp extends \WP_UnitTestCase {
 		$other_user = self::factory()->user->create( array( 'role' => 'author' ) );
 		\get_user_by( 'id', $other_user )->add_cap( 'activitypub' );
 
-		$umeta_id = add_user_meta( $other_user, '_activitypub_featured_by', 'https://x/y/1' );
+		$umeta_id = add_user_meta( $other_user, Feature_Request::get_stamp_key(), 'https://x/y/1' );
 
 		set_query_var( 'actor', self::$user_id );
 		set_query_var( 'stamp', $umeta_id );
@@ -160,7 +160,7 @@ class Test_Query_Feature_Stamp extends \WP_UnitTestCase {
 	 */
 	public function test_stamp_url_routes_and_resolves_end_to_end() {
 		$instrument = 'https://other.example.com/users/curator/featured/integration';
-		$umeta_id   = add_user_meta( self::$user_id, '_activitypub_featured_by', $instrument );
+		$umeta_id   = add_user_meta( self::$user_id, Feature_Request::get_stamp_key(), $instrument );
 
 		$stamp_url = add_query_arg(
 			array(
@@ -220,7 +220,7 @@ class Test_Query_Feature_Stamp extends \WP_UnitTestCase {
 	public function test_stamps_do_not_leak_across_actor_types() {
 		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
 
-		$umeta_id      = add_user_meta( self::$user_id, '_activitypub_featured_by', 'https://x/y/user' );
+		$umeta_id      = add_user_meta( self::$user_id, Feature_Request::get_stamp_key(), 'https://x/y/user' );
 		$blog_stamp_id = Feature_Request::add_stamp( Actors::BLOG_USER_ID, 'https://x/y/blog' );
 
 		// A user stamp can never be served from the blog store, and vice versa.

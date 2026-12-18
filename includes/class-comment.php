@@ -36,6 +36,7 @@ class Comment {
 		// First, so it sees core's verdict and leaves approvals from other filters alone.
 		\add_filter( 'pre_comment_approved', array( static::class, 'check_previous_comment_approval' ), PHP_INT_MIN, 2 );
 		\add_filter( 'pre_comment_approved', array( static::class, 'pre_comment_approved' ), 11, 2 );
+		\add_filter( 'comments_open', array( static::class, 'comments_open' ), 10, 2 );
 		\add_filter( 'get_avatar_comment_types', array( static::class, 'get_avatar_comment_types' ), 99 );
 		\add_action( 'update_option_activitypub_allow_likes', array( self::class, 'maybe_update_comment_counts' ), 10, 2 );
 		\add_action( 'update_option_activitypub_allow_reposts', array( self::class, 'maybe_update_comment_counts' ), 10, 2 );
@@ -130,6 +131,12 @@ class Comment {
 	 * @return array Modified array of capabilities.
 	 */
 	public static function map_meta_cap( $caps, $cap, $user_id, $args ) {
+		// Nobody may edit a cached post, and core asks for that right to edit a reply to it. A moderator may edit the reply instead.
+		$comment = 'edit_comment' === $cap && isset( $args[0] ) ? \get_comment( $args[0] ) : null;
+		if ( $comment && (int) $comment->comment_post_ID && is_ap_post( (int) $comment->comment_post_ID ) ) {
+			$caps = array( 'moderate_comments' );
+		}
+
 		if ( 'edit_comment' === $cap && self::was_received( $args[0] ) ) {
 			if ( ! \is_admin() || ( isset( $GLOBALS['current_screen'] ) && 'comment' === $GLOBALS['current_screen']->id ) ) {
 				$caps[] = 'do_not_allow';
@@ -444,12 +451,7 @@ class Comment {
 		$args = array(
 			// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 			'meta_query' => array(
-				'relation' => 'OR',
-				array(
-					'key'   => 'source_url',
-					'value' => $url,
-					'type'  => 'BINARY',
-				),
+				// Only the ID identifies a comment; the link (`source_url`) is whatever the remote server sent along.
 				array(
 					'key'   => 'source_id',
 					'value' => $url,
@@ -866,6 +868,36 @@ class Comment {
 	}
 
 	/**
+	 * Whether the comment list leaves out the replies to a comment.
+	 *
+	 * The comment list leaves out the registered types, see comment_query(), and with threaded
+	 * comments a reply is only shown below its parent, so a reply to such a comment is counted
+	 * but never shown. Code that shows one of the types as a comment takes it off that list on
+	 * `pre_get_comments`, so the same list is asked here. The hook runs without the query, which
+	 * also leaves out the post types that hide their comments in the admin.
+	 *
+	 * @since 9.5.0
+	 *
+	 * @param int|\WP_Comment $comment The comment or its ID.
+	 *
+	 * @return bool True if the replies to the comment are not shown.
+	 */
+	public static function hides_replies( $comment ) {
+		// Without one, get_comment() would return the comment in scope.
+		$comment = $comment ? \get_comment( $comment ) : null;
+
+		if ( ! $comment || ! \get_option( 'thread_comments' ) || ! self::is_registered_comment_type( $comment->comment_type ) ) {
+			return false;
+		}
+
+		$query = new \WP_Comment_Query();
+		$query->parse_query( array( 'type__not_in' => self::get_comment_type_slugs() ) );
+		\do_action_ref_array( 'pre_get_comments', array( &$query ) );
+
+		return \in_array( $comment->comment_type, (array) $query->query_vars['type__not_in'], true );
+	}
+
+	/**
 	 * Excludes likes and reposts from comment queries.
 	 *
 	 * @author Jan Boddez
@@ -1132,17 +1164,42 @@ class Comment {
 		}
 
 		/*
-		 * Always auto-approve comments on remote posts (ap_post) since
-		 * they are not visible in the WP admin comment moderation screen.
+		 * Auto-approve replies to remote posts (ap_post), which no moderation screen shows: the ones
+		 * the inbox receives and the ones local users send. Comments are closed on these posts for
+		 * every other route, see comments_open().
 		 */
 		$post_id = $comment_data['comment_post_ID'];
 		$post    = \get_post( $post_id );
 
-		if ( $post && \in_array( $post->post_type, self::hide_for(), true ) ) {
+		if (
+			$post && \in_array( $post->post_type, self::hide_for(), true ) &&
+			( self::is_from_inbox( $comment_data ) || ! empty( $comment_data['user_id'] ) )
+		) {
 			return 1;
 		}
 
 		return $approved;
+	}
+
+	/**
+	 * Close comments on remote posts for the comment form, the REST API and XML-RPC.
+	 *
+	 * Replies to remote posts only come from the inbox and from local users through the outbox,
+	 * which do not ask whether comments are open.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @param bool $open    Whether comments are open.
+	 * @param int  $post_id The post ID.
+	 *
+	 * @return bool Whether comments are open.
+	 */
+	public static function comments_open( $open, $post_id ) {
+		if ( \in_array( \get_post_type( $post_id ), self::hide_for(), true ) ) {
+			return false;
+		}
+
+		return $open;
 	}
 
 	/**
@@ -1219,10 +1276,11 @@ class Comment {
 	}
 
 	/**
-	 * Get post types to hide comments for in admin.
+	 * Get post types to hide comments for.
 	 *
 	 * These are non-public post types whose comments should not appear
-	 * in the main comments list in the WordPress admin.
+	 * in the main comments list in the WordPress admin, and that only
+	 * take replies from the Fediverse and from local users.
 	 *
 	 * @return string[] Array of post type names to hide comments for.
 	 */
@@ -1231,6 +1289,9 @@ class Comment {
 
 		/**
 		 * Filters the list of post types to hide comments for.
+		 *
+		 * Comments on these post types are also closed, except for replies the inbox receives
+		 * and replies local users send, which are approved without moderation.
 		 *
 		 * @param string[] $post_types Array of post type names to hide comments for.
 		 */

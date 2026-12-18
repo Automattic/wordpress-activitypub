@@ -139,12 +139,12 @@ class Followers {
 	public static function get_by_uri( $user_id, $actor ) {
 		global $wpdb;
 
-		list( $inserted, $updated, $raw ) = get_stored_id_forms( $actor );
+		list( $inserted, $updated, $raw, $updated_in_admin ) = get_stored_id_forms( $actor );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$id = $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT DISTINCT p.ID FROM $wpdb->posts p INNER JOIN $wpdb->postmeta pm ON p.ID = pm.post_id WHERE p.post_type = %s AND pm.meta_key = %s AND pm.meta_value = %d AND CAST(p.guid AS BINARY) IN (%s, %s, %s) ORDER BY p.ID ASC",
+				"SELECT DISTINCT p.ID FROM $wpdb->posts p INNER JOIN $wpdb->postmeta pm ON p.ID = pm.post_id WHERE p.post_type = %s AND pm.meta_key = %s AND pm.meta_value = %d AND CAST(p.guid AS BINARY) IN (%s, %s, %s, %s) ORDER BY p.ID ASC",
 				array(
 					Remote_Actors::POST_TYPE,
 					self::FOLLOWER_META_KEY,
@@ -152,6 +152,7 @@ class Followers {
 					$inserted,
 					$updated,
 					$raw,
+					$updated_in_admin,
 				)
 			)
 		);
@@ -472,7 +473,7 @@ class Followers {
 	/**
 	 * Get partial followers collection for a specific instance.
 	 *
-	 * Returns only followers whose ID shares the specified URI authority.
+	 * Returns only followers whose inbox is on the host of the specified URI authority.
 	 * Used for FEP-8fcf synchronization.
 	 *
 	 * @param int    $user_id   The user ID whose followers to get.
@@ -503,7 +504,15 @@ class Followers {
 			)
 		);
 
-		return $posts->posts ?? array();
+		// Only followers whose inbox is on the host of the authority are kept.
+		return \array_values(
+			\array_filter(
+				$posts->posts ?? array(),
+				static function ( $post ) use ( $authority ) {
+					return is_same_host( $authority, \get_post_meta( $post->ID, '_activitypub_inbox', true ) );
+				}
+			)
+		);
 	}
 
 	/**

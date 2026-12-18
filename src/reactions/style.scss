@@ -30,6 +30,11 @@
 		grid-template-columns: fit-content(40%) 1fr;
 	}
 
+	// The web action around a button takes no part in the layout.
+	indie-action {
+		display: contents;
+	}
+
 	// Reaction group for each type (likes, reposts).
 	.reaction-group {
 		display: grid;
@@ -42,7 +47,7 @@
 		position: relative;
 
 		// Long labels wrap instead of taking the room of the avatars.
-		> .reaction-action-button,
+		.reaction-action-button,
 		> .reaction-action-placeholder {
 			margin-inline-end: 0.75rem;
 			white-space: normal;
@@ -280,7 +285,7 @@
 		display: inline-flex;
 
 		// Not in the action column, so the label stays on one line.
-		> .reaction-action-button {
+		.reaction-action-button {
 			white-space: nowrap;
 		}
 	}

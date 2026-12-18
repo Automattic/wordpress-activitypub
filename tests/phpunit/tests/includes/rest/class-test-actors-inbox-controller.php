@@ -17,6 +17,8 @@ use Activitypub\OAuth\Scope;
 use Activitypub\Rest\Server;
 use Activitypub\Tests\OAuth_Token_Stub;
 
+use function Activitypub\get_authority;
+
 /**
  * Test class for Actors_Inbox_Controller.
  *
@@ -130,6 +132,91 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 		$this->assertEquals( 'object', $response->get_data()['data']['params'][0] );
 
 		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+	}
+
+	/**
+	 * Test that activity types that are not text are rejected.
+	 *
+	 * @covers ::register_routes
+	 */
+	public function test_create_item_rejects_activity_type_that_is_not_text() {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+
+		foreach ( array( array( 'Create' ), array( 'name' => 'Create' ), 1 ) as $type ) {
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/users/1/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body(
+				\wp_json_encode(
+					array(
+						'id'     => 'https://remote.example/@id',
+						'type'   => $type,
+						'actor'  => 'https://remote.example/@test',
+						'object' => array(
+							'id'      => 'https://remote.example/post/test',
+							'type'    => 'Note',
+							'content' => 'Hi.',
+						),
+					)
+				)
+			);
+
+			$response = \rest_do_request( $request );
+
+			$this->assertSame( 400, $response->get_status() );
+			$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		}
+
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+	}
+
+	/**
+	 * Data provider for actors that cannot be read.
+	 *
+	 * @return array[] Test cases: [ actor ].
+	 */
+	public function data_unreadable_actor() {
+		return array(
+			'object without id' => array( array( 'type' => 'Person' ) ),
+			'empty object'      => array( new \stdClass() ),
+			'empty list'        => array( array() ),
+			'empty string'      => array( '' ),
+			'list without ids'  => array( array( array( 'type' => 'Person' ) ) ),
+		);
+	}
+
+	/**
+	 * A delivery whose actor cannot be read is rejected, whatever its type.
+	 *
+	 * @dataProvider data_unreadable_actor
+	 * @covers ::register_routes
+	 *
+	 * @param mixed $actor The actor value.
+	 */
+	public function test_unreadable_actor_is_rejected( $actor ) {
+		$types = array( 'Create', 'Update', 'Delete', 'Undo', 'Follow', 'Like', 'Announce', 'Accept', 'Reject', 'Move', 'QuoteRequest', 'FeatureRequest' );
+
+		foreach ( $types as $type ) {
+			$json = array(
+				'id'     => 'https://remote.example/activities/1',
+				'type'   => $type,
+				'actor'  => $actor,
+				'object' => array(
+					'id'      => 'https://other.example/notes/1',
+					'type'    => 'Note',
+					'content' => 'Hello',
+				),
+			);
+
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/users/1/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $json ) );
+
+			$response = \rest_do_request( $request );
+
+			// Some types check their object first, before the sender is checked.
+			$this->assertSame( 400, $response->get_status(), $type );
+			$this->assertContains( $response->get_data()['code'], array( 'activitypub_actor_without_id', 'rest_invalid_param' ), $type );
+		}
 	}
 
 	/**
@@ -542,7 +629,7 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 				'headers'     => array(
 					'Content-Type' => 'application/activity+json',
 					'Date'         => \gmdate( 'D, d M Y H:i:s T' ),
-					'Host'         => \wp_parse_url( $actor->get_inbox(), PHP_URL_HOST ),
+					'Host'         => get_authority( $actor->get_inbox() ),
 				),
 			),
 			$actor->get_inbox()

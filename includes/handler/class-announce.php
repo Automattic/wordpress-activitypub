@@ -98,8 +98,23 @@ class Announce {
 			return;
 		}
 
-		// Only one level: an announced Announce is not handed on, so a chain of them ends here.
-		if ( 'Announce' === $object['type'] ) {
+		/*
+		 * Like the inbox, which accepts only a string id and reads the actor as its id:
+		 * the handlers store and compare both as strings.
+		 */
+		$actor = object_to_id( $object['actor'] ?? null );
+		if ( ! $actor || ( isset( $object['id'] ) && ! \is_string( $object['id'] ) ) ) {
+			return;
+		}
+		$object['actor'] = $actor;
+
+		/*
+		 * The fetch proves who wrote the activity, not that its actor sends it now. So only what
+		 * groups relay for their members (FEP-1b12) is handed on: posts, their edits and deletions,
+		 * and votes. Every other activity is only taken from its actor's own delivery. An announced
+		 * Announce is not handed on either, so a chain of them ends here.
+		 */
+		if ( ! \in_array( $object['type'], array( 'Create', 'Update', 'Delete', 'Like', 'Dislike' ), true ) ) {
 			return;
 		}
 
@@ -109,7 +124,7 @@ class Announce {
 		 * actor-host binding verify_key_id() enforces for signed requests, generalised
 		 * to every relayed activity type.
 		 */
-		if ( ! is_same_host( $object_url, $object['actor'] ?? '' ) ) {
+		if ( ! is_same_host( $object_url, $object['actor'] ) ) {
 			return;
 		}
 
@@ -124,9 +139,9 @@ class Announce {
 		 * already authoritative for those. Binding them here would drop relayed activities that
 		 * legitimately omit an id.
 		 */
-		$declared_id = isset( $object['id'] ) && \is_string( $object['id'] ) ? $object['id'] : '';
+		$declared_id = $object['id'] ?? '';
 
-		if ( '' !== $declared_id && ! is_same_host( $declared_id, $object['actor'] ?? '' ) ) {
+		if ( '' !== $declared_id && ! is_same_host( $declared_id, $object['actor'] ) ) {
 			return;
 		}
 
@@ -149,12 +164,6 @@ class Announce {
 			return;
 		}
 
-		// A request asks the owner of an object in their own inbox, an Announce of it asks nobody.
-		if ( \str_ends_with( $object['type'], 'Request' ) ) {
-			return;
-		}
-
-		// The same hook name as the inbox controllers, so `QuoteRequest` and `quote_request` match.
 		$type = camel_to_snake_case( $object['type'] );
 
 		/**

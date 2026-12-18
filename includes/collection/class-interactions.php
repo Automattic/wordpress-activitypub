@@ -12,6 +12,7 @@ use Activitypub\Emoji;
 use Activitypub\Sanitize;
 use Activitypub\Webfinger;
 
+use function Activitypub\date_to_timestamp;
 use function Activitypub\get_id_hash;
 use function Activitypub\get_quote_url;
 use function Activitypub\get_remote_metadata_by_actor;
@@ -55,6 +56,11 @@ class Interactions {
 			return false;
 		}
 
+		// Remote replies and quotes are only stored while they are allowed, see Options::maybe_disable_interactions().
+		if ( null === $user_id && '1' !== \get_option( 'activitypub_allow_replies', '1' ) ) {
+			return false;
+		}
+
 		// Determine target URL from reply or quote.
 		$parent_comment_id = 0;
 		$comment_type      = '';
@@ -63,6 +69,14 @@ class Interactions {
 			// Regular reply.
 			$target_url        = object_to_id( $activity['object']['inReplyTo'] );
 			$parent_comment_id = url_to_commentid( $target_url );
+
+			/*
+			 * A reply to a comment that is only shown as a reaction would be counted but never
+			 * shown. A local reply is still stored, because that is how it is sent.
+			 */
+			if ( null === $user_id && Comment::hides_replies( $parent_comment_id ) ) {
+				return false;
+			}
 		} else {
 			// Check for quote.
 			$target_url = get_quote_url( $activity );
@@ -148,6 +162,18 @@ class Interactions {
 
 		if ( ! $comment_data ) {
 			return false;
+		}
+
+		/*
+		 * A comment that was not received over ActivityPub, such as an imported one, belongs to
+		 * this site and is never updated. Returns a WP_Error, not false, so the Update handler
+		 * does not fall back to Create.
+		 */
+		if ( ! Comment::was_received( $comment ) ) {
+			return new \WP_Error(
+				'activitypub_update_forbidden',
+				\__( 'The target comment was not received over ActivityPub.', 'activitypub' )
+			);
 		}
 
 		/*
@@ -237,6 +263,11 @@ class Interactions {
 			return false;
 		}
 
+		// Each reaction type is only stored while it is allowed, see Options::maybe_disable_interactions().
+		if ( ! Comment::is_comment_type_enabled( $comment_type['type'] ) ) {
+			return false;
+		}
+
 		$comment_data = self::activity_to_comment( $activity );
 		if ( ! $comment_data ) {
 			return false;
@@ -259,7 +290,7 @@ class Interactions {
 	 * @return array The interactions as WP_Comment objects.
 	 */
 	public static function get_by_id( $url ) {
-		// An empty ID would match every interaction stored with an empty source_id or source_url.
+		// An empty ID would match every interaction stored with an empty source_id.
 		if ( ! $url ) {
 			return array();
 		}
@@ -273,18 +304,11 @@ class Interactions {
 					'key'   => 'protocol',
 					'value' => 'activitypub',
 				),
+				// Only the ID identifies a comment; the link (`source_url`) is whatever the remote server sent along.
 				array(
-					'relation' => 'OR',
-					array(
-						'key'   => 'source_url',
-						'value' => $url,
-						'type'  => 'BINARY',
-					),
-					array(
-						'key'   => 'source_id',
-						'value' => $url,
-						'type'  => 'BINARY',
-					),
+					'key'   => 'source_id',
+					'value' => $url,
+					'type'  => 'BINARY',
 				),
 			),
 		);
@@ -435,8 +459,9 @@ class Interactions {
 			return false;
 		}
 
-		$published = $activity['object']['published'] ?? $activity['published'] ?? 'now';
-		$gm_date   = \gmdate( 'Y-m-d H:i:s', \strtotime( $published ) );
+		$published = date_to_timestamp( $activity['object']['published'] ?? null ) ?: date_to_timestamp( $activity['published'] ?? null );
+		// A reply is never dated in the future.
+		$gm_date = \gmdate( 'Y-m-d H:i:s', $published ? \min( $published, \time() ) : \time() );
 
 		return \array_merge(
 			$comment,

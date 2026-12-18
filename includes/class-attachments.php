@@ -177,8 +177,8 @@ class Attachments {
 		}
 
 		return array(
-			'url'       => $attachment['url'],
-			'mediaType' => $attachment['mediaType'] ?? '',
+			'url'       => string_or_empty( $attachment['url'] ),
+			'mediaType' => string_or_empty( $attachment['mediaType'] ?? null ),
 			'name'      => $attachment['name'] ?? '',
 			'type'      => $attachment['type'] ?? 'Document',
 		);
@@ -270,9 +270,7 @@ class Attachments {
 			'tmp_name' => $tmp_file,
 		);
 
-		// Remote JSON can hand us an array where a string was expected.
-		$name       = $attachment_data['name'] ?? '';
-		$plain_name = \is_string( $name ) ? \wp_strip_all_tags( $name ) : '';
+		$plain_name = \wp_strip_all_tags( string_or_empty( $attachment_data['name'] ?? null ) );
 
 		// Prepare attachment post data.
 		// Let WordPress auto-detect the mime type from the file.
@@ -387,9 +385,10 @@ class Attachments {
 		// Remove any false values from realpath failures.
 		$allowed_dirs = \array_filter( $allowed_dirs );
 
-		// Check if the file is within any allowed directory.
+		// Check if the file is within any allowed directory, with forward slashes on every OS.
+		$real_path = \wp_normalize_path( $real_path );
 		foreach ( $allowed_dirs as $allowed_dir ) {
-			if ( \str_starts_with( $real_path, $allowed_dir ) ) {
+			if ( \str_starts_with( $real_path, \trailingslashit( \wp_normalize_path( $allowed_dir ) ) ) ) {
 				return true;
 			}
 		}
@@ -406,7 +405,7 @@ class Attachments {
 	 * @param string $file_path     Path to the image file.
 	 * @param int    $max_dimension Maximum width/height in pixels.
 	 *
-	 * @return string|false The optimized file path, or false for a claimed image the editor cannot read or write.
+	 * @return string|false The optimized file path, or false for an image that is too large or that the editor cannot read or write.
 	 */
 	private static function optimize_image( $file_path, $max_dimension ) {
 		// A non-image (audio, video) is left for media_handle_sideload() to accept or reject by type.
@@ -415,8 +414,18 @@ class Attachments {
 			return $file_path;
 		}
 
-		// Skip SVG and GIF files (GIFs may be animated).
-		if ( \in_array( $mime_type, array( 'image/svg+xml', 'image/gif' ), true ) ) {
+		// An SVG is not decoded, and its size cannot be read from a header.
+		if ( 'image/svg+xml' === $mime_type ) {
+			return $file_path;
+		}
+
+		// An image too large to decode is not imported, a GIF included: WordPress decodes it for its sub-sizes.
+		if ( image_exceeds_pixel_limit( $file_path ) ) {
+			return false;
+		}
+
+		// A GIF is stored as it is, it may be animated.
+		if ( 'image/gif' === $mime_type ) {
 			return $file_path;
 		}
 

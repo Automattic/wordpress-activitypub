@@ -210,14 +210,15 @@ class Inbox {
 	 */
 	public static function get_by_guid( $guid ) {
 		global $wpdb;
-		list( $inserted, $updated, $raw ) = get_stored_id_forms( $guid );
+		list( $inserted, $updated, $raw, $updated_in_admin ) = get_stored_id_forms( $guid );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$post_id = $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT ID FROM $wpdb->posts WHERE CAST(guid AS BINARY) IN (%s, %s, %s) AND post_type=%s ORDER BY ID ASC",
+				"SELECT ID FROM $wpdb->posts WHERE CAST(guid AS BINARY) IN (%s, %s, %s, %s) AND post_type=%s ORDER BY ID ASC",
 				$inserted,
 				$updated,
 				$raw,
+				$updated_in_admin,
 				self::POST_TYPE
 			)
 		);
@@ -298,7 +299,8 @@ class Inbox {
 				// The comment stores the activity ID as it arrived, so undo the escaping applied to the GUID first.
 				$result = Comment::object_id_to_comment( \esc_url_raw( unescape_guid( $inbox_item->guid ) ) );
 
-				if ( empty( $result ) ) {
+				// A comment that was not received over ActivityPub, such as an imported one, belongs to this site.
+				if ( empty( $result ) || ! Comment::was_received( $result ) ) {
 					return new \WP_Error(
 						'activitypub_inbox_undo_comment_not_found',
 						\__( 'Undo is not possible because the comment was not found.', 'activitypub' ),
@@ -492,15 +494,16 @@ class Inbox {
 	 */
 	public static function deduplicate( $guid ) {
 		global $wpdb;
-		list( $inserted, $updated, $raw ) = get_stored_id_forms( $guid );
+		list( $inserted, $updated, $raw, $updated_in_admin ) = get_stored_id_forms( $guid );
 
 		// Query for all posts with this GUID directly (get_posts doesn't supports guid parameter).
 		$post_ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"SELECT ID FROM {$wpdb->posts} WHERE CAST(guid AS BINARY) IN (%s, %s, %s) AND post_type=%s ORDER BY ID ASC",
+				"SELECT ID FROM {$wpdb->posts} WHERE CAST(guid AS BINARY) IN (%s, %s, %s, %s) AND post_type=%s ORDER BY ID ASC",
 				$inserted,
 				$updated,
 				$raw,
+				$updated_in_admin,
 				self::POST_TYPE
 			)
 		);

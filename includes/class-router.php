@@ -30,6 +30,25 @@ class Router {
 		\add_filter( 'query_vars', array( self::class, 'add_query_vars' ) );
 
 		\add_action( 'parse_query', array( self::class, 'fix_is_home_check' ) );
+
+		// The API option decides whether the well-known API paths are rewrite rules.
+		\add_action( 'add_option_activitypub_api', array( self::class, 'reset_rewrite_rules' ) );
+		\add_action( 'update_option_activitypub_api', array( self::class, 'reset_rewrite_rules' ) );
+	}
+
+	/**
+	 * Rebuild the rewrite rules on the next request.
+	 *
+	 * A flush in the current request would keep the rules collected on `init`, which still follow
+	 * the old value of the option. Without stored rules, WordPress builds them again on the next
+	 * request, after `init` has added the rules for the new value.
+	 *
+	 * @since 9.5.0
+	 *
+	 * @return void
+	 */
+	public static function reset_rewrite_rules() {
+		\delete_option( 'rewrite_rules' );
 	}
 
 	/**
@@ -68,19 +87,25 @@ class Router {
 			);
 		}
 
-		// Authorization Server Metadata (RFC 8414). The issuer has no path, so path-suffixed variants belong to other issuers.
-		\add_rewrite_rule(
-			'^\.well-known/oauth-authorization-server/?$',
-			'index.php?rest_route=/' . ACTIVITYPUB_REST_NAMESPACE . '/oauth/authorization-server-metadata',
-			'top'
-		);
+		/*
+		 * The routes behind these paths only exist when the API is enabled. Without them, the
+		 * rules would only answer with a 404 and take the paths from other OAuth plugins.
+		 */
+		if ( \get_option( 'activitypub_api', false ) ) {
+			// Authorization Server Metadata (RFC 8414). The issuer has no path, so path-suffixed variants belong to other issuers.
+			\add_rewrite_rule(
+				'^\.well-known/oauth-authorization-server/?$',
+				'index.php?rest_route=/' . ACTIVITYPUB_REST_NAMESPACE . '/oauth/authorization-server-metadata',
+				'top'
+			);
 
-		// Client Configuration (FEP-65ca).
-		\add_rewrite_rule(
-			'^\.well-known/activitypub-client-config/?$',
-			'index.php?rest_route=/' . ACTIVITYPUB_REST_NAMESPACE . '/client-config',
-			'top'
-		);
+			// Client Configuration (FEP-65ca).
+			\add_rewrite_rule(
+				'^\.well-known/activitypub-client-config/?$',
+				'index.php?rest_route=/' . ACTIVITYPUB_REST_NAMESPACE . '/client-config',
+				'top'
+			);
+		}
 
 		// Must precede the generic @username rule, which would otherwise match "application" as an actor username.
 		\add_rewrite_rule( '^@application\/?$', 'index.php?rest_route=/' . ACTIVITYPUB_REST_NAMESPACE . '/application', 'top' );
@@ -247,6 +272,13 @@ class Router {
 				// Fallback as template_loader can't return http headers.
 				return $template;
 			}
+
+			// A signer blocked site-wide gets no ActivityPub document. Rest\Server::reject_blocked_sender() does this for the REST routes.
+			if ( Moderation::is_actor_blocked( $verification ) ) {
+				\status_header( 403 );
+
+				return $template;
+			}
 		}
 
 		if ( $activitypub_template ) {
@@ -287,6 +319,21 @@ class Router {
 			\header( 'Access-Control-Allow-Headers: Accept, Authorization, Content-Type' );
 		}
 
+		/*
+		 * The front page and the posts index have no object of their own, so point to the Blog actor.
+		 * A static front page already has its own object, so it keeps that single link.
+		 */
+		$is_blog_link = false;
+
+		if ( ! $id && ( \is_front_page() || \is_home() ) && ! is_user_type_disabled( 'blog' ) ) {
+			$blog = Actors::get_by_id( Actors::BLOG_USER_ID );
+
+			if ( $blog && ! \is_wp_error( $blog ) ) {
+				$id           = $blog->get_id();
+				$is_blog_link = true;
+			}
+		}
+
 		if ( ! $id ) {
 			return;
 		}
@@ -294,7 +341,8 @@ class Router {
 		if ( ! \headers_sent() ) {
 			\header( 'Link: <' . \esc_url( $id ) . '>; title="ActivityPub (JSON)"; rel="alternate"; type="application/activity+json"', false );
 
-			if ( \get_option( 'activitypub_vary_header', '1' ) ) {
+			// These pages have no object of their own, so they never return JSON and must not vary by the Accept header.
+			if ( ! $is_blog_link && \get_option( 'activitypub_vary_header', '1' ) ) {
 				// Send Vary header for Accept header.
 				\header( 'Vary: Accept', false );
 			}

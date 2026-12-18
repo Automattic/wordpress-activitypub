@@ -286,6 +286,12 @@ class Comment extends Base {
 		foreach ( $ancestors as $comment_id ) {
 			$comment = \get_comment( $comment_id );
 			if ( $comment && ! empty( $comment->comment_author_url ) ) {
+				// The inbox stores the handle as the email once it is confirmed, so no request is needed.
+				if ( \is_email( $comment->comment_author_email ) ) {
+					$mentions[ '@' . $comment->comment_author_email ] = $comment->comment_author_url;
+					continue;
+				}
+
 				$acct = Webfinger::uri_to_acct( $comment->comment_author_url );
 				if ( $acct && ! \is_wp_error( $acct ) ) {
 					$acct              = \str_replace( 'acct:', '@', $acct );

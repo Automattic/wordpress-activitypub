@@ -7,7 +7,9 @@
 
 namespace Activitypub\Tests;
 
+use Activitypub\Collection\Actors;
 use Activitypub\Collection\Outbox;
+use Activitypub\Moderation;
 use Activitypub\Query;
 use Activitypub\Router;
 use Activitypub\Tombstone;
@@ -53,7 +55,7 @@ class Test_Router extends \WP_UnitTestCase {
 	 */
 	public function tear_down(): void {
 		// Clean up common state that may be left by tests.
-		unset( $_SERVER['HTTP_ACCEPT'] );
+		unset( $_SERVER['HTTP_ACCEPT'], $_SERVER['HTTP_DATE'], $_SERVER['HTTP_SIGNATURE'] );
 		\set_query_var( 'preview', null );
 		\set_query_var( 'term_id', null );
 		Query::get_instance()->__destruct();
@@ -242,6 +244,209 @@ class Test_Router extends \WP_UnitTestCase {
 		$template = Router::render_activitypub_template( 'index.php' );
 		$this->assertStringContainsString( 'index.php', $template );
 		$this->assertStringContainsString( '406', $status );
+	}
+
+	/**
+	 * With signed requests required, a signer that is blocked for the whole site gets no document.
+	 *
+	 * @covers ::render_activitypub_template
+	 */
+	public function test_authorized_fetch_refuses_a_blocked_signer() {
+		\update_option( 'activitypub_rfc9421_signature', '0' );
+		\add_filter( 'activitypub_use_authorized_fetch', '__return_true' );
+
+		$actor   = 'https://remote.example/users/reader';
+		$keys    = Actors::get_keypair( self::$user_id );
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+
+		\add_filter(
+			'activitypub_pre_http_get_remote_object',
+			static function () use ( $actor, $keys ) {
+				return array(
+					'id'                => $actor,
+					'type'              => 'Person',
+					'preferredUsername' => 'signer',
+					'inbox'             => $actor . '/inbox',
+					'publicKey'         => array(
+						'id'           => $actor . '#main-key',
+						'owner'        => $actor,
+						'publicKeyPem' => $keys['public_key'],
+					),
+				);
+			}
+		);
+
+		$status = null;
+		\add_filter(
+			'status_header',
+			static function ( $status_header, $code ) use ( &$status ) {
+				$status = $code;
+
+				return $status_header;
+			},
+			10,
+			2
+		);
+
+		$path = '/?p=' . $post_id;
+		$args = \apply_filters(
+			'http_request_args',
+			array(
+				'method'      => 'GET',
+				'key_id'      => $actor . '#main-key',
+				'private_key' => $keys['private_key'],
+				'headers'     => array( 'Date' => \gmdate( 'D, d M Y H:i:s T' ) ),
+			),
+			\home_url( $path )
+		);
+
+		$_SERVER['HTTP_ACCEPT']    = 'application/activity+json';
+		$_SERVER['HTTP_DATE']      = $args['headers']['Date'];
+		$_SERVER['HTTP_SIGNATURE'] = $args['headers']['Signature'];
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+
+		$this->go_to( $path );
+		$template = Router::render_activitypub_template( 'index.php' );
+		$this->assertStringContainsString( 'activitypub-json.php', $template, 'A signer that is not blocked gets the document.' );
+
+		$blocks = array(
+			Moderation::TYPE_ACTOR  => $actor,
+			Moderation::TYPE_DOMAIN => 'remote.example',
+		);
+
+		foreach ( $blocks as $type => $value ) {
+			$status = null;
+			Moderation::add_site_block( $type, $value );
+
+			$this->go_to( $path );
+			$template = Router::render_activitypub_template( 'index.php' );
+			$this->assertSame( 'index.php', $template, $type );
+			$this->assertSame( 403, $status, $type );
+
+			Moderation::remove_site_block( $type, $value );
+		}
+	}
+
+	/**
+	 * Get the wp_head output, which includes the link tags added by add_headers() on send_headers.
+	 *
+	 * @return string The output.
+	 */
+	private function get_head_links() {
+		\ob_start();
+		\do_action( 'wp_head' );
+
+		return \ob_get_clean();
+	}
+
+	/**
+	 * Test that the posts index links to the Blog actor.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_posts_index_links_blog_actor() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+		$this->go_to( \home_url( '/' ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+		$output  = $this->get_head_links();
+
+		$this->assertSame( 1, \substr_count( $output, 'application/activity+json' ) );
+		$this->assertStringContainsString( 'href="' . \esc_url( $blog_id ) . '"', $output );
+	}
+
+	/**
+	 * Test that a static front page keeps only its own link.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_static_front_page_keeps_own_link() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+
+		$page_id = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		\add_post_type_support( 'page', 'activitypub' );
+		\update_option( 'show_on_front', 'page' );
+		\update_option( 'page_on_front', $page_id );
+		$this->go_to( \home_url( '/' ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+		$output  = $this->get_head_links();
+
+		$this->assertSame( 1, \substr_count( $output, 'application/activity+json' ) );
+		$this->assertStringContainsString( 'p=' . $page_id, $output );
+		$this->assertStringNotContainsString( \esc_url( $blog_id ), $output );
+
+		\remove_post_type_support( 'page', 'activitypub' );
+	}
+
+	/**
+	 * Test that a static front page without an object of its own links to the Blog actor.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_static_front_page_without_object_links_blog_actor() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+
+		$page_id = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		\update_option( 'show_on_front', 'page' );
+		\update_option( 'page_on_front', $page_id );
+		$this->go_to( \home_url( '/' ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+		$output  = $this->get_head_links();
+
+		$this->assertSame( 1, \substr_count( $output, 'application/activity+json' ) );
+		$this->assertStringContainsString( 'href="' . \esc_url( $blog_id ) . '"', $output );
+	}
+
+	/**
+	 * Test that the posts page links to the Blog actor.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_posts_page_links_blog_actor() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+
+		$front_id = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		$posts_id = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		\update_option( 'show_on_front', 'page' );
+		\update_option( 'page_on_front', $front_id );
+		\update_option( 'page_for_posts', $posts_id );
+		$this->go_to( \get_permalink( $posts_id ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+		$output  = $this->get_head_links();
+
+		$this->assertSame( 1, \substr_count( $output, 'application/activity+json' ) );
+		$this->assertStringContainsString( 'href="' . \esc_url( $blog_id ) . '"', $output );
+	}
+
+	/**
+	 * Test that nothing is added on the front page when the Blog actor is disabled.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_blog_actor_disabled() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
+		$this->go_to( \home_url( '/' ) );
+
+		$this->assertStringNotContainsString( 'application/activity+json', $this->get_head_links() );
+	}
+
+	/**
+	 * Test that an inner page does not link to the Blog actor.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_inner_page_has_no_blog_actor() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$this->go_to( \get_permalink( $post_id ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+
+		$this->assertStringNotContainsString( \esc_url( $blog_id ), $this->get_head_links() );
 	}
 
 	/**
@@ -820,6 +1025,7 @@ class Test_Router extends \WP_UnitTestCase {
 	 */
 	public function test_oauth_authorization_server_rewrite_rule() {
 		$this->set_permalink_structure( '/%postname%/' );
+		\update_option( 'activitypub_api', '1' );
 
 		Router::add_rewrite_rules();
 		\flush_rewrite_rules();
@@ -839,6 +1045,7 @@ class Test_Router extends \WP_UnitTestCase {
 	 */
 	public function test_client_config_rewrite_rule() {
 		$this->set_permalink_structure( '/%postname%/' );
+		\update_option( 'activitypub_api', '1' );
 
 		Router::add_rewrite_rules();
 		\flush_rewrite_rules();
@@ -849,6 +1056,54 @@ class Test_Router extends \WP_UnitTestCase {
 		$this->assertSame( $discovery, $this->resolve_rewrite( $rules, '.well-known/activitypub-client-config' ) );
 		$this->assertSame( $discovery, $this->resolve_rewrite( $rules, '.well-known/activitypub-client-config/' ) );
 		$this->assertNotSame( $discovery, $this->resolve_rewrite( $rules, '.well-known/activitypub-client-config/suffix' ) );
+	}
+
+	/**
+	 * Test that the well-known API paths are no rewrite rules when the API is disabled.
+	 *
+	 * @covers ::add_rewrite_rules
+	 */
+	public function test_api_rewrite_rules_need_the_api() {
+		global $wp_rewrite;
+
+		$this->set_permalink_structure( '/%postname%/' );
+		\delete_option( 'activitypub_api' );
+
+		// Drop the two rules other tests added in this process, and keep all others.
+		unset(
+			$wp_rewrite->extra_rules_top['^\.well-known/oauth-authorization-server/?$'],
+			$wp_rewrite->extra_rules_top['^\.well-known/activitypub-client-config/?$']
+		);
+
+		Router::add_rewrite_rules();
+		\flush_rewrite_rules();
+
+		$rules = get_option( 'rewrite_rules' );
+
+		$this->assertArrayNotHasKey( '^\.well-known/oauth-authorization-server/?$', $rules );
+		$this->assertArrayNotHasKey( '^\.well-known/activitypub-client-config/?$', $rules );
+	}
+
+	/**
+	 * Test that turning the API on or off clears the stored rewrite rules.
+	 *
+	 * @covers ::init
+	 * @covers ::reset_rewrite_rules
+	 */
+	public function test_api_option_change_resets_rewrite_rules() {
+		$this->set_permalink_structure( '/%postname%/' );
+		\delete_option( 'activitypub_api' );
+		$this->assertNotEmpty( \get_option( 'rewrite_rules' ) );
+
+		// The first save adds the option.
+		\update_option( 'activitypub_api', '1' );
+		$this->assertFalse( \get_option( 'rewrite_rules' ) );
+
+		\flush_rewrite_rules();
+		$this->assertNotEmpty( \get_option( 'rewrite_rules' ) );
+
+		\update_option( 'activitypub_api', '0' );
+		$this->assertFalse( \get_option( 'rewrite_rules' ) );
 	}
 
 	/**

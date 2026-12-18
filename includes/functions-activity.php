@@ -271,7 +271,7 @@ function object_to_uri( $data ) {
  * this returns only the `id`, so an object is stored, looked up and compared by its identity.
  * A string is already an ID, and a Link or Mention refers to an object by its `href`.
  *
- * @since unreleased
+ * @since 9.5.0
  *
  * @param mixed $data The ActivityPub object, an array of it, or its ID.
  *
@@ -292,6 +292,39 @@ function object_to_id( $data ) {
 	}
 
 	return \is_string( $data['id'] ?? null ) ? $data['id'] : null;
+}
+
+/**
+ * Get a text value.
+ *
+ * Other servers decide the types in their documents, so only a string is read as text.
+ *
+ * @since 9.6.0
+ *
+ * @param mixed $value The value, as other servers send it.
+ *
+ * @return string The value, or an empty string when it is not a string.
+ */
+function string_or_empty( $value ) {
+	return \is_string( $value ) ? $value : '';
+}
+
+/**
+ * Get the Unix timestamp of a date.
+ *
+ * Other servers decide the types in their documents, so only a string is read as a date.
+ *
+ * @since 9.6.0
+ *
+ * @param mixed $date The date, as other servers send it.
+ *
+ * @return int|false The timestamp, or false when the date is not a string, cannot be read or is not after 1970.
+ */
+function date_to_timestamp( $date ) {
+	$timestamp = \is_string( $date ) ? \strtotime( $date ) : false;
+
+	// A date before 1970 is no post date, and one before year 0 is not a date WordPress accepts.
+	return 0 < $timestamp ? $timestamp : false;
 }
 
 /**
@@ -316,36 +349,51 @@ function get_id_hash( $id ) {
 /**
  * Get every spelling an ID can be stored in.
  *
- * On insert, core's `pre_post_guid` filters store `&` as `&amp;` in a `guid`. On every
- * `wp_update_post()`, core writes the stored `guid` back in its `esc_url()` form (`&#038;`, `&#039;`).
- * Meta values and rows written directly keep the raw ID. So a lookup by a stored ID matches all three.
- * They are the same for an ID without `&` or `'`.
+ * On insert, core's `pre_post_guid` filters store `&` as `&amp;` in a `guid`. An update keeps that
+ * spelling, see {@see Post_Types::keep_guid()}. Rows updated before that were rewritten by core:
+ * every `wp_update_post()` wrote the stored `guid` back in its `esc_url()` form (`&#038;`, `&#039;`).
+ * In wp-admin, core also ran `wp_kses_data()` on that form, which since WordPress 7.2 parses with
+ * the HTML API and wrote `&#38;` and `&#39;` instead. Meta values and rows written directly keep
+ * the raw ID. So a lookup by a stored ID matches all four. They are the same for an ID without `&` or `'`.
  *
  * @since 9.4.4
+ * @since 9.6.0 Adds the form an update in wp-admin writes since WordPress 7.2.
  *
  * @param string $id The ID.
  *
- * @return string[] The insert form, the update form and the raw ID.
+ * @return string[] The insert form, the update form, the raw ID and the form of an update in wp-admin.
  */
 function get_stored_id_forms( $id ) {
-	$id = (string) $id;
+	$id      = (string) $id;
+	$updated = \esc_url( $id );
 
 	return array(
 		// prepare() handles the SQL escaping.
 		\wp_unslash( \sanitize_post_field( 'guid', \esc_url_raw( $id ), 0, 'db' ) ),
-		\esc_url( $id ),
+		$updated,
 		$id,
+		// Spelled out rather than run through wp_kses_data(): rows written in wp-admin on
+		// WordPress 7.2 keep this spelling even if the site switches back to the legacy parser.
+		\strtr(
+			$updated,
+			array(
+				'&#038;' => '&#38;',
+				'&#039;' => '&#39;',
+			)
+		),
 	);
 }
 
 /**
  * Undo the escaping core applies to a post `guid`, to get the ID back.
  *
- * Reverses only the escapes core adds to a `guid` (`&#038;` and `&#039;` on update, `&amp;` on insert).
- * Decoding the full entity set would also rewrite a `&lt;` or `&quot;` that an ID contains as literal
- * text, which escaping never put there.
+ * Reverses only the escapes core adds to a `guid` (`&#038;` and `&#039;` on update, `&#38;` and
+ * `&#39;` on an update in wp-admin since WordPress 7.2, `&amp;` on insert). Decoding the full entity
+ * set would also rewrite a `&lt;` or `&quot;` that an ID contains as literal text, which escaping
+ * never put there.
  *
  * @since 9.4.4
+ * @since 9.6.0 Reverses the escapes of an update in wp-admin since WordPress 7.2.
  *
  * @param string $guid The stored `guid`.
  *
@@ -357,8 +405,10 @@ function unescape_guid( $guid ) {
 		(string) $guid,
 		array(
 			'&#038;' => '&',
+			'&#38;'  => '&',
 			'&amp;'  => '&',
 			'&#039;' => "'",
+			'&#39;'  => "'",
 		)
 	);
 }
@@ -574,6 +624,19 @@ function is_actor( $data ) {
 	$types = \apply_filters( 'activitypub_actor_types', Actor::TYPES );
 
 	return _is_type_of( $data, $types );
+}
+
+/**
+ * Check whether an actor's preferredUsername can be used as the local part of a handle.
+ *
+ * @since 9.5.0
+ *
+ * @param mixed $username The actor's preferredUsername.
+ * @return bool Whether the entire value matches the username pattern.
+ */
+function is_valid_preferred_username( $username ) {
+	// Percent escapes belong to acct: URIs. An actor supplies its username as plain text.
+	return \is_string( $username ) && ! \str_contains( $username, '%' ) && \preg_match( '/\A' . ACTIVITYPUB_USERNAME_LOCAL_PART_REGEXP . '\z/u', $username );
 }
 
 /**

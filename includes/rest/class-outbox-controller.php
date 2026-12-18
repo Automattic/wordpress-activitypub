@@ -662,8 +662,9 @@ class Outbox_Controller extends \WP_REST_Controller {
 
 		// Check activity actor if present.
 		if ( ! empty( $data['actor'] ) ) {
+			// An actor that cannot be read would be federated as it is, so it has to match too.
 			$actor_id = object_to_id( $data['actor'] );
-			if ( $actor_id && $actor_id !== $user_actor_id ) {
+			if ( $actor_id !== $user_actor_id ) {
 				return new \WP_Error(
 					'activitypub_actor_mismatch',
 					\__( 'Activity actor does not match authenticated user.', 'activitypub' ),
@@ -680,7 +681,7 @@ class Outbox_Controller extends \WP_REST_Controller {
 		$object = $data['object'] ?? $data;
 		if ( \is_array( $object ) && ! empty( $object['attributedTo'] ) ) {
 			$attributed_to = object_to_id( $object['attributedTo'] );
-			if ( $attributed_to && $attributed_to !== $user_actor_id ) {
+			if ( $attributed_to !== $user_actor_id ) {
 				return new \WP_Error(
 					'activitypub_attribution_mismatch',
 					\__( 'Object attributedTo does not match authenticated user.', 'activitypub' ),

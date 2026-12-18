@@ -132,6 +132,22 @@ class Test_Base_Object extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Posts carry FEP-2fa1 categories in `tag`: the FEP's context is named, and `Category` and
+	 * `broader` are defined inline too, as its context URL serves no JSON-LD yet.
+	 *
+	 * @see https://w3id.org/fep/2fa1
+	 */
+	public function test_json_ld_context_includes_categories() {
+		$context = Base_Object::JSON_LD_CONTEXT;
+
+		$this->assertContains( 'https://w3id.org/fep/2fa1', $context );
+
+		$inline = \end( $context );
+		$this->assertSame( 'skos:Concept', $inline['Category'] );
+		$this->assertSame( 'skos:broader', $inline['broader']['@id'] );
+	}
+
+	/**
 	 * Quote properties serialize with their FEP-044f / Mastodon wire names and context terms.
 	 *
 	 * @covers \Activitypub\Activity\Generic_Object::to_array

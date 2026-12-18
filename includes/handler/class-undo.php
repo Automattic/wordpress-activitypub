@@ -39,14 +39,12 @@ class Undo {
 		$success = false;
 
 		/*
-		 * Resolve the sender so Inbox::undo() can verify ownership. A genuinely absent actor
-		 * maps to null (no ownership check, for programmatic callers), but an actor that is
-		 * present yet unparseable must be rejected rather than skipping the check — passing
-		 * null there would re-open the undo-by-id attack.
+		 * Resolve the sender so Inbox::undo() can verify ownership. A received Undo needs a
+		 * readable actor, so Inbox::undo() always checks the owner.
 		 */
-		$actor = isset( $activity['actor'] ) ? object_to_id( $activity['actor'] ) : null;
+		$actor = object_to_id( $activity['actor'] ?? null );
 
-		if ( isset( $activity['actor'] ) && empty( $actor ) ) {
+		if ( empty( $actor ) ) {
 			$result = new \WP_Error(
 				'activitypub_undo_invalid_actor',
 				\__( 'The Undo activity has an invalid actor.', 'activitypub' ),
@@ -64,7 +62,6 @@ class Undo {
 				\is_wp_error( $result ) &&
 				'activitypub_inbox_item_not_found' === $result->get_error_code() &&
 				'Follow' === ( $activity['object']['type'] ?? '' ) &&
-				null !== $actor &&
 				object_to_id( $activity['object']['actor'] ?? '' ) === $actor
 			) {
 				$user_id = Actors::get_id_by_resource( object_to_id( $activity['object']['object'] ?? '' ) );

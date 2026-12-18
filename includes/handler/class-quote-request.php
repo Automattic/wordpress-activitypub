@@ -192,11 +192,8 @@ class Quote_Request {
 			return;
 		}
 
-		// Get the instrument URL (the quote post URL) from comment meta.
-		$instrument_url = \get_comment_meta( $comment_id, 'source_url', true );
-		if ( ! $instrument_url ) {
-			$instrument_url = \get_comment_meta( $comment_id, 'source_id', true );
-		}
+		// The instrument (the quote post) by its ID, under which the request and _activitypub_quoted_by store it.
+		$instrument_url = \get_comment_meta( $comment_id, 'source_id', true );
 
 		if ( ! $instrument_url ) {
 			return;

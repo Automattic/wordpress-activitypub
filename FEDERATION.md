@@ -38,7 +38,9 @@ The WordPress plugin largely follows ActivityPub's server-to-server specificatio
 
 ### Partially supported FEPs
 
+- [FEP-07d7: A Custom URL Scheme and Web-Based Protocol Handlers for Linking to ActivityPub Resources](https://codeberg.org/fediverse/fep/src/branch/main/fep/07d7/fep-07d7.md) (withdrawn; the site can be registered as handler of `web+activitypub:` links, an intent in the link is removed and not acted on, and the plugin does not add such links to its own pages)
 - [FEP-1b12: Group federation](https://codeberg.org/fediverse/fep/src/branch/main/fep/1b12/fep-1b12.md)
+- [FEP-2fa1: Federated Categories](https://codeberg.org/fediverse/fep/src/branch/main/fep/2fa1/fep-2fa1.md) (mapping to remote categories is not yet implemented)
 - [FEP-65ca: Common Client Configuration](https://codeberg.org/fediverse/fep/src/branch/main/fep/65ca/fep-65ca.md)
 - [FEP-7aa9: Featuring recommendations using a dedicated collection](https://codeberg.org/fediverse/fep/src/branch/main/fep/7aa9/fep-7aa9.md) (answers `FeatureRequest` with a `FeatureAuthorization`; the plugin does not publish featured collections of its own)
 - [FEP-ae0c: Fediverse Relay Protocols](https://codeberg.org/fediverse/fep/src/branch/main/fep/ae0c/fep-ae0c.md)
@@ -159,6 +161,10 @@ The context is included as `https://purl.archive.org/miscellany`.
 When a quoted author revokes a `QuoteAuthorization` by deleting the stamp, the plugin clears the stamp
 and sends an `Update` of the quote post, but does not forward the `Delete` to the post's audience.
 
+**[FEP-2fa1](https://codeberg.org/fediverse/fep/src/branch/main/fep/2fa1/fep-2fa1.md)**
+
+- `Object` - `Category` tags for WordPress categories, with `broader` for the parent category
+
 **[GoToSocial](https://gotosocial.org/ns)**
 
 - `gts:interactionPolicy` - Interaction policies for objects
@@ -201,7 +207,7 @@ The plugin provides real-time streaming of collection changes via [Server-Sent E
 
 - `eventStream` property advertised on outbox and inbox collections
 - `proxyEventStream` advertised in actor `endpoints`
-- `access_token` URL parameter accepted (required for browser `EventSource` API)
+- Access token read from the `Authorization` header only, not from the URL (the browser `EventSource` API cannot send one, so a browser client reads the stream with `fetch()`)
 - SSE event types: `Add`, `Update`, `Remove`, `Delete` mapped from ActivityPub activities
 - `Last-Event-ID` header honored on reconnect to replay missed events
 - Event payload contains the full ActivityStreams Activity object
@@ -243,7 +249,7 @@ All REST API endpoints use the `activitypub/1.0` namespace.
 - `/activitypub/1.0/application` - Application actor
 - `/activitypub/1.0/application/outbox` - Application actor outbox
 - `/activitypub/1.0/collections/moderators` - Moderators collection
-- `/activitypub/1.0/interactions` - Interaction intents (see FEP-3b86)
+- `/activitypub/1.0/interactions` - Interaction intents (see FEP-3b86), also the handler of `web+activitypub:` links (see FEP-07d7)
 - `/activitypub/1.0/seek` - Seek an item in any of the plugin's collections (see Seek Item)
 - `/activitypub/1.0/proxy` - Proxy endpoint for fetching remote objects
 - `/activitypub/1.0/proxy/stream` - Proxy for remote event streams
@@ -259,9 +265,15 @@ All REST API endpoints use the `activitypub/1.0` namespace.
 
 Endpoints that fetch a resource the caller names, or that create something, answer a limited number of requests per minute from the same caller: `/interactions`, `/actors/{user_id}/remote-follow`, `/proxy` and the OAuth endpoints. Their answers carry the [IETF RateLimit header fields](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-ratelimit-headers) (`RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`), a refusal adds `Retry-After`, and because those numbers describe one caller the answers are not stored by shared caches. A site can change an allowance with the `activitypub_rate_limit` filter.
 
+The event streams are limited by how many an account has open at once (10 by default, the `stream` bucket of the same filter), not by requests per minute. A stream beyond that is refused with `429` and the `rate-limit-exceeded` problem type; a new attempt succeeds once another stream of the account has ended. A callback for `activitypub_rate_limit` that does not check the bucket changes this limit too.
+
+Notification mails for new followers, direct messages and mentions share one allowance per recipient address and hour (30 by default), which the same filter changes for the `mail` bucket. The mails WordPress sends about replies and reactions from the Fediverse have their own allowance, the `comment_mail` bucket. When an allowance is used up, the recipient gets one notice that further mails will not be sent until the next hour. A callback for `activitypub_rate_limit` that does not check the bucket changes these limits too.
+
 **Content negotiation:**
 
 Posts and author pages serve ActivityPub JSON-LD when the request includes an appropriate `Accept` header (`application/activity+json` or `application/ld+json`).
+
+A document fetched from another server is only taken when it is served as `application/activity+json`, or as `application/ld+json` with the `https://www.w3.org/ns/activitystreams` profile.
 
 **Errors:**
 

@@ -7,6 +7,11 @@
 
 namespace Activitypub\Cache;
 
+use WpOrg\Requests\Exception as Requests_Exception;
+
+use function Activitypub\date_to_timestamp;
+use function Activitypub\image_exceeds_pixel_limit;
+
 /**
  * Abstract file cache class.
  *
@@ -25,6 +30,24 @@ abstract class File {
 	 * @var int
 	 */
 	const MAX_FILE_SIZE = 10485760; // 10 * 1024 * 1024
+
+	/**
+	 * Seconds all downloads of a request may take together.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @var int
+	 */
+	const DOWNLOAD_TIME_LIMIT = 3;
+
+	/**
+	 * Seconds a download needs at least, so a file is not given up for less.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @var int
+	 */
+	const MIN_DOWNLOAD_TIME = 1;
 
 	/**
 	 * Default allowed MIME types for cached files.
@@ -62,6 +85,13 @@ abstract class File {
 	 * @var \finfo|null
 	 */
 	private static $finfo = null;
+
+	/**
+	 * Seconds the downloads of this request have taken so far.
+	 *
+	 * @var float
+	 */
+	private static $download_time = 0.0;
 
 
 	/**
@@ -215,7 +245,7 @@ abstract class File {
 			 * Only a valid `updated` time that is newer than the cached file downloads it again.
 			 * A time in the future, or one that cannot be read, would make every render download.
 			 */
-			$remote_time = empty( $options['updated'] ) ? false : \strtotime( $options['updated'] );
+			$remote_time = date_to_timestamp( $options['updated'] ?? null );
 			if ( ! $remote_time || $remote_time > \time() ) {
 				return $cached_url;
 			}
@@ -237,13 +267,44 @@ abstract class File {
 			return false;
 		}
 
-		// Download and cache the file.
+		/*
+		 * All downloads of a request share one time limit, so a page with many files does not wait
+		 * for each of them. A file past the limit has not failed: it keeps its stale copy or its
+		 * remote URL for now, and a later request downloads it.
+		 */
+		$time_left = self::get_time_left();
+		if ( $time_left < self::MIN_DOWNLOAD_TIME ) {
+			return $cached_url;
+		}
+
+		/*
+		 * Download and cache the file. A download that ran out of the time left by others has not
+		 * failed either. One that had all but the minimum of the limit has had its try: earlier
+		 * downloads only took a moment from it.
+		 */
 		$local_url = static::cache( $url, $entity_id, $options );
-		if ( ! $local_url ) {
+		$cut_short = $time_left < self::DOWNLOAD_TIME_LIMIT - self::MIN_DOWNLOAD_TIME && self::get_time_left() < self::MIN_DOWNLOAD_TIME;
+		if ( ! $local_url && ! $cut_short ) {
 			\set_transient( $failed_key, 1, HOUR_IN_SECONDS );
 		}
 
 		return $local_url;
+	}
+
+	/**
+	 * Get the seconds the downloads of this request have left.
+	 *
+	 * Only a page view waits for its downloads. A cron run or a CLI command renders many pages in
+	 * one process, so each of its downloads gets the whole limit.
+	 *
+	 * @return float The seconds left.
+	 */
+	private static function get_time_left() {
+		if ( \wp_doing_cron() || ( \defined( 'WP_CLI' ) && WP_CLI ) ) {
+			return (float) self::DOWNLOAD_TIME_LIMIT;
+		}
+
+		return self::DOWNLOAD_TIME_LIMIT - self::$download_time;
 	}
 
 	/**
@@ -295,8 +356,8 @@ abstract class File {
 		 * the whole directory: when the delete lands between the two, the move has nowhere to put
 		 * the file and the download is lost for no reason.
 		 */
-		if ( ! static::get_filesystem()->move( $tmp_file, $file_path, true ) ) {
-			if ( ! \wp_mkdir_p( $paths['basedir'] ) || ! static::get_filesystem()->move( $tmp_file, $file_path, true ) ) {
+		if ( ! static::move_to_cache( $tmp_file, $file_path ) ) {
+			if ( ! \wp_mkdir_p( $paths['basedir'] ) || ! static::move_to_cache( $tmp_file, $file_path ) ) {
 				\wp_delete_file( $tmp_file );
 				return false;
 			}
@@ -342,6 +403,35 @@ abstract class File {
 		$paths = static::get_storage_paths( $entity_id );
 
 		return static::delete_directory( $paths['basedir'] );
+	}
+
+	/**
+	 * Move a file into the cache, with the permissions core gives an uploaded file.
+	 *
+	 * The file is made in the temporary directory, by the image editor (which copies the
+	 * permissions of that directory) or by wp_tempnam() (which follows the umask). On many hosts
+	 * that leaves it readable by its owner only, and a move keeps it that way, so the web server
+	 * would refuse to serve it. It gets the permissions of its new directory without the
+	 * executable bits instead, see _wp_handle_upload().
+	 *
+	 * @since 9.5.0
+	 *
+	 * @param string $source      The file to move.
+	 * @param string $destination The path in the cache.
+	 *
+	 * @return bool True on success, false if the file could not be moved.
+	 */
+	protected static function move_to_cache( $source, $destination ) {
+		if ( ! static::get_filesystem()->move( $source, $destination, true ) ) {
+			return false;
+		}
+
+		$stat = \stat( \dirname( $destination ) );
+		if ( $stat ) {
+			static::get_filesystem()->chmod( $destination, $stat['mode'] & 0000666 );
+		}
+
+		return true;
 	}
 
 	/**
@@ -670,6 +760,12 @@ abstract class File {
 			return new \WP_Error( 'invalid_url', \__( 'URL is not allowed.', 'activitypub' ) );
 		}
 
+		// A download gets the time left of the request's limit, never less than its minimum.
+		$timeout = self::get_time_left();
+		if ( $timeout < self::MIN_DOWNLOAD_TIME ) {
+			return new \WP_Error( 'download_time_limit', \__( 'The time for downloads in this request is used up.', 'activitypub' ) );
+		}
+
 		if ( ! \function_exists( 'wp_tempnam' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/file.php';
 		}
@@ -680,15 +776,31 @@ abstract class File {
 			return new \WP_Error( 'http_no_file', \__( 'Could not create a temporary file.', 'activitypub' ) );
 		}
 
+		/*
+		 * The transport follows a redirect with a new request and the same timeout, so each one
+		 * only gets the time that is left of the download.
+		 */
+		$start    = \microtime( true );
+		$redirect = static function ( $location, $headers, $data, &$options ) use ( $start, $timeout ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- Options is the fourth Requests argument.
+			$options['timeout'] = $timeout - ( \microtime( true ) - $start );
+			if ( $options['timeout'] <= 0 ) {
+				throw new Requests_Exception( 'The download took too long.', 'timeout' );
+			}
+		};
+		\add_action( 'requests-requests.before_redirect', $redirect, 10, 4 );
+
 		$response = \wp_safe_remote_get(
 			$url,
 			array(
-				'timeout'             => 15,
+				'timeout'             => $timeout,
 				'stream'              => true,
 				'filename'            => $tmp_file,
 				'limit_response_size' => static::MAX_FILE_SIZE + 1,
 			)
 		);
+
+		\remove_action( 'requests-requests.before_redirect', $redirect );
+		self::$download_time += \microtime( true ) - $start;
 
 		if ( \is_wp_error( $response ) ) {
 			\wp_delete_file( $tmp_file );
@@ -830,12 +942,16 @@ abstract class File {
 	 * @param string $file_path     Path to the image file.
 	 * @param int    $max_dimension Maximum width/height in pixels.
 	 *
-	 * @return string|false The path of the file the editor wrote, false if it could not read or write it.
+	 * @return string|false The path of the file the editor wrote, false if the image is too large or the editor could not read or write it.
 	 */
 	protected static function optimize_image( $file_path, $max_dimension ) {
 		// Check if it's an image.
 		$mime_type = static::get_file_mime_type( $file_path );
 		if ( ! $mime_type || ! \str_starts_with( $mime_type, 'image/' ) ) {
+			return false;
+		}
+
+		if ( image_exceeds_pixel_limit( $file_path ) ) {
 			return false;
 		}
 
