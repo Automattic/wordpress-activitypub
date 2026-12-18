@@ -13,6 +13,7 @@ use Activitypub\Collection\Remote_Actors;
 use Activitypub\Throttle;
 
 use function Activitypub\follow;
+use function Activitypub\object_to_uri;
 use function Activitypub\unfollow;
 
 /**
@@ -23,6 +24,15 @@ use function Activitypub\unfollow;
  * @since unreleased
  */
 class Following extends Base {
+
+	/**
+	 * How many accounts a caller follows per minute, unless the `activitypub_rate_limit` filter says otherwise.
+	 *
+	 * @since unreleased
+	 *
+	 * @var int
+	 */
+	const FOLLOWS_PER_MINUTE = 30;
 
 	/**
 	 * The abilities of this class.
@@ -90,7 +100,9 @@ class Following extends Base {
 										'format' => 'uri',
 									),
 									'icon'              => array(
-										'type' => 'object',
+										'type'        => 'string',
+										'format'      => 'uri',
+										'description' => \__( 'The address of the profile picture.', 'activitypub' ),
 									),
 									'status'            => array(
 										'type'        => 'string',
@@ -116,7 +128,7 @@ class Following extends Base {
 			),
 			'activitypub/follow'        => array(
 				'label'            => \__( 'Follow', 'activitypub' ),
-				'description'      => \__( 'Follows a Fediverse account as this site or the current author. The follow stays pending until the other server accepts it. Only works when the Following feature is turned on, and at most 30 times a minute.', 'activitypub' ),
+				'description'      => \__( 'Follows a Fediverse account as this site or the current author. The follow stays pending until the other server accepts it. Only works when the Following feature is turned on. The number of follows per minute is limited.', 'activitypub' ),
 				'category'         => 'activitypub-social',
 				'execute_callback' => static function ( $input = array() ) {
 					return self::follow( (array) $input );
@@ -208,6 +220,60 @@ class Following extends Base {
 	}
 
 	/**
+	 * The properties of a remote account that an ability hands out.
+	 *
+	 * Another server wrote the document of the account and decides the types in it, and the
+	 * output of an ability is refused as a whole when one value does not fit its schema. So
+	 * only texts and addresses get through, and the name is the cleaned one the site stores.
+	 *
+	 * @since unreleased
+	 *
+	 * @param \WP_Post $post The post of the remote account.
+	 *
+	 * @return array The properties, or an empty array if the account can not be read.
+	 */
+	private static function get_account( $post ) {
+		$actor = Remote_Actors::get_actor( $post );
+		if ( \is_wp_error( $actor ) ) {
+			return array();
+		}
+
+		$texts = array(
+			'id'                => $actor->get_id(),
+			'type'              => $actor->get_type(),
+			'name'              => \mb_substr( $post->post_title, 0, 100 ),
+			'preferredUsername' => $actor->get_preferred_username(),
+		);
+
+		$addresses = array(
+			'followers' => $actor->get_followers(),
+			'following' => $actor->get_following(),
+			'icon'      => object_to_uri( $actor->get_icon() ),
+		);
+
+		$account = array();
+		foreach ( $texts as $key => $value ) {
+			if ( \is_string( $value ) && '' !== $value ) {
+				$account[ $key ] = $value;
+			}
+		}
+
+		foreach ( $addresses as $key => $value ) {
+			if ( ! \is_string( $value ) ) {
+				continue;
+			}
+
+			// The scheme is compared in lower case, so `HTTPS://` is an address too.
+			$scheme = \strtolower( (string) \wp_parse_url( $value, PHP_URL_SCHEME ) );
+			if ( \in_array( $scheme, array( 'http', 'https' ), true ) ) {
+				$account[ $key ] = \sanitize_url( $value, array( 'http', 'https' ) );
+			}
+		}
+
+		return $account;
+	}
+
+	/**
 	 * Decide who follows or unfollows.
 	 *
 	 * @since unreleased
@@ -250,24 +316,13 @@ class Following extends Base {
 
 		$following = array();
 		foreach ( $data['following'] as $post ) {
-			$actor = Remote_Actors::get_actor( $post );
-			if ( \is_wp_error( $actor ) ) {
+			$account = self::get_account( $post );
+			if ( ! $account ) {
 				continue;
 			}
 
-			// An account does not have every property, and the output schema takes no empty ones.
-			$following[] = \array_filter(
-				array(
-					'id'                => $actor->get_id(),
-					'type'              => $actor->get_type(),
-					'name'              => $actor->get_name(),
-					'preferredUsername' => $actor->get_preferred_username(),
-					'followers'         => $actor->get_followers(),
-					'following'         => $actor->get_following(),
-					'icon'              => $actor->get_icon(),
-					'status'            => Following_Collection::check_status( $user_id, $post->ID ),
-				)
-			);
+			$account['status'] = Following_Collection::check_status( $user_id, $post->ID );
+			$following[]       = $account;
 		}
 
 		return array(
@@ -292,12 +347,21 @@ class Following extends Base {
 		}
 
 		// Counted per caller and before the lookup, so the limit also holds for the requests to other servers.
-		$allowance = Throttle::count( 'follow', \sprintf( 'user-%d', \get_current_user_id() ), 30 );
+		$allowance = Throttle::count( 'follow', \sprintf( 'user-%d', \get_current_user_id() ), self::FOLLOWS_PER_MINUTE );
 		if ( ! $allowance['allowed'] ) {
+			$retry_after = \max( 1, $allowance['reset'] - \time() );
+
 			return new \WP_Error(
 				'activitypub_rate_limited',
-				\__( 'Too many requests. Please try again later.', 'activitypub' ),
-				array( 'status' => 429 )
+				\sprintf(
+					/* translators: %d: Number of seconds */
+					\_n( 'Too many follows. Try again in %d second.', 'Too many follows. Try again in %d seconds.', $retry_after, 'activitypub' ),
+					$retry_after
+				),
+				array(
+					'status'      => 429,
+					'retry_after' => $retry_after,
+				)
 			);
 		}
 
@@ -317,15 +381,9 @@ class Following extends Base {
 			'status'         => Following_Collection::check_status( $user_id, $post->ID ),
 		);
 
-		$actor = Remote_Actors::get_actor( $post );
-		if ( ! \is_wp_error( $actor ) ) {
-			// An account does not have to have a name, and the output schema takes no empty one.
-			$output['actor'] = \array_filter(
-				array(
-					'id'   => $actor->get_id(),
-					'name' => $actor->get_name(),
-				)
-			);
+		$account = self::get_account( $post );
+		if ( $account ) {
+			$output['actor'] = \array_intersect_key( $account, \array_flip( array( 'id', 'name' ) ) );
 		}
 
 		return $output;

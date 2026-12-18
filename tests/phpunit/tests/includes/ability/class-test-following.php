@@ -223,6 +223,53 @@ class Test_Following extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * An account whose document has other types than expected is still followed and listed.
+	 *
+	 * @covers ::get_abilities
+	 */
+	public function test_an_account_with_unexpected_types() {
+		$remote_actor = function () {
+			return \array_merge(
+				$this->remote_actor(),
+				array(
+					'name'      => array( 'en' => '<b>Alice</b>' ),
+					'icon'      => 'HTTPS://remote.example/alice.png',
+					'followers' => array( 'https://remote.example/users/alice/followers' ),
+					'following' => 'not an address',
+				)
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $remote_actor );
+
+		$result = $this->run_ability( 'activitypub/follow', array( 'actor' => 'https://remote.example/users/alice' ) );
+		$list   = $this->run_ability( 'activitypub/get-following' );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $remote_actor );
+
+		$this->assertNotWPError( $result );
+		$this->assertSame(
+			array(
+				'id'   => 'https://remote.example/users/alice',
+				'name' => 'alice',
+			),
+			$result['actor']
+		);
+
+		$this->assertNotWPError( $list );
+		$this->assertSame(
+			array(
+				'id'                => 'https://remote.example/users/alice',
+				'type'              => 'Person',
+				'name'              => 'alice',
+				'preferredUsername' => 'alice',
+				'icon'              => 'https://remote.example/alice.png',
+				'status'            => 'pending',
+			),
+			$list['following'][0]
+		);
+	}
+
+	/**
 	 * A caller follows a limited number of accounts per minute.
 	 *
 	 * @covers ::get_abilities
@@ -244,6 +291,8 @@ class Test_Following extends \WP_UnitTestCase {
 
 		$this->assertWPError( $result );
 		$this->assertSame( 'activitypub_rate_limited', $result->get_error_code() );
+		$this->assertGreaterThan( 0, $result->get_error_data()['retry_after'] );
+		$this->assertLessThanOrEqual( MINUTE_IN_SECONDS, $result->get_error_data()['retry_after'] );
 	}
 
 	/**

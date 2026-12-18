@@ -70,7 +70,7 @@ Lists the accounts a local actor follows, including follows the other server has
 | `page` | integer | no | `1` | The page of the list. |
 | `per_page` | integer | no | `20` | Accounts per page, at most `100`. |
 
-**Returns:** `{ "following": Actor[], "total": integer }`. Each account has `id`, `type` and `status` (`accepted` or `pending`), and `name`, `preferredUsername`, `followers`, `following` and `icon` when the account has them. `total` counts pending follows too.
+**Returns:** `{ "following": Actor[], "total": integer }`. Each account has `id` and `status` (`accepted` or `pending`), and `type`, `name`, `preferredUsername`, `followers`, `following` and `icon` (the address of the picture) when the account has them as a text or an address. Another server wrote the document of an account, so a value of another type is left out, and `name` is the cleaned name the site stores, at most 100 characters. `total` counts pending follows too.
 
 ### `activitypub/follow`
 
@@ -83,7 +83,7 @@ Follows a remote account. *Not readonly · not idempotent.* Needs the Following 
 
 **Returns:** `{ "outbox_item_id": integer, "status": "pending", "actor": { "id": uri, "name": string } }`. `actor` is the account that is followed now. The follow stays pending until the other server accepts it. For an account that is already followed, it returns the existing outbox item and the current status, which can be `accepted`.
 
-**Errors:** `403 activitypub_following_disabled`, `429 activitypub_rate_limited` (a caller follows at most 30 accounts a minute; the `activitypub_rate_limit` filter changes it for the `follow` bucket), `400 activitypub_invalid_actor_identifier` (not an address or a handle), or the error of the lookup of the account.
+**Errors:** `403 activitypub_following_disabled`, `429 activitypub_rate_limited` (a caller follows at most 30 accounts a minute by default; the `activitypub_rate_limit` filter changes it for the `follow` bucket, and `retry_after` in the error data says in how many seconds to try again), `400 activitypub_invalid_actor_identifier` (not an address or a handle), or the error of the lookup of the account.
 
 ### `activitypub/unfollow`
 
