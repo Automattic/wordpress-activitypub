@@ -19,10 +19,8 @@ wordpress-activitypub/
 │   ├── functions.php           # Global functions
 │   │
 │   ├── ability/                # WordPress Abilities API registrations
-│   │   ├── class-actor.php
-│   │   ├── class-followers.php
-│   │   ├── class-following.php
-│   │   └── class-webfinger.php
+│   │   ├── class-base.php
+│   │   └── class-following.php
 │   │
 │   ├── activity/               # Activity type implementations
 │   │   ├── class-accept.php

@@ -82,7 +82,7 @@ add_action( 'admin_enqueue_scripts', function( $hook ) {
 
 ## Abilities API
 
-The plugin registers its operations as WordPress Abilities (WP 6.9+), giving other plugins a stable, discoverable way to interact with ActivityPub without depending on internal classes.
+The plugin registers some of its features as WordPress Abilities (WP 6.9+), so agents and other plugins can find and run them by name.
 
 See [Abilities API](./abilities-api.md) for the available abilities, their input and output schemas, and usage examples.
 

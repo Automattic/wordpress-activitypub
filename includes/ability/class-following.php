@@ -8,9 +8,9 @@
 
 namespace Activitypub\Ability;
 
-use Activitypub\Collection\Actors;
 use Activitypub\Collection\Following as Following_Collection;
 use Activitypub\Collection\Remote_Actors;
+use Activitypub\Throttle;
 
 use function Activitypub\follow;
 use function Activitypub\unfollow;
@@ -18,165 +18,140 @@ use function Activitypub\unfollow;
 /**
  * Following ability class.
  *
- * Provides abilities for managing the following list of a local actor.
+ * The accounts a local actor follows: list them, follow one, unfollow one.
  *
  * @since unreleased
  */
-class Following {
+class Following extends Base {
 
 	/**
-	 * Register Following abilities.
+	 * The abilities of this class.
 	 *
 	 * @since unreleased
-	 */
-	public static function register() {
-		self::register_get_following();
-		self::register_follow();
-		self::register_unfollow();
-	}
-
-	/**
-	 * Register the get-following ability.
 	 *
-	 * @since unreleased
+	 * @return array The arguments for `wp_register_ability()`, keyed by the name of the ability.
 	 */
-	private static function register_get_following() {
-		\wp_register_ability(
-			'activitypub/get-following',
-			array(
-				'label'               => \__( 'Get Following', 'activitypub' ),
-				'description'         => \__( 'List accounts being followed by a local actor. Another actor\'s list needs the `manage_options` capability.', 'activitypub' ),
-				'category'            => 'activitypub-social',
-				'execute_callback'    => array( self::class, 'get_following' ),
-				'permission_callback' => array( self::class, 'permission_callback' ),
-				'input_schema'        => array(
+	protected static function get_abilities() {
+		return array(
+			'activitypub/get-following' => array(
+				'label'            => \__( 'Get Following', 'activitypub' ),
+				'description'      => \__( 'Lists the Fediverse accounts that this site or the current author follows, and how many there are. Includes follows the other server has not accepted yet.', 'activitypub' ),
+				'category'         => 'activitypub-social',
+				'execute_callback' => static function ( $input = array() ) {
+					return self::get_following( (array) $input );
+				},
+				'input_schema'     => array(
 					'type'                 => 'object',
 					'properties'           => array(
-						'user_id'  => array(
-							'type'        => 'integer',
-							'description' => \__( 'The local actor user ID. `0` is the Blog actor.', 'activitypub' ),
-						),
+						'user_id'  => self::user_id_schema(),
 						'page'     => array(
 							'type'        => 'integer',
-							'description' => \__( 'Page number for pagination.', 'activitypub' ),
+							'description' => \__( 'The page of the list. Starts at 1.', 'activitypub' ),
 							'minimum'     => 1,
 						),
 						'per_page' => array(
 							'type'        => 'integer',
-							'description' => \__( 'Number of results per page.', 'activitypub' ),
+							'description' => \__( 'How many accounts a page holds. 20 when left out.', 'activitypub' ),
 							'minimum'     => 1,
 							'maximum'     => 100,
 						),
 					),
-					'required'             => array( 'user_id' ),
+					'default'              => array(),
 					'additionalProperties' => false,
 				),
-				'output_schema'       => array(
+				'output_schema'    => array(
 					'type'       => 'object',
 					'properties' => array(
 						'following' => array(
 							'type'  => 'array',
-							'items' => Actor::item_schema(),
+							'items' => array(
+								'type'       => 'object',
+								'properties' => array(
+									'id'                => array(
+										'type'        => 'string',
+										'format'      => 'uri',
+										'description' => \__( 'The address of the account. Use it to unfollow.', 'activitypub' ),
+									),
+									'type'              => array(
+										'type' => 'string',
+									),
+									'name'              => array(
+										'type' => 'string',
+									),
+									'preferredUsername' => array(
+										'type' => 'string',
+									),
+									'followers'         => array(
+										'type'   => 'string',
+										'format' => 'uri',
+									),
+									'following'         => array(
+										'type'   => 'string',
+										'format' => 'uri',
+									),
+									'icon'              => array(
+										'type' => 'object',
+									),
+									'status'            => array(
+										'type'        => 'string',
+										'enum'        => array( Following_Collection::ACCEPTED, Following_Collection::PENDING ),
+										'description' => \__( '`pending` until the other server accepts the follow.', 'activitypub' ),
+									),
+								),
+							),
 						),
 						'total'     => array(
-							'type' => 'integer',
+							'type'        => 'integer',
+							'description' => \__( 'How many accounts are followed in total, over all pages, pending ones included.', 'activitypub' ),
 						),
 					),
 				),
-				'meta'                => array(
-					'annotations'  => array(
+				'meta'             => array(
+					'annotations' => array(
 						'readonly'    => true,
 						'destructive' => false,
 						'idempotent'  => true,
 					),
-					'show_in_rest' => true,
 				),
-			)
-		);
-	}
-
-	/**
-	 * Register the follow ability.
-	 *
-	 * @since unreleased
-	 */
-	private static function register_follow() {
-		\wp_register_ability(
-			'activitypub/follow',
-			array(
-				'label'               => \__( 'Follow', 'activitypub' ),
-				'description'         => \__( 'Follow a remote actor. Needs the Following feature enabled, and `manage_options` to act as another actor.', 'activitypub' ),
-				'category'            => 'activitypub-social',
-				'execute_callback'    => array( self::class, 'follow' ),
-				'permission_callback' => array( self::class, 'permission_callback' ),
-				'input_schema'        => array(
-					'type'                 => 'object',
-					'properties'           => array(
-						'actor'   => array(
-							'type'        => 'string',
-							'description' => \__( 'Actor URL or WebFinger handle to follow.', 'activitypub' ),
-						),
-						'user_id' => array(
-							'type'        => 'integer',
-							'description' => \__( 'The local actor user ID. `0` is the Blog actor. Defaults to the current user.', 'activitypub' ),
-						),
-					),
-					'required'             => array( 'actor' ),
-					'additionalProperties' => false,
-				),
-				'output_schema'       => array(
+			),
+			'activitypub/follow'        => array(
+				'label'            => \__( 'Follow', 'activitypub' ),
+				'description'      => \__( 'Follows a Fediverse account as this site or the current author. The follow stays pending until the other server accepts it. Only works when the Following feature is turned on, and at most 30 times a minute.', 'activitypub' ),
+				'category'         => 'activitypub-social',
+				'execute_callback' => static function ( $input = array() ) {
+					return self::follow( (array) $input );
+				},
+				'input_schema'     => self::remote_actor_input_schema( \__( 'The account to follow: its address, or its handle like `user@example.com`.', 'activitypub' ) ),
+				'output_schema'    => array(
 					'type'       => 'object',
 					'properties' => array(
 						'outbox_item_id' => array(
 							'type' => 'integer',
 						),
 						'status'         => array(
-							'type' => 'string',
+							'type'        => 'string',
+							'enum'        => array( Following_Collection::ACCEPTED, Following_Collection::PENDING ),
+							'description' => \__( '`pending` until the other server accepts the follow, `accepted` when the account was already followed.', 'activitypub' ),
 						),
 					),
 				),
-				'meta'                => array(
-					'annotations'  => array(
+				'meta'             => array(
+					'annotations' => array(
 						'readonly'    => false,
 						'destructive' => false,
 						'idempotent'  => false,
 					),
-					'show_in_rest' => true,
 				),
-			)
-		);
-	}
-
-	/**
-	 * Register the unfollow ability.
-	 *
-	 * @since unreleased
-	 */
-	private static function register_unfollow() {
-		\wp_register_ability(
-			'activitypub/unfollow',
-			array(
-				'label'               => \__( 'Unfollow', 'activitypub' ),
-				'description'         => \__( 'Unfollow a remote actor. Needs the Following feature enabled, and `manage_options` to act as another actor.', 'activitypub' ),
-				'category'            => 'activitypub-social',
-				'execute_callback'    => array( self::class, 'unfollow' ),
-				'permission_callback' => array( self::class, 'permission_callback' ),
-				'input_schema'        => array(
-					'type'                 => 'object',
-					'properties'           => array(
-						'actor'   => array(
-							'type'        => 'string',
-							'description' => \__( 'Actor URL or WebFinger handle to unfollow.', 'activitypub' ),
-						),
-						'user_id' => array(
-							'type'        => 'integer',
-							'description' => \__( 'The local actor user ID. `0` is the Blog actor. Defaults to the current user.', 'activitypub' ),
-						),
-					),
-					'required'             => array( 'actor' ),
-					'additionalProperties' => false,
-				),
-				'output_schema'       => array(
+			),
+			'activitypub/unfollow'      => array(
+				'label'            => \__( 'Unfollow', 'activitypub' ),
+				'description'      => \__( 'Stops following a Fediverse account as this site or the current author. Fails when the account is not followed. Only works when the Following feature is turned on.', 'activitypub' ),
+				'category'         => 'activitypub-social',
+				'execute_callback' => static function ( $input = array() ) {
+					return self::unfollow( (array) $input );
+				},
+				'input_schema'     => self::remote_actor_input_schema( \__( 'The account to unfollow: its address, or its handle like `user@example.com`.', 'activitypub' ) ),
+				'output_schema'    => array(
 					'type'       => 'object',
 					'properties' => array(
 						'success' => array(
@@ -184,70 +159,102 @@ class Following {
 						),
 					),
 				),
-				'meta'                => array(
-					'annotations'  => array(
+				'meta'             => array(
+					'annotations' => array(
 						'readonly'    => false,
 						'destructive' => false,
 						'idempotent'  => false,
 					),
-					'show_in_rest' => true,
 				),
-			)
+			),
 		);
 	}
 
 	/**
-	 * Permission callback.
+	 * The input schema of an ability that acts on one remote account.
 	 *
 	 * @since unreleased
 	 *
-	 * @return bool
+	 * @param string $description What the account is used for.
+	 *
+	 * @return array The JSON schema.
 	 */
-	public static function permission_callback() {
-		return \current_user_can( 'activitypub' );
+	private static function remote_actor_input_schema( $description ) {
+		return array(
+			'type'                 => 'object',
+			'properties'           => array(
+				'actor'   => array(
+					'type'        => 'string',
+					'description' => $description,
+				),
+				'user_id' => self::user_id_schema(),
+			),
+			'required'             => array( 'actor' ),
+			'additionalProperties' => false,
+		);
 	}
 
 	/**
-	 * Get following for a local actor.
+	 * Decide who follows or unfollows.
 	 *
 	 * @since unreleased
 	 *
-	 * @param array $input Input parameters.
-	 * @return array|\WP_Error
+	 * @param array $input The input of the ability.
+	 *
+	 * @return int|\WP_Error The user ID of the local actor, or an error.
 	 */
-	public static function get_following( $input ) {
-		$user_id = (int) $input['user_id'];
-
-		if ( \get_current_user_id() !== $user_id && ! \current_user_can( 'manage_options' ) ) {
+	private static function get_follower_id( $input ) {
+		if ( '1' !== \get_option( 'activitypub_following_ui', '0' ) ) {
 			return new \WP_Error(
-				'activitypub_forbidden',
-				\__( 'You are not allowed to view another user\'s following list.', 'activitypub' ),
+				'activitypub_following_disabled',
+				\__( 'Following feature is disabled.', 'activitypub' ),
 				array( 'status' => 403 )
 			);
 		}
 
-		/*
-		 * The actor lookup, not `absint()`, decides whether the ID is usable: `0` is the Blog actor
-		 * and `-1` the Application actor, and `absint()` would read the latter as user 1. It runs
-		 * after the permission check, so the error cannot be used to enumerate enabled actors.
-		 */
-		if ( \is_wp_error( Actors::get_by_id( $user_id ) ) ) {
-			return new \WP_Error( 'activitypub_invalid_user_id', \__( 'Invalid user ID.', 'activitypub' ), array( 'status' => 400 ) );
+		return self::get_actor_id( $input );
+	}
+
+	/**
+	 * List the accounts a local actor follows.
+	 *
+	 * @since unreleased
+	 *
+	 * @param array $input The input of the ability.
+	 *
+	 * @return array|\WP_Error The accounts and their total number, or an error.
+	 */
+	private static function get_following( $input ) {
+		$user_id = self::get_actor_id( $input );
+		if ( \is_wp_error( $user_id ) ) {
+			return $user_id;
 		}
 
 		$per_page = isset( $input['per_page'] ) ? \min( \absint( $input['per_page'] ), 100 ) : 20;
 		$page     = isset( $input['page'] ) ? \max( 1, \absint( $input['page'] ) ) : 1;
 
-		$data = Following_Collection::query( $user_id, $per_page, $page );
+		$data = Following_Collection::query_all( $user_id, $per_page, $page );
 
 		$following = array();
 		foreach ( $data['following'] as $post ) {
-			// verify-ignore: readonly -- `get_actor()` records a parse error on the actor it read, nothing else.
 			$actor = Remote_Actors::get_actor( $post );
 			if ( \is_wp_error( $actor ) ) {
 				continue;
 			}
-			$following[] = Actor::to_array( $actor );
+
+			// An account does not have every property, and the output schema takes no empty ones.
+			$following[] = \array_filter(
+				array(
+					'id'                => $actor->get_id(),
+					'type'              => $actor->get_type(),
+					'name'              => $actor->get_name(),
+					'preferredUsername' => $actor->get_preferred_username(),
+					'followers'         => $actor->get_followers(),
+					'following'         => $actor->get_following(),
+					'icon'              => $actor->get_icon(),
+					'status'            => Following_Collection::check_status( $user_id, $post->ID ),
+				)
+			);
 		}
 
 		return array(
@@ -257,93 +264,86 @@ class Following {
 	}
 
 	/**
-	 * Follow a remote actor.
+	 * Follow a remote account.
 	 *
 	 * @since unreleased
 	 *
-	 * @param array $input Input parameters.
-	 * @return array|\WP_Error
+	 * @param array $input The input of the ability.
+	 *
+	 * @return array|\WP_Error The outbox item of the Follow, or an error.
 	 */
-	public static function follow( $input ) {
-		if ( '1' !== \get_option( 'activitypub_following_ui', '0' ) ) {
+	private static function follow( $input ) {
+		$user_id = self::get_follower_id( $input );
+		if ( \is_wp_error( $user_id ) ) {
+			return $user_id;
+		}
+
+		// Counted per caller and before the lookup, so the limit also holds for the requests to other servers.
+		$allowance = Throttle::count( 'follow', \sprintf( 'user-%d', \get_current_user_id() ), 30 );
+		if ( ! $allowance['allowed'] ) {
 			return new \WP_Error(
-				'activitypub_following_disabled',
-				\__( 'Following feature is disabled.', 'activitypub' ),
-				array( 'status' => 403 )
+				'activitypub_rate_limited',
+				\__( 'Too many requests. Please try again later.', 'activitypub' ),
+				array( 'status' => 429 )
 			);
 		}
 
-		$actor   = \sanitize_text_field( $input['actor'] );
-		$user_id = isset( $input['user_id'] ) ? (int) $input['user_id'] : \get_current_user_id();
-
-		if ( \get_current_user_id() !== $user_id && ! \current_user_can( 'manage_options' ) ) {
-			return new \WP_Error(
-				'activitypub_forbidden',
-				\__( 'You are not allowed to act on behalf of another user.', 'activitypub' ),
-				array( 'status' => 403 )
-			);
+		// Takes an address or a handle only, never the ID of a stored account.
+		$post = Remote_Actors::fetch_by_various( \sanitize_text_field( $input['actor'] ?? '' ) );
+		if ( \is_wp_error( $post ) ) {
+			return $post;
 		}
 
-		/*
-		 * The actor lookup, not `absint()`, decides whether the ID is usable: `0` is the Blog actor
-		 * and `-1` the Application actor, and `absint()` would read the latter as user 1. It runs
-		 * after the permission check, so the error cannot be used to enumerate enabled actors.
-		 */
-		if ( \is_wp_error( Actors::get_by_id( $user_id ) ) ) {
-			return new \WP_Error( 'activitypub_invalid_user_id', \__( 'Invalid user ID.', 'activitypub' ), array( 'status' => 400 ) );
-		}
-
-		$result = follow( $actor, $user_id );
-
+		$result = follow( $post->ID, $user_id );
 		if ( \is_wp_error( $result ) ) {
 			return $result;
 		}
 
 		return array(
 			'outbox_item_id' => $result,
-			'status'         => 'pending',
+			'status'         => Following_Collection::check_status( $user_id, $post->ID ),
 		);
 	}
 
 	/**
-	 * Unfollow a remote actor.
+	 * Unfollow a remote account.
 	 *
 	 * @since unreleased
 	 *
-	 * @param array $input Input parameters.
-	 * @return array|\WP_Error
+	 * @param array $input The input of the ability.
+	 *
+	 * @return array|\WP_Error Whether it worked, or an error.
 	 */
-	public static function unfollow( $input ) {
-		if ( '1' !== \get_option( 'activitypub_following_ui', '0' ) ) {
-			return new \WP_Error(
-				'activitypub_following_disabled',
-				\__( 'Following feature is disabled.', 'activitypub' ),
-				array( 'status' => 403 )
-			);
+	private static function unfollow( $input ) {
+		$user_id = self::get_follower_id( $input );
+		if ( \is_wp_error( $user_id ) ) {
+			return $user_id;
 		}
 
-		$actor   = \sanitize_text_field( $input['actor'] );
-		$user_id = isset( $input['user_id'] ) ? (int) $input['user_id'] : \get_current_user_id();
-
-		if ( \get_current_user_id() !== $user_id && ! \current_user_can( 'manage_options' ) ) {
-			return new \WP_Error(
-				'activitypub_forbidden',
-				\__( 'You are not allowed to act on behalf of another user.', 'activitypub' ),
-				array( 'status' => 403 )
-			);
-		}
+		$actor = \sanitize_text_field( $input['actor'] ?? '' );
 
 		/*
-		 * The actor lookup, not `absint()`, decides whether the ID is usable: `0` is the Blog actor
-		 * and `-1` the Application actor, and `absint()` would read the latter as user 1. It runs
-		 * after the permission check, so the error cannot be used to enumerate enabled actors.
+		 * An address is only looked up among the accounts the site knows: an unknown account is
+		 * not followed. A handle is resolved, because not every stored account has its handle.
 		 */
-		if ( \is_wp_error( Actors::get_by_id( $user_id ) ) ) {
-			return new \WP_Error( 'activitypub_invalid_user_id', \__( 'Invalid user ID.', 'activitypub' ), array( 'status' => 400 ) );
+		if ( \filter_var( $actor, FILTER_VALIDATE_URL ) ) {
+			$post = Remote_Actors::get_by_uri( $actor );
+		} else {
+			$post = Remote_Actors::fetch_by_various( $actor );
+			if ( \is_wp_error( $post ) ) {
+				return $post;
+			}
 		}
 
-		$result = unfollow( $actor, $user_id );
+		if ( \is_wp_error( $post ) || ! Following_Collection::check_status( $user_id, $post->ID ) ) {
+			return new \WP_Error(
+				'activitypub_not_following',
+				\__( 'This account is not followed.', 'activitypub' ),
+				array( 'status' => 404 )
+			);
+		}
 
+		$result = unfollow( $post->ID, $user_id );
 		if ( \is_wp_error( $result ) ) {
 			return $result;
 		}

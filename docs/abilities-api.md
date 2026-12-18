@@ -1,193 +1,113 @@
 # ActivityPub Abilities API
 
-The ActivityPub plugin exposes its functionality through the [WordPress Abilities API](https://make.wordpress.org/core/) (WordPress 6.9+). Abilities are discoverable, schema-validated, permissioned operations that other plugins, automation tools, WP-CLI, and the REST API can call by name — without depending on the plugin's internal classes.
+The ActivityPub plugin registers some of its features with the [WordPress Abilities API](https://make.wordpress.org/core/) (WordPress 6.9+). An ability is a named operation with a description, a schema for its input and output, and a permission check. Agents, other plugins and the REST API can find and run it by name.
 
 ## Contents
 
-- [Why use abilities](#why-use-abilities)
 - [Quick start](#quick-start)
-- [Authorization](#authorization)
-- [Categories](#categories)
+- [Who an ability acts as](#who-an-ability-acts-as)
 - [Ability reference](#ability-reference)
-  - [Discovery](#discovery)
-  - [Social](#social)
 - [REST API access](#rest-api-access)
 - [Architecture](#architecture)
-- [Extending the API](#extending-the-api)
-- [Roadmap](#roadmap)
-
-## Why use abilities
-
-- **Stable contract.** Call `activitypub/get-followers` by name; the plugin can refactor `Collection\Followers` freely without breaking you.
-- **Discoverable.** Abilities advertise their input/output JSON Schema, category, and annotations, so tooling can introspect them.
-- **Permissioned.** Every ability runs through a permission callback before executing.
-- **Multiple surfaces.** The same ability is reachable from PHP (`wp_run_ability()`), the REST API (`/wp-json/wp-abilities/v1/`), and any future Abilities-aware client.
+- [Adding an ability](#adding-an-ability)
+- [Planned](#planned)
 
 ## Quick start
 
-Check availability before calling — the API only exists on WordPress 6.9+ and when the plugin is active:
+The API only exists on WordPress 6.9+ and while the plugin is active, so check before calling:
 
 ```php
-if ( function_exists( 'wp_get_ability' ) && wp_get_ability( 'activitypub/get-followers' ) ) {
+if ( function_exists( 'wp_get_ability' ) && wp_get_ability( 'activitypub/follow' ) ) {
 	// The ability is registered and can be run.
 }
 ```
 
-Run an ability and handle the `WP_Error` result:
+Run an ability with `execute()`. It validates the input, checks the permission and returns the result or a `WP_Error`:
 
 ```php
-$result = wp_run_ability(
-	'activitypub/get-followers',
-	array(
-		'user_id'  => get_current_user_id(),
-		'per_page' => 20,
-		'page'     => 1,
-	)
+$result = wp_get_ability( 'activitypub/follow' )->execute(
+	array( 'actor' => 'organizer@events.example.com' )
 );
 
 if ( ! is_wp_error( $result ) ) {
-	foreach ( $result['followers'] as $follower ) {
-		printf( "%s (%s)\n", $follower['name'], $follower['preferredUsername'] );
-	}
-	printf( "Total: %d\n", $result['total'] );
+	// $result['outbox_item_id'], $result['status'] === 'pending'.
 }
 ```
 
-## Authorization
+## Who an ability acts as
 
-Every ability requires the current user to have the `activitypub` capability (`current_user_can( 'activitypub' )`). Some abilities apply additional rules:
+Every ability needs the `activitypub` capability. Every ability also takes an optional `user_id` that says which local actor it acts as:
 
-| Rule | Applies to | Behavior |
-|------|-----------|----------|
-| **Ownership** | `get-followers`, `get-following`, `follow`, `unfollow` | Acting on another actor's data requires `manage_options`, otherwise returns `403 activitypub_forbidden`. `user_id` defaults to the current user. |
-| **Actor exists** | `get-followers`, `get-following`, `follow`, `unfollow` | `user_id` must belong to an actor the site has enabled, otherwise `400 activitypub_invalid_user_id`. `0` is the Blog actor and `-1` the Application actor, so the Blog actor's followers are read with `user_id: 0` (and, since it is not the current user, with `manage_options`). |
-| **Feature flag** | `follow`, `unfollow` | Requires the Following UI to be enabled (`activitypub_following_ui` option). Otherwise returns `403 activitypub_following_disabled`. |
+| `user_id` | Acts as | Allowed for |
+|-----------|---------|-------------|
+| left out | The current user. When the current user has no profile of their own (for example in blog-only mode), the blog. | The user themselves; the blog only for users who may act as it. |
+| the current user's ID | The current user. | The user themselves. |
+| another user's ID | Nobody. | Refused, also for administrators. |
+| `0` | The blog. | Users who may act as the blog (`activitypub_user_can_act_as_blog` filter, administrators by default). |
 
-Each ability also declares behavioral annotations (`readonly`, `destructive`, `idempotent`) so clients can reason about side effects before running them.
+Errors:
 
-`readonly` here means the ability changes no site content. The discovery abilities do write to caches, because that is how the plugin stores remote data: `get-actor` keeps the fetched actor in the remote-actor store, and `resolve-handle` keeps the WebFinger response in a transient. Both are read-through caches, so a second call for the same actor is served locally and stores nothing new.
+| Code | Status | When |
+|------|--------|------|
+| `ability_invalid_permissions` | — | The current user does not have the `activitypub` capability. |
+| `activitypub_forbidden` | 403 | The current user may not act as the given `user_id`. |
+| `activitypub_invalid_user_id` | 400 | The `user_id` is allowed, but that actor is turned off on this site. |
+| `activitypub_no_actor` | 403 | No `user_id` was given and the current user has no profile and may not act as the blog. |
 
-## Categories
-
-| Slug | Label | Description |
-|------|-------|-------------|
-| `activitypub-discovery` | Discovery | Look up and discover remote actors in the Fediverse. |
-| `activitypub-social` | Social | Manage followers, following, and social connections. |
+Each ability also declares the annotations `readonly`, `destructive` and `idempotent`, so a client can decide whether to ask before running it.
 
 ## Ability reference
 
-Every input is an object; `additionalProperties` is disallowed. All abilities return either the documented array or a `WP_Error`.
+All abilities are in the `activitypub-social` category. Every input is an object and takes no properties other than the ones listed.
 
-### Discovery
+### `activitypub/get-following`
 
-#### `activitypub/resolve-handle`
+Lists the accounts a local actor follows, including follows the other server has not accepted yet. *Readonly · idempotent.*
 
-Resolve a WebFinger handle to its ActivityPub data. *Readonly · idempotent.*
+| Input | Type | Required | Default | Notes |
+|-------|------|----------|---------|-------|
+| `user_id` | integer | no | see above | The local actor. |
+| `page` | integer | no | `1` | The page of the list. |
+| `per_page` | integer | no | `20` | Accounts per page, at most `100`. |
+
+**Returns:** `{ "following": Actor[], "total": integer }`. Each account has `id`, `type` and `status` (`accepted` or `pending`), and `name`, `preferredUsername`, `followers`, `following` and `icon` when the account has them. `total` counts pending follows too.
+
+### `activitypub/follow`
+
+Follows a remote account. *Not readonly · not idempotent.* Needs the Following feature (`activitypub_following_ui` option).
 
 | Input | Type | Required | Notes |
 |-------|------|----------|-------|
-| `handle` | string | yes | WebFinger handle, e.g. `user@example.com`. |
+| `actor` | string | yes | The address of the account, or its handle like `user@example.com`. |
+| `user_id` | integer | no | The local actor. |
 
-**Returns:** the WebFinger document (object). **Errors:** `WP_Error` if the handle cannot be resolved.
+**Returns:** `{ "outbox_item_id": integer, "status": "pending" }`. The follow stays pending until the other server accepts it. For an account that is already followed, it returns the existing outbox item and the current status, which can be `accepted`.
 
-```php
-$data = wp_run_ability( 'activitypub/resolve-handle', array( 'handle' => 'alice@example.com' ) );
-```
+**Errors:** `403 activitypub_following_disabled`, `429 activitypub_rate_limited` (a caller follows at most 30 accounts a minute; the `activitypub_rate_limit` filter changes it for the `follow` bucket), `400 activitypub_invalid_actor_identifier` (not an address or a handle), or the error of the lookup of the account.
 
-#### `activitypub/get-actor`
+### `activitypub/unfollow`
 
-Fetch profile information for a remote actor. *Readonly · idempotent.*
+Stops following a remote account. *Not readonly · not idempotent.* Needs the Following feature.
 
 | Input | Type | Required | Notes |
 |-------|------|----------|-------|
-| `actor` | string | yes | Actor URL or WebFinger handle. The result is cached in the remote-actor store. |
+| `actor` | string | yes | The address of the account, or its handle. |
+| `user_id` | integer | no | The local actor. |
 
-**Returns:**
-
-```jsonc
-{
-  "id": "https://example.com/users/alice",   // uri
-  "type": "Person",
-  "name": "Alice",
-  "preferredUsername": "alice",
-  "summary": "…",
-  "inbox": "https://example.com/users/alice/inbox",
-  "outbox": "https://example.com/users/alice/outbox",
-  "followers": "https://example.com/users/alice/followers",
-  "following": "https://example.com/users/alice/following",
-  "icon": { /* … */ }
-}
-```
-
-**Errors:** `WP_Error` if the actor cannot be fetched or parsed.
-
-### Social
-
-#### `activitypub/get-followers`
-
-List followers for a local actor. *Readonly · idempotent.*
-
-| Input | Type | Required | Default | Notes |
-|-------|------|----------|---------|-------|
-| `user_id` | integer | yes | — | The local actor's user ID. |
-| `page` | integer | no | `1` | Page number. |
-| `per_page` | integer | no | `20` | Results per page (capped at `100`). |
-
-**Returns:** `{ "followers": Actor[], "total": integer }`, where each follower has `id`, `type`, `name`, `preferredUsername`, `followers`, `following`, `icon`. **Errors:** `400 activitypub_invalid_user_id`, `403 activitypub_forbidden` (another user's list without `manage_options`).
-
-#### `activitypub/get-following`
-
-List accounts a local actor follows. *Readonly · idempotent.*
-
-| Input | Type | Required | Default | Notes |
-|-------|------|----------|---------|-------|
-| `user_id` | integer | yes | — | The local actor's user ID. |
-| `page` | integer | no | `1` | Page number. |
-| `per_page` | integer | no | `20` | Results per page (capped at `100`). |
-
-**Returns:** `{ "following": Actor[], "total": integer }` (same `Actor` shape as above). **Errors:** `400 activitypub_invalid_user_id`, `403 activitypub_forbidden` (another user's list without `manage_options`).
-
-#### `activitypub/follow`
-
-Follow a remote actor. *Not readonly · not idempotent.* Requires the Following feature to be enabled.
-
-| Input | Type | Required | Default | Notes |
-|-------|------|----------|---------|-------|
-| `actor` | string | yes | — | Actor URL or WebFinger handle to follow. |
-| `user_id` | integer | no | current user | Local actor to act as (ownership rules apply). |
-
-**Returns:** `{ "outbox_item_id": integer, "status": "pending" }`. **Errors:** `403 activitypub_following_disabled`, `403 activitypub_forbidden`, or a `WP_Error` from the follow request.
-
-```php
-$result = wp_run_ability( 'activitypub/follow', array( 'actor' => 'organizer@events.example.com' ) );
-```
-
-#### `activitypub/unfollow`
-
-Unfollow a remote actor. *Not readonly · not idempotent.* Requires the Following feature to be enabled.
-
-| Input | Type | Required | Default | Notes |
-|-------|------|----------|---------|-------|
-| `actor` | string | yes | — | Actor URL or WebFinger handle to unfollow. |
-| `user_id` | integer | no | current user | Local actor to act as (ownership rules apply). |
-
-**Returns:** `{ "success": true }`. **Errors:** `403 activitypub_following_disabled`, `403 activitypub_forbidden`, or a `WP_Error` from the unfollow request.
+**Returns:** `{ "success": true }`. **Errors:** `403 activitypub_following_disabled`, `404 activitypub_not_following` when the account is not followed, or the error of resolving a handle. An address is only looked up among the accounts the site already knows.
 
 ## REST API access
 
-Abilities with `show_in_rest` are reachable under `/wp-json/wp-abilities/v1/`. Readonly abilities run via `GET`; others via `POST`.
+The abilities are reachable under `/wp-json/wp-abilities/v1/`. Readonly abilities run with `GET`, the others with `POST`.
 
 ```bash
-# List categories.
-curl -u admin:PASSWORD http://localhost:8888/wp-json/wp-abilities/v1/categories
+# List the abilities of the plugin.
+curl -u admin:PASSWORD 'http://localhost:8888/wp-json/wp-abilities/v1/abilities?category=activitypub-social'
 
-# List Discovery abilities.
-curl -u admin:PASSWORD 'http://localhost:8888/wp-json/wp-abilities/v1/abilities?category=activitypub-discovery'
+# Run a readonly ability.
+curl -u admin:PASSWORD 'http://localhost:8888/wp-json/wp-abilities/v1/abilities/activitypub/get-following/run'
 
-# Run a readonly ability (GET).
-curl -u admin:PASSWORD 'http://localhost:8888/wp-json/wp-abilities/v1/abilities/activitypub/get-actor/run?input[actor]=alice@example.com'
-
-# Run a write ability (POST).
+# Run a write ability.
 curl -u admin:PASSWORD -X POST -H 'Content-Type: application/json' \
   -d '{"input":{"actor":"alice@example.com"}}' \
   http://localhost:8888/wp-json/wp-abilities/v1/abilities/activitypub/follow/run
@@ -198,68 +118,29 @@ curl -u admin:PASSWORD -X POST -H 'Content-Type: application/json' \
 ```
 activitypub.php                      # Hooks Abilities::register_* into wp_abilities_api_*_init
 includes/
-├── class-abilities.php              # Category registration, orchestration, extensibility hooks
+├── class-abilities.php              # Registers the categories and lists the ability classes
 └── ability/
-    ├── class-actor.php              # activitypub/get-actor
-    ├── class-followers.php          # activitypub/get-followers
-    ├── class-following.php          # activitypub/get-following, follow, unfollow
-    └── class-webfinger.php          # activitypub/resolve-handle
+    ├── class-base.php               # Registration, permission, and who an ability acts as
+    └── class-following.php          # activitypub/get-following, follow, unfollow
 ```
 
-Registration flow:
+- `activitypub.php` hooks `Abilities::register_categories()` into `wp_abilities_api_categories_init` and `Abilities::register_abilities()` into `wp_abilities_api_init`. Both actions only fire when the Abilities API exists, so there is no version check.
+- An ability class stands for one domain and holds several abilities. It extends `Ability\Base` and returns its abilities from `get_abilities()`.
+- `Ability\Base` registers them, sets the permission callback unless an ability brings its own, and decides which local actor an ability acts as (`get_actor_id()`).
+- The callbacks are closures that call private methods, so an ability can only be run through the Abilities API.
 
-1. `activitypub.php` hooks `Abilities::register_categories()` into `wp_abilities_api_categories_init` and `Abilities::register_abilities()` into `wp_abilities_api_init`. These hooks only fire when the Abilities API is available, so no version check is needed.
-2. `register_categories()` registers the categories, then fires `activitypub_register_ability_categories`.
-3. `register_abilities()` calls each ability class's `register()`, then fires `activitypub_register_abilities`.
+## Adding an ability
 
-Ability classes are grouped by domain (`Webfinger`, `Actor`, `Followers`, `Following`), not one class per ability — a single class can register several abilities, even across categories.
+- Add it to the `get_abilities()` of the class of its domain, or add a class that extends `Ability\Base` and list it in `Abilities::register_abilities()`.
+- Take `self::user_id_schema()` as the `user_id` input and get the actor from `self::get_actor_id( $input )`. Do not write an owner check of your own.
+- Write the description for someone who does not know the plugin: say which question it answers or what it does, and when to use it.
+- `Test_Abilities` checks every ability of the plugin: a closed input schema, the annotations, the capability, and that an author cannot act as someone else.
 
-## Extending the API
+Other plugins register their own abilities on core's `wp_abilities_api_categories_init` and `wp_abilities_api_init` actions.
 
-Third-party plugins register their own categories and abilities on the same hooks:
+## Planned
 
-```php
-add_action( 'activitypub_register_ability_categories', function () {
-	wp_register_ability_category( 'my-plugin', array(
-		'label'       => __( 'My Plugin', 'my-plugin' ),
-		'description' => __( 'Custom abilities.', 'my-plugin' ),
-	) );
-} );
-
-add_action( 'activitypub_register_abilities', function () {
-	wp_register_ability( 'my-plugin/do-thing', array(
-		'label'               => __( 'Do Thing', 'my-plugin' ),
-		'description'         => __( 'Does the thing.', 'my-plugin' ),
-		'category'            => 'my-plugin',
-		'execute_callback'    => 'my_plugin_do_thing',
-		'permission_callback' => '__return_true',
-		'input_schema'        => array(
-			'type'                 => 'object',
-			'properties'           => array(
-				'param' => array( 'type' => 'string' ),
-			),
-			'required'             => array( 'param' ),
-			'additionalProperties' => false,
-		),
-		'output_schema'       => array( 'type' => 'object' ),
-		'meta'                => array(
-			'annotations'  => array( 'readonly' => true, 'destructive' => false, 'idempotent' => true ),
-			'show_in_rest' => true,
-		),
-	) );
-} );
-```
-
-## Roadmap
-
-Abilities under consideration for future releases:
-
-| Ability | Category | Description |
-|---------|----------|-------------|
-| `activitypub/publish-note` | Publish | Publish a Note to the Fediverse. |
-| `activitypub/announce-post` | Publish | Boost/announce an existing post. |
-| `activitypub/block-actor` | Moderation | Block a specific actor. |
-| `activitypub/block-domain` | Moderation | Block an entire domain. |
-| `activitypub/unblock` | Moderation | Unblock an actor or domain. |
-| `activitypub/get-inbox` | Moderation | Get recent inbox activities. |
-| `activitypub/retry-delivery` | Moderation | Retry failed activity delivery. |
+- The own profile: handle, address and the number of followers.
+- Statistics: posts, reactions and the most popular posts of a period.
+- Account aliases, to prepare a move to this site.
+- Following several accounts in one call.
