@@ -7,7 +7,7 @@
 
 namespace Activitypub\Conversation;
 
-use Activitypub\Http;
+use Activitypub\Proxy;
 
 use function Activitypub\is_activity_object;
 use function Activitypub\object_to_uri;
@@ -77,7 +77,7 @@ class In_Reply_To implements Source {
 				if ( ! \is_string( $uri ) || ! $uri ) {
 					break;
 				}
-				$parent = Http::get_remote_object( $uri );
+				$parent = Proxy::get( $uri );
 			}
 
 			if ( \is_wp_error( $parent ) || ! \is_array( $parent ) ) {

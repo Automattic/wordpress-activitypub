@@ -7,7 +7,7 @@
 
 namespace Activitypub\Conversation;
 
-use Activitypub\Http;
+use Activitypub\Proxy;
 
 use function Activitypub\object_to_uri;
 
@@ -118,7 +118,7 @@ class Replies implements Source {
 				if ( ! \is_string( $uri ) || ! $uri ) {
 					continue;
 				}
-				$reply = Http::get_remote_object( $uri );
+				$reply = Proxy::get( $uri );
 			}
 
 			if ( ! \is_array( $reply ) ) {

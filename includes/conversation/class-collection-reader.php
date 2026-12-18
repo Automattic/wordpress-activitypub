@@ -7,7 +7,7 @@
 
 namespace Activitypub\Conversation;
 
-use Activitypub\Http;
+use Activitypub\Proxy;
 
 use function Activitypub\is_collection;
 use function Activitypub\object_to_uri;
@@ -144,7 +144,7 @@ class Collection_Reader {
 		if ( ! \is_string( $uri ) || ! $uri ) {
 			return null;
 		}
-		$document = Http::get_remote_object( $uri );
+		$document = Proxy::get( $uri );
 
 		if ( \is_wp_error( $document ) || ! \is_array( $document ) || ! is_collection( $document ) ) {
 			return null;

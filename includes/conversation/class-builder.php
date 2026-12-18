@@ -7,7 +7,7 @@
 
 namespace Activitypub\Conversation;
 
-use Activitypub\Http;
+use Activitypub\Proxy;
 
 use function Activitypub\is_same_host;
 use function Activitypub\object_to_uri;
@@ -87,7 +87,7 @@ class Builder {
 	 * @return array The ActivityPub objects of the conversation, oldest first.
 	 */
 	public function build( $names = null ) {
-		$activity_object = Http::get_remote_object( $this->object_id );
+		$activity_object = Proxy::get( $this->object_id );
 
 		if ( \is_wp_error( $activity_object ) || ! \is_array( $activity_object ) ) {
 			return array();
@@ -126,7 +126,7 @@ class Builder {
 				}
 
 				// Collection membership is a claim; use the object served under its own id.
-				$this->collect( Http::get_remote_object( $id ), $collected );
+				$this->collect( Proxy::get( $id ), $collected );
 			}
 		}
 
