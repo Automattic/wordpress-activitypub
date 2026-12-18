@@ -81,7 +81,7 @@ Follows a remote account. *Not readonly · not idempotent.* Needs the Following 
 | `actor` | string | yes | The address of the account, or its handle like `user@example.com`. |
 | `user_id` | integer | no | The local actor. |
 
-**Returns:** `{ "outbox_item_id": integer, "status": "pending" }`. The follow stays pending until the other server accepts it. For an account that is already followed, it returns the existing outbox item and the current status, which can be `accepted`.
+**Returns:** `{ "outbox_item_id": integer, "status": "pending", "actor": { "id": uri, "name": string } }`. `actor` is the account that is followed now. The follow stays pending until the other server accepts it. For an account that is already followed, it returns the existing outbox item and the current status, which can be `accepted`.
 
 **Errors:** `403 activitypub_following_disabled`, `429 activitypub_rate_limited` (a caller follows at most 30 accounts a minute; the `activitypub_rate_limit` filter changes it for the `follow` bucket), `400 activitypub_invalid_actor_identifier` (not an address or a handle), or the error of the lookup of the account.
 

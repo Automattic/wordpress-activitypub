@@ -110,6 +110,57 @@ class Test_Following extends \WP_UnitTestCase {
 		$this->assertSame( 'pending', $result['status'] );
 		$this->assertSame( Outbox::POST_TYPE, \get_post_type( $result['outbox_item_id'] ) );
 		$this->assertSame( \get_current_user_id(), (int) \get_post( $result['outbox_item_id'] )->post_author );
+		$this->assertSame(
+			array(
+				'id'   => 'https://remote.example/users/alice',
+				'name' => 'Alice',
+			),
+			$result['actor']
+		);
+	}
+
+	/**
+	 * An account is followed and unfollowed by its handle, without knowing its address.
+	 *
+	 * @covers ::get_abilities
+	 */
+	public function test_follow_and_unfollow_by_handle() {
+		$webfinger = static function ( $response, $args, $url ) {
+			if ( false === \strpos( $url, 'https://remote.example/.well-known/webfinger' ) ) {
+				return $response;
+			}
+
+			return array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array( 'content-type' => 'application/jrd+json' ),
+				'body'     => \wp_json_encode(
+					array(
+						'subject' => 'acct:alice@remote.example',
+						'links'   => array(
+							array(
+								'rel'  => 'self',
+								'type' => 'application/activity+json',
+								'href' => 'https://remote.example/users/alice',
+							),
+						),
+					)
+				),
+			);
+		};
+		\add_filter( 'pre_http_request', $webfinger, 10, 3 );
+		\add_filter( 'activitypub_pre_http_get_remote_object', array( $this, 'remote_actor' ) );
+
+		$input  = array( 'actor' => 'alice@remote.example' );
+		$result = $this->run_ability( 'activitypub/follow', $input );
+
+		$this->assertNotWPError( $result );
+		$this->assertSame( 'https://remote.example/users/alice', $result['actor']['id'] );
+		$this->assertSame( 1, $this->run_ability( 'activitypub/get-following' )['total'] );
+
+		$this->assertSame( array( 'success' => true ), $this->run_ability( 'activitypub/unfollow', $input ) );
+		$this->assertSame( 0, $this->run_ability( 'activitypub/get-following' )['total'] );
+
+		\remove_filter( 'pre_http_request', $webfinger, 10 );
 	}
 
 	/**

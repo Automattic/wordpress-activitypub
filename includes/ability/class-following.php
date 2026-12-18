@@ -133,6 +133,19 @@ class Following extends Base {
 							'enum'        => array( Following_Collection::ACCEPTED, Following_Collection::PENDING ),
 							'description' => \__( '`pending` until the other server accepts the follow, `accepted` when the account was already followed.', 'activitypub' ),
 						),
+						'actor'          => array(
+							'type'        => 'object',
+							'description' => \__( 'The account that is followed now. Use it to tell the person who it is.', 'activitypub' ),
+							'properties'  => array(
+								'id'   => array(
+									'type'   => 'string',
+									'format' => 'uri',
+								),
+								'name' => array(
+									'type' => 'string',
+								),
+							),
+						),
 					),
 				),
 				'meta'             => array(
@@ -299,10 +312,23 @@ class Following extends Base {
 			return $result;
 		}
 
-		return array(
+		$output = array(
 			'outbox_item_id' => $result,
 			'status'         => Following_Collection::check_status( $user_id, $post->ID ),
 		);
+
+		$actor = Remote_Actors::get_actor( $post );
+		if ( ! \is_wp_error( $actor ) ) {
+			// An account does not have to have a name, and the output schema takes no empty one.
+			$output['actor'] = \array_filter(
+				array(
+					'id'   => $actor->get_id(),
+					'name' => $actor->get_name(),
+				)
+			);
+		}
+
+		return $output;
 	}
 
 	/**
