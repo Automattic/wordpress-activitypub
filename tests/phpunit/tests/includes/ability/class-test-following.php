@@ -24,6 +24,10 @@ class Test_Following extends \WP_UnitTestCase {
 	public function set_up() {
 		parent::set_up();
 
+		if ( ! \function_exists( 'wp_get_ability' ) ) {
+			$this->markTestSkipped( 'The Abilities API is not available in this WordPress version.' );
+		}
+
 		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
 		\update_option( 'activitypub_following_ui', '1' );
 		\wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );

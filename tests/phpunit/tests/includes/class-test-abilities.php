@@ -15,6 +15,17 @@ namespace Activitypub\Tests;
 class Test_Abilities extends \WP_UnitTestCase {
 
 	/**
+	 * Skip on WordPress versions without the Abilities API.
+	 */
+	public function set_up() {
+		parent::set_up();
+
+		if ( ! \function_exists( 'wp_get_abilities' ) ) {
+			$this->markTestSkipped( 'The Abilities API is not available in this WordPress version.' );
+		}
+	}
+
+	/**
 	 * The abilities of the plugin.
 	 *
 	 * @return \WP_Ability[] The abilities.
