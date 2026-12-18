@@ -209,7 +209,7 @@ class Test_Admin extends \WP_UnitTestCase {
 		$this->assertStringContainsString( 'class="activitypub-delete-link"', $link );
 		$this->assertStringContainsString( 'data-activitypub-confirm', $link );
 		$this->assertStringNotContainsString( 'onclick', $link, 'Row action must not use an inline onclick handler.' );
-		$this->assertStringContainsString( 'It stays on your site.', $link );
+		$this->assertStringContainsString( 'It stays on your site, but other servers may not show it again.', $link );
 	}
 
 	/**
@@ -366,6 +366,7 @@ class Test_Admin extends \WP_UnitTestCase {
 		$after = \implode( '', (array) \wp_scripts()->get_data( 'common', 'after' ) );
 		$this->assertStringContainsString( 'activitypub-delete-link', $after );
 		$this->assertStringContainsString( 'activitypub_delete', $after );
+		$this->assertStringContainsString( 'filter_action', $after, 'The Filter button runs no bulk action and asks nothing.' );
 	}
 
 	/**

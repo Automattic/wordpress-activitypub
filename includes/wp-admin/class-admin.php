@@ -469,12 +469,23 @@ class Admin {
 	}
 } );
 document.addEventListener( "submit", function ( event ) {
-	var select = document.getElementById( event.submitter && "doaction2" === event.submitter.id ? "bulk-action-selector-bottom" : "bulk-action-selector-top" );
-	if ( select && "activitypub_delete" === select.value && ! window.confirm( %s ) ) {
+	var button = event.submitter;
+	if ( button && "filter_action" === button.name ) {
+		return;
+	}
+	var ids = [ "bulk-action-selector-top", "bulk-action-selector-bottom" ];
+	if ( button ) {
+		ids = [ "doaction2" === button.id ? ids[1] : ids[0] ];
+	}
+	var selected = ids.some( function ( id ) {
+		var select = document.getElementById( id );
+		return select && "activitypub_delete" === select.value;
+	} );
+	if ( selected && ! window.confirm( %s ) ) {
 		event.preventDefault();
 	}
 } );',
-					\wp_json_encode( \__( 'Remove the selected posts from the Fediverse? They stay on your site.', 'activitypub' ) )
+					\wp_json_encode( \__( 'Remove the selected posts from the Fediverse? They stay on your site, but other servers may not show them again.', 'activitypub' ) )
 				)
 			);
 		}
@@ -1302,7 +1313,7 @@ document.addEventListener( "submit", function ( event ) {
 			$actions['activitypub_delete'] = \sprintf(
 				'<a href="%s" class="activitypub-delete-link" data-activitypub-confirm="%s">%s</a>',
 				\esc_url( $delete_url ),
-				\esc_attr__( 'Remove this post from the Fediverse? It stays on your site.', 'activitypub' ),
+				\esc_attr__( 'Remove this post from the Fediverse? It stays on your site, but other servers may not show it again.', 'activitypub' ),
 				\esc_html__( 'Remove from Fediverse ⁂', 'activitypub' )
 			);
 		}
