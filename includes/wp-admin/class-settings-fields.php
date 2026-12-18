@@ -12,7 +12,6 @@ use Activitypub\Moderation;
 
 use function Activitypub\get_post_type_description;
 use function Activitypub\home_host;
-use function Activitypub\normalize_host;
 
 /**
  * Class Settings_Fields.
@@ -156,7 +155,7 @@ class Settings_Fields {
 		);
 
 		// Only a host with a leading `www.` has something to leave out.
-		if ( normalize_host( home_host() ) !== home_host() ) {
+		if ( 0 === \stripos( home_host(), 'www.' ) ) {
 			\add_settings_field(
 				'activitypub_webfinger_without_www',
 				\__( 'Profile handles', 'activitypub' ),
@@ -517,7 +516,7 @@ class Settings_Fields {
 	public static function render_webfinger_without_www_field() {
 		$value = (string) \get_option( 'activitypub_webfinger_without_www', '0' );
 		$host  = home_host();
-		$short = normalize_host( $host );
+		$short = \substr( $host, 4 );
 		?>
 		<p>
 			<label>

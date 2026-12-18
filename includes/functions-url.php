@@ -336,8 +336,9 @@ function home_host() {
 function webfinger_host() {
 	$host = home_host();
 
-	if ( '1' === (string) \get_option( 'activitypub_webfinger_without_www', '0' ) ) {
-		$host = normalize_host( $host );
+	// Hosts are case-insensitive, so `WWW.` is left out as well.
+	if ( '1' === (string) \get_option( 'activitypub_webfinger_without_www', '0' ) && 0 === \stripos( $host, 'www.' ) ) {
+		$host = \substr( $host, 4 );
 	}
 
 	return $host;

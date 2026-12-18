@@ -86,6 +86,10 @@ class Test_Functions_Url extends \WP_UnitTestCase {
 		\update_option( 'activitypub_webfinger_without_www', '1' );
 		$this->assertSame( 'example.org', \Activitypub\webfinger_host() );
 
+		// Hosts are case-insensitive.
+		$home = 'https://WWW.Example.org';
+		$this->assertSame( 'Example.org', \Activitypub\webfinger_host() );
+
 		// Other subdomains are kept.
 		$home = 'https://blog.example.org';
 		$this->assertSame( 'blog.example.org', \Activitypub\webfinger_host() );
