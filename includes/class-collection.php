@@ -20,9 +20,9 @@ class Collection {
 	/**
 	 * How many documents one read may traverse, including embedded pages.
 	 *
-	 * Nothing obliges a remote server to end a collection, and a `next` pointing back at itself
-	 * is enough to make a reader fetch until the request dies. This is the reader's own floor;
-	 * a caller walking several collections is expected to bound the walk as well.
+	 * Nothing obliges a remote server to end a collection: a chain of pages that are all
+	 * different goes on for as long as it is followed. A caller that reads several collections
+	 * is expected to bound that as well.
 	 *
 	 * @var int
 	 */
@@ -42,10 +42,17 @@ class Collection {
 	 * Read the items of a collection.
 	 *
 	 * @param string|array $collection The collection, or its URI.
+	 * @param int          $limit      Optional. How many items to read at most, no further page is
+	 *                                 requested once they are read. Never more than `MAX_ITEMS`.
 	 *
 	 * @return array The items, in the order the collection listed them.
 	 */
-	public static function read( $collection ) {
+	public static function read( $collection, $limit = self::MAX_ITEMS ) {
+		$limit = \min( (int) $limit, self::MAX_ITEMS );
+		if ( $limit < 1 ) {
+			return array();
+		}
+
 		$items    = array();
 		$seen     = array();
 		$next     = $collection;
@@ -89,7 +96,7 @@ class Collection {
 
 			foreach ( $page_items as $item ) {
 				$items[] = $item;
-				if ( \count( $items ) >= self::MAX_ITEMS ) {
+				if ( \count( $items ) >= $limit ) {
 					return $items;
 				}
 			}
@@ -129,8 +136,9 @@ class Collection {
 			return $document;
 		}
 
+		// A collection of the site itself is not requested: what it lists is already here.
 		$uri = object_to_id( $document );
-		if ( ! $uri ) {
+		if ( ! $uri || is_local_url( $uri ) ) {
 			return null;
 		}
 		$document = Proxy::get( $uri );

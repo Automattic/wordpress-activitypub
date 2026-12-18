@@ -530,4 +530,41 @@ class Test_Collection extends \WP_UnitTestCase {
 
 		$this->assertSame( array( 'https://remote.example/notes/1' ), $items );
 	}
+
+	/**
+	 * A limit ends the read, and the next page is not requested.
+	 *
+	 * @covers ::read
+	 */
+	public function test_stops_at_the_given_limit() {
+		$this->documents['https://remote.example/limited'] = array(
+			'id'    => 'https://remote.example/limited',
+			'type'  => 'Collection',
+			'first' => 'https://remote.example/limited?page=1',
+		);
+
+		$this->documents['https://remote.example/limited?page=1'] = array(
+			'id'    => 'https://remote.example/limited?page=1',
+			'type'  => 'CollectionPage',
+			'items' => array( 'https://remote.example/notes/1', 'https://remote.example/notes/2', 'https://remote.example/notes/3' ),
+			'next'  => 'https://remote.example/limited?page=2',
+		);
+
+		$this->documents['https://remote.example/limited?page=2'] = array(
+			'id'    => 'https://remote.example/limited?page=2',
+			'type'  => 'CollectionPage',
+			'items' => array( 'https://remote.example/notes/4' ),
+		);
+
+		$items = Collection::read( 'https://remote.example/limited', 2 );
+
+		$this->assertSame( array( 'https://remote.example/notes/1', 'https://remote.example/notes/2' ), $items );
+		$this->assertNotContains( 'https://remote.example/limited?page=2', $this->requested );
+
+		// Nothing is requested for a limit that allows nothing, and the cap of the class still holds.
+		$this->requested = array();
+		$this->assertSame( array(), Collection::read( 'https://remote.example/limited', 0 ) );
+		$this->assertSame( array(), $this->requested );
+		$this->assertCount( 4, Collection::read( 'https://remote.example/limited', Collection::MAX_ITEMS + 1 ) );
+	}
 }

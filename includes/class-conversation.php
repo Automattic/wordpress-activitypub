@@ -63,28 +63,16 @@ class Conversation {
 	public static function get( $id ) {
 		$objects     = array();
 		$seen        = array();
-		$queue       = array( $id );
-		$next        = 0;
+		$queue       = array();
 		$fetches     = 0;
 		$collections = 0;
 
-		while ( \array_key_exists( $next, $queue ) && $fetches < self::MAX_OBJECTS ) {
-			$id = object_to_id( $queue[ $next++ ] );
+		self::enqueue( array( $id ), $queue, $seen );
 
-			// Also what ends a cycle: objects replying to each other, or a reply listing an ancestor.
-			if ( ! $id || isset( $seen[ $id ] ) ) {
-				continue;
-			}
-
-			// The walk ends at the site's own content: it is not requested, and it is already here.
-			if ( is_local_url( $id ) ) {
-				continue;
-			}
-			$seen[ $id ] = true;
-
+		while ( $queue && $fetches < self::MAX_OBJECTS ) {
 			// Being listed is a claim of whoever lists it; the object is what its own id serves.
 			++$fetches;
-			$activity_object = Proxy::get( $id );
+			$activity_object = Proxy::get( \array_shift( $queue ) );
 
 			if ( ! self::is_trustworthy( $activity_object ) || isset( $objects[ $activity_object['id'] ] ) ) {
 				continue;
@@ -92,13 +80,13 @@ class Conversation {
 
 			$objects[ $activity_object['id'] ] = $activity_object;
 
-			if ( isset( $activity_object['inReplyTo'] ) ) {
-				$queue[] = $activity_object['inReplyTo'];
-			}
+			$references = array( $activity_object['inReplyTo'] ?? null );
 
 			foreach ( self::COLLECTIONS as $property ) {
 				$collection = $activity_object[ $property ] ?? null;
-				if ( ! $collection || $collections >= self::MAX_COLLECTIONS ) {
+
+				// Once more is waiting than can still be fetched, nothing a collection lists is reached.
+				if ( ! $collection || $collections >= self::MAX_COLLECTIONS || \count( $queue ) >= self::MAX_OBJECTS - $fetches ) {
 					continue;
 				}
 
@@ -112,13 +100,37 @@ class Conversation {
 				}
 
 				++$collections;
-				foreach ( Collection::read( $collection ) as $item ) {
-					$queue[] = $item;
-				}
+				$references = \array_merge( $references, Collection::read( $collection ) );
 			}
+
+			self::enqueue( $references, $queue, $seen );
 		}
 
 		return self::sort( $objects );
+	}
+
+	/**
+	 * Add what was named to the objects that are still to fetch.
+	 *
+	 * Only the id is kept, and only once. That is also what ends a cycle: objects replying to
+	 * each other, or a reply listing an ancestor. The walk ends at the site's own content, which
+	 * is not requested: it is already here.
+	 *
+	 * @param array $references The references: URIs, Links or objects.
+	 * @param array $queue      The ids that are still to fetch.
+	 * @param array $seen       The ids that were added before, keyed by id.
+	 *
+	 * @return void
+	 */
+	private static function enqueue( $references, &$queue, &$seen ) {
+		foreach ( $references as $reference ) {
+			$id = object_to_id( $reference );
+
+			if ( $id && ! isset( $seen[ $id ] ) && ! is_local_url( $id ) ) {
+				$seen[ $id ] = true;
+				$queue[]     = $id;
+			}
+		}
 	}
 
 	/**

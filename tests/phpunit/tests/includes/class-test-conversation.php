@@ -406,7 +406,14 @@ class Test_Conversation extends \WP_UnitTestCase {
 	 */
 	public function test_stops_at_the_own_site() {
 		$local = \get_permalink( self::factory()->post->create() );
-		$reply = $this->note( 1, array( 'inReplyTo' => $local ) );
+		$reply = $this->note(
+			1,
+			array(
+				'inReplyTo' => $local,
+				// A reply takes over the context of the post it replies to.
+				'context'   => \home_url( '/?rest_route=/activitypub/1.0/posts/1/context' ),
+			)
+		);
 
 		$this->assertSame( array( $reply['id'] ), $this->ids( $reply['id'] ) );
 		$this->assertSame( array( $reply['id'] ), $this->requested );
