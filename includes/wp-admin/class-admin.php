@@ -469,19 +469,12 @@ class Admin {
 	}
 } );
 document.addEventListener( "submit", function ( event ) {
-	var button = event.submitter;
-	if ( button && "filter_action" === button.name ) {
+	// Core keeps both bulk selects in step and sends the form through the top "Apply"; "Filter" runs no bulk action.
+	var select = document.getElementById( "bulk-action-selector-top" );
+	if ( event.submitter && "filter_action" === event.submitter.name ) {
 		return;
 	}
-	var ids = [ "bulk-action-selector-top", "bulk-action-selector-bottom" ];
-	if ( button ) {
-		ids = [ "doaction2" === button.id ? ids[1] : ids[0] ];
-	}
-	var selected = ids.some( function ( id ) {
-		var select = document.getElementById( id );
-		return select && "activitypub_delete" === select.value;
-	} );
-	if ( selected && ! window.confirm( %s ) ) {
+	if ( select && "activitypub_delete" === select.value && ! window.confirm( %s ) ) {
 		event.preventDefault();
 	}
 } );',
@@ -1162,8 +1155,6 @@ document.addEventListener( "submit", function ( event ) {
 			\wp_die( \esc_html__( 'Security check failed.', 'activitypub' ) );
 		}
 
-		$deleted = (int) self::soft_delete_post( $post_id );
-
 		// Back to the list the row action was on, with its filters and page.
 		$send_back = \wp_get_referer();
 		if ( ! $send_back ) {
@@ -1171,15 +1162,7 @@ document.addEventListener( "submit", function ( event ) {
 			$send_back = 'attachment' === $post_type ? \admin_url( 'upload.php' ) : \add_query_arg( 'post_type', $post_type, \admin_url( 'edit.php' ) );
 		}
 
-		\wp_safe_redirect(
-			\add_query_arg(
-				array(
-					'activitypub_deleted'     => $deleted,
-					'activitypub_not_deleted' => 1 - $deleted,
-				),
-				$send_back
-			)
-		);
+		\wp_safe_redirect( self::handle_post_bulk_request( $send_back, 'activitypub_delete', array( $post_id ) ) );
 		exit;
 	}
 
@@ -1282,7 +1265,7 @@ document.addEventListener( "submit", function ( event ) {
 			return $actions;
 		}
 
-		// Add preview link for non-local posts in block editor.
+		// Add the preview link for non-local posts that are not edited in the block editor.
 		if (
 			\in_array( $post->post_status, array( 'pending', 'draft', 'future', 'publish' ), true ) &&
 			ACTIVITYPUB_CONTENT_VISIBILITY_LOCAL !== get_content_visibility( $post->ID ) &&
