@@ -125,7 +125,7 @@ class Server {
 
 		if (
 			ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS &&
-			\in_array( camel_to_snake_case( $type ), array( 'create', 'like', 'announce' ), true )
+			\in_array( camel_to_snake_case( $type ), array( 'create', 'like', 'dislike', 'announce' ), true )
 		) {
 			return new \WP_Error(
 				'activitypub_server_does_not_accept_incoming_interactions',

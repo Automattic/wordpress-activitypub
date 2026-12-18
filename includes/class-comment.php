@@ -851,6 +851,25 @@ class Comment {
 				'count_plural'   => \_x( '%d quotes', 'number of quotes', 'activitypub' ),
 			)
 		);
+
+		register_comment_type(
+			'dislike',
+			array(
+				'label'          => \__( 'Dislikes', 'activitypub' ),
+				'singular'       => \__( 'Dislike', 'activitypub' ),
+				'description'    => 'A dislike is a small negative vote, sent by platforms like Lemmy or PieFed.',
+				'icon'           => $icon( 'dislike', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M20 12L19 4M10.7705 19.25C11.2291 19.25 11.6602 19.0315 11.9314 18.6617L16.9397 11.8322C16.9784 11.7795 16.9948 11.7138 16.9856 11.649L16.1227 5.60858C16.0523 5.11593 15.6304 4.75 15.1327 4.75H6.72751C6.29382 4.75 5.90956 5.02955 5.77606 5.44218L3.77889 11.6152C3.51769 12.4226 4.11964 13.25 4.96819 13.25H9.02424C9.65647 13.25 10.129 13.8311 10 14.45L9.3611 17.5167C9.17485 18.4107 9.8573 19.25 10.7705 19.25Z"/></svg>' ),
+				'class'          => 'p-dislike',
+				'type'           => 'dislike',
+				'collection'     => 'dislikes',
+				'activity_types' => array( 'dislike' ),
+				'excerpt'        => \html_entity_decode( \__( '&hellip; disliked this!', 'activitypub' ) ),
+				/* translators: %d: Number of dislikes */
+				'count_single'   => \_x( '%d dislike', 'number of dislikes', 'activitypub' ),
+				/* translators: %d: Number of dislikes */
+				'count_plural'   => \_x( '%d dislikes', 'number of dislikes', 'activitypub' ),
+			)
+		);
 	}
 
 	/**

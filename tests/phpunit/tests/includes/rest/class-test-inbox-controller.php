@@ -100,7 +100,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	 * @param mixed $actor The actor value.
 	 */
 	public function test_unreadable_actor_is_rejected( $actor ) {
-		$types = array( 'Create', 'Update', 'Delete', 'Undo', 'Follow', 'Like', 'Announce', 'Accept', 'Reject', 'Move', 'QuoteRequest', 'FeatureRequest' );
+		$types = array( 'Create', 'Update', 'Delete', 'Undo', 'Follow', 'Like', 'Dislike', 'Announce', 'Accept', 'Reject', 'Move', 'QuoteRequest', 'FeatureRequest' );
 
 		foreach ( $types as $type ) {
 			$json = array(
@@ -697,10 +697,12 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			'edited reply'                        => array( 'Update', 'post', 'inReplyTo' ),
 			'quote of a post'                     => array( 'Create', 'post', 'quote' ),
 			'like of a post'                      => array( 'Like', 'post', 'object' ),
+			'dislike of a post'                   => array( 'Dislike', 'post', 'object' ),
 			'repost of a post'                    => array( 'Announce', 'post', 'object' ),
 			'quote request'                       => array( 'QuoteRequest', 'post', 'object' ),
 			'reply to a comment'                  => array( 'Create', 'comment', 'inReplyTo' ),
 			'like of a comment'                   => array( 'Like', 'comment', 'object' ),
+			'dislike of a comment'                => array( 'Dislike', 'comment', 'object' ),
 			'reply to a remote comment'           => array( 'Create', 'remote comment', 'inReplyTo' ),
 			'reply to a remote post'              => array( 'Create', 'remote post', 'inReplyTo', false ),
 			'reply to a comment on a remote post' => array( 'Create', 'comment on remote post', 'inReplyTo' ),
@@ -927,7 +929,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
 
 		$user_actor     = \Activitypub\Collection\Actors::get_by_id( self::$user_id );
-		$activity_types = array( 'Update', 'Delete', 'Follow', 'Accept', 'Reject', 'Announce', 'Like' );
+		$activity_types = array( 'Update', 'Delete', 'Follow', 'Accept', 'Reject', 'Announce', 'Like', 'Dislike' );
 
 		foreach ( $activity_types as $type ) {
 			// Set up mock action.
