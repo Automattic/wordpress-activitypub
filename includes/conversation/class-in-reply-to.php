@@ -10,7 +10,8 @@ namespace Activitypub\Conversation;
 use Activitypub\Proxy;
 
 use function Activitypub\is_activity_object;
-use function Activitypub\object_to_uri;
+use function Activitypub\is_reference;
+use function Activitypub\object_to_id;
 
 /**
  * Reaches a conversation by climbing `inReplyTo` toward its root.
@@ -62,7 +63,7 @@ class In_Reply_To implements Source {
 
 		while ( $this->supports( $activity_object ) && $depth < self::MAX_DEPTH ) {
 			$parent = $activity_object['inReplyTo'];
-			$uri    = object_to_uri( $parent );
+			$uri    = object_to_id( $parent );
 
 			// Objects claiming to reply to each other would otherwise climb forever.
 			if ( \is_string( $uri ) && $uri ) {
@@ -72,8 +73,11 @@ class In_Reply_To implements Source {
 				$seen[ $uri ] = true;
 			}
 
-			// Embedded objects can guide the climb; the builder validates collected objects separately.
-			if ( ! \is_array( $parent ) || ! is_activity_object( $parent ) ) {
+			/*
+			 * Embedded objects can guide the climb; the builder validates collected objects
+			 * separately. A parent that is only named does not carry its own `inReplyTo`.
+			 */
+			if ( is_reference( $parent ) || ! is_activity_object( $parent ) ) {
 				if ( ! \is_string( $uri ) || ! $uri ) {
 					break;
 				}

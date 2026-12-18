@@ -14,6 +14,7 @@ use function Activitypub\extract_recipients_from_activity_property;
 use function Activitypub\get_activity_visibility;
 use function Activitypub\get_id_hash;
 use function Activitypub\get_stored_id_forms;
+use function Activitypub\is_reference;
 use function Activitypub\unescape_guid;
 
 /**
@@ -1533,5 +1534,40 @@ class Test_Functions_Activity extends \WP_UnitTestCase {
 		$this->assertSame( '', \Activitypub\string_or_empty( array( 'Text' ) ) );
 		$this->assertSame( '', \Activitypub\string_or_empty( 1 ) );
 		$this->assertSame( '', \Activitypub\string_or_empty( null ) );
+	}
+
+	/**
+	 * A URI, a Link and an object with nothing but its identity are references.
+	 *
+	 * @covers \Activitypub\is_reference
+	 */
+	public function test_is_reference() {
+		$this->assertTrue( is_reference( 'https://remote.example/notes/1' ) );
+		$this->assertTrue(
+			is_reference(
+				array(
+					'type' => 'Link',
+					'href' => 'https://remote.example/notes/1',
+				)
+			)
+		);
+		$this->assertTrue(
+			is_reference(
+				array(
+					'id'   => 'https://remote.example/notes/1',
+					'type' => 'Note',
+				)
+			)
+		);
+		$this->assertFalse(
+			is_reference(
+				array(
+					'id'      => 'https://remote.example/notes/1',
+					'type'    => 'Note',
+					'content' => 'Hello',
+				)
+			)
+		);
+		$this->assertFalse( is_reference( 42 ) );
 	}
 }

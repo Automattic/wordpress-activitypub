@@ -10,7 +10,7 @@ namespace Activitypub\Conversation;
 use Activitypub\Proxy;
 
 use function Activitypub\is_collection;
-use function Activitypub\object_to_uri;
+use function Activitypub\object_to_id;
 
 /**
  * Reads the items out of an ActivityStreams collection.
@@ -57,7 +57,7 @@ class Collection_Reader {
 		$page     = self::fetch( $collection );
 		$requests = 1;
 
-		$id = object_to_uri( $collection );
+		$id = object_to_id( $collection );
 
 		if ( \is_string( $id ) && $id ) {
 			$seen[ $id ] = true;
@@ -99,7 +99,7 @@ class Collection_Reader {
 				break;
 			}
 
-			$next_id = object_to_uri( $next );
+			$next_id = object_to_id( $next );
 			if ( \is_string( $next_id ) && $next_id ) {
 				if ( isset( $seen[ $next_id ] ) ) {
 					break;
@@ -140,7 +140,7 @@ class Collection_Reader {
 			return $document;
 		}
 
-		$uri = object_to_uri( $document );
+		$uri = object_to_id( $document );
 		if ( ! \is_string( $uri ) || ! $uri ) {
 			return null;
 		}

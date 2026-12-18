@@ -115,7 +115,6 @@ class Test_Collection_Reader extends \WP_UnitTestCase {
 		return array(
 			'object'                   => array( 'id', null ),
 			'link'                     => array( 'href', 'Link' ),
-			'href'                     => array( 'href', null ),
 			'typed collection'         => array( 'id', 'Collection' ),
 			'typed ordered collection' => array( 'id', 'OrderedCollection' ),
 			'typed page'               => array( 'id', 'CollectionPage' ),

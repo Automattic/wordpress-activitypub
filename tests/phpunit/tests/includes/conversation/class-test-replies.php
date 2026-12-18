@@ -475,4 +475,30 @@ class Test_Replies extends \WP_UnitTestCase {
 			'The number of requests must be ours to decide, not the remote server\'s.'
 		);
 	}
+
+	/**
+	 * A collection decides how many replies it lists, the walk decides how many it fetches.
+	 *
+	 * @covers ::parse
+	 */
+	public function test_does_not_read_more_replies_than_its_budget() {
+		$items = array();
+		for ( $i = 0; $i < Replies::MAX_REPLIES + 50; ++$i ) {
+			$id                     = "https://remote.example/replies/$i";
+			$items[]                = $id;
+			$this->documents[ $id ] = array( 'id' => $id );
+		}
+
+		$found = ( new Replies() )->parse(
+			array(
+				'replies' => array(
+					'type'  => 'Collection',
+					'items' => $items,
+				),
+			)
+		);
+
+		$this->assertCount( Replies::MAX_REPLIES, $found );
+		$this->assertCount( Replies::MAX_REPLIES, $this->requested );
+	}
 }

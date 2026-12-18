@@ -246,4 +246,28 @@ class Test_In_Reply_To extends \WP_UnitTestCase {
 
 		$this->assertCount( In_Reply_To::MAX_DEPTH, $items );
 	}
+
+	/**
+	 * A parent that is only named is fetched, so the climb goes on past it.
+	 *
+	 * @covers ::parse
+	 */
+	public function test_fetches_a_parent_that_is_only_named() {
+		$root                             = array( 'id' => 'https://remote.example/notes/1' );
+		$parent                           = array(
+			'id'        => 'https://remote.example/notes/2',
+			'type'      => 'Note',
+			'inReplyTo' => $root['id'],
+		);
+		$this->documents[ $root['id'] ]   = $root;
+		$this->documents[ $parent['id'] ] = $parent;
+
+		$named = array(
+			'id'   => $parent['id'],
+			'type' => 'Note',
+		);
+
+		$this->assertSame( array( $parent, $root ), ( new In_Reply_To() )->parse( array( 'inReplyTo' => $named ) ) );
+		$this->assertSame( array( $parent['id'], $root['id'] ), $this->requested );
+	}
 }

@@ -9,6 +9,7 @@ namespace Activitypub\Tests\Conversation;
 
 use Activitypub\Conversation\Builder;
 use Activitypub\Conversation\Source;
+use Activitypub\Moderation;
 use Activitypub\Tests\Remote_Object_Stub;
 
 /**
@@ -233,7 +234,6 @@ class Test_Builder extends \WP_UnitTestCase {
 			'Link'      => array( 'href', 'Link' ),
 			'Link id'   => array( 'href', 'Link', true ),
 			'Image id'  => array( 'id', 'Image' ),
-			'href'      => array( 'href', null ),
 		);
 	}
 
@@ -546,5 +546,145 @@ class Test_Builder extends \WP_UnitTestCase {
 			$ids,
 			'09:00+02:00 is 07:00 UTC, so it comes before 08:00Z.'
 		);
+	}
+
+	/**
+	 * A parent is found by its id, also when it is a media object that carries a file URL.
+	 *
+	 * @covers ::build
+	 */
+	public function test_places_a_media_parent_before_its_reply() {
+		$parent                           = array(
+			'id'           => 'https://remote.example/videos/1',
+			'type'         => 'Video',
+			'url'          => 'https://remote.example/files/1.mp4',
+			'attributedTo' => 'https://remote.example/users/alice',
+			'published'    => '2026-03-01T00:00:00Z',
+		);
+		$reply                            = array(
+			'id'           => 'https://remote.example/notes/2',
+			'attributedTo' => 'https://remote.example/users/alice',
+			'published'    => '2026-01-01T00:00:00Z',
+			'inReplyTo'    => $parent,
+		);
+		$this->documents[ $parent['id'] ] = $parent;
+		$this->register_source( array( $reply ) );
+
+		$objects = ( new Builder( $parent['id'] ) )->build();
+
+		$this->assertSame( array( $parent['id'], $reply['id'] ), \array_column( $objects, 'id' ) );
+	}
+
+	/**
+	 * A candidate that is not kept costs a request all the same, so the fetches are counted.
+	 *
+	 * @covers ::build
+	 */
+	public function test_does_not_fetch_more_candidates_than_the_object_cap() {
+		$this->documents['https://remote.example/notes/1'] = array(
+			'id'           => 'https://remote.example/notes/1',
+			'attributedTo' => 'https://remote.example/users/alice',
+		);
+
+		// None of them is kept: the author is on another host than the object.
+		$many = array();
+		for ( $i = 0; $i < Builder::MAX_OBJECTS + 50; $i++ ) {
+			$many[] = array(
+				'id'           => "https://remote.example/foreign/$i",
+				'attributedTo' => 'https://other.example/users/eve',
+			);
+		}
+		$this->register_source( $many );
+
+		$objects = ( new Builder( 'https://remote.example/notes/1' ) )->build( array( 'stub' ) );
+
+		$this->assertCount( 1, $objects );
+		$this->assertCount( Builder::MAX_OBJECTS + 1, $this->requested );
+	}
+
+	/**
+	 * An object from a domain the site blocks is not kept.
+	 *
+	 * @covers ::build
+	 */
+	public function test_drops_an_object_the_site_blocks() {
+		Moderation::add_site_block( Moderation::TYPE_DOMAIN, 'blocked.example' );
+
+		$this->documents['https://remote.example/notes/1'] = array(
+			'id'           => 'https://remote.example/notes/1',
+			'attributedTo' => 'https://remote.example/users/alice',
+		);
+		$this->register_source(
+			array(
+				array(
+					'id'           => 'https://blocked.example/notes/2',
+					'attributedTo' => 'https://blocked.example/users/eve',
+				),
+				array(
+					'id'           => 'https://remote.example/notes/3',
+					'attributedTo' => 'https://remote.example/users/alice',
+				),
+			)
+		);
+
+		$objects = ( new Builder( 'https://remote.example/notes/1' ) )->build();
+
+		$this->assertSame( array( 'https://remote.example/notes/1', 'https://remote.example/notes/3' ), \array_column( $objects, 'id' ) );
+	}
+
+	/**
+	 * A reply to a local post is not kept when the author of that post blocks its actor.
+	 *
+	 * @covers ::build
+	 */
+	public function test_drops_a_reply_the_owner_of_the_post_blocks() {
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create( array( 'post_author' => $user_id ) );
+
+		// Blocking an actor stores its profile, so serve one.
+		$this->documents['https://remote.example/users/eve'] = array(
+			'id'                => 'https://remote.example/users/eve',
+			'type'              => 'Person',
+			'preferredUsername' => 'eve',
+			'inbox'             => 'https://remote.example/users/eve/inbox',
+		);
+		$this->assertTrue( (bool) Moderation::add_user_block( $user_id, Moderation::TYPE_ACTOR, 'https://remote.example/users/eve' ) );
+
+		$this->documents['https://remote.example/notes/1'] = array(
+			'id'           => 'https://remote.example/notes/1',
+			'attributedTo' => 'https://remote.example/users/alice',
+		);
+		$this->register_source(
+			array(
+				array(
+					'id'           => 'https://remote.example/notes/2',
+					'attributedTo' => 'https://remote.example/users/eve',
+					'inReplyTo'    => \get_permalink( $post_id ),
+				),
+			)
+		);
+
+		$objects = ( new Builder( 'https://remote.example/notes/1' ) )->build();
+
+		$this->assertSame( array( 'https://remote.example/notes/1' ), \array_column( $objects, 'id' ) );
+	}
+
+	/**
+	 * An entry of the sources filter that is not a source is left out.
+	 *
+	 * @covers ::get_sources
+	 */
+	public function test_leaves_out_a_source_that_is_not_one() {
+		\add_filter(
+			'activitypub_conversation_sources',
+			static function ( $sources ) {
+				$sources['broken'] = 'not a source';
+
+				return $sources;
+			}
+		);
+
+		$this->assertArrayNotHasKey( 'broken', Builder::get_sources() );
+		$this->assertArrayHasKey( 'context', Builder::get_sources() );
 	}
 }

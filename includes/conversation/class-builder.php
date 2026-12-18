@@ -7,10 +7,12 @@
 
 namespace Activitypub\Conversation;
 
+use Activitypub\Activity\Activity;
+use Activitypub\Moderation;
 use Activitypub\Proxy;
 
 use function Activitypub\is_same_host;
-use function Activitypub\object_to_uri;
+use function Activitypub\object_to_id;
 
 /**
  * Reconstructs the conversation a remote object belongs to.
@@ -27,11 +29,12 @@ use function Activitypub\object_to_uri;
 class Builder {
 
 	/**
-	 * How many objects one conversation may yield.
+	 * How many objects one conversation may yield, and how many candidates it may fetch for that.
 	 *
 	 * A thread is published by someone else and can be arbitrarily large, so the ceiling belongs
 	 * here rather than in the caller. Reaching it returns what was gathered: a partial
-	 * conversation is still better than none, and the work is already paid for.
+	 * conversation is still better than none, and the work is already paid for. Fetches are
+	 * counted as well, because a candidate that is not kept costs a request all the same.
 	 *
 	 * @var int
 	 */
@@ -69,13 +72,21 @@ class Builder {
 		 *
 		 * @param Source[] $sources The sources, keyed by name.
 		 */
-		return \apply_filters(
+		$sources = \apply_filters(
 			'activitypub_conversation_sources',
 			array(
 				'context'     => new Context(),
 				'replies'     => new Replies(),
 				'in_reply_to' => new In_Reply_To(),
 			)
+		);
+
+		// A filter can return anything, and only a source can be asked.
+		return \array_filter(
+			(array) $sources,
+			static function ( $source ) {
+				return $source instanceof Source;
+			}
 		);
 	}
 
@@ -102,9 +113,11 @@ class Builder {
 			$sources = \array_intersect_key( $sources, \array_flip( $names ) );
 		}
 
+		$fetches = 0;
+
 		foreach ( $sources as $source ) {
 			// `$collected` only grows, so once it is full no later source can add to it.
-			if ( \count( $collected ) >= self::MAX_OBJECTS ) {
+			if ( \count( $collected ) >= self::MAX_OBJECTS || $fetches >= self::MAX_OBJECTS ) {
 				break;
 			}
 
@@ -113,19 +126,17 @@ class Builder {
 			}
 
 			foreach ( $source->parse( $activity_object ) as $found ) {
-				if ( \count( $collected ) >= self::MAX_OBJECTS ) {
+				if ( \count( $collected ) >= self::MAX_OBJECTS || $fetches >= self::MAX_OBJECTS ) {
 					break;
 				}
 
-				$id = \is_array( $found ) ? ( $found['id'] ?? object_to_uri( $found ) ) : $found;
-				if ( \is_array( $found ) && 'Link' === ( $found['type'] ?? '' ) ) {
-					$id = object_to_uri( $found );
-				}
+				$id = object_to_id( $found );
 				if ( ! \is_string( $id ) || ! $id || isset( $collected[ $id ] ) ) {
 					continue;
 				}
 
 				// Collection membership is a claim; use the object served under its own id.
+				++$fetches;
 				$this->collect( Proxy::get( $id ), $collected );
 			}
 		}
@@ -163,6 +174,10 @@ class Builder {
 	 * be relied upon, so each object has to stand on its own under the binding the rest of the
 	 * plugin already applies: an id belongs to its author's host.
 	 *
+	 * None of them passed an inbox either, so the blocks an inbox applies are applied here, to the
+	 * object as the `Create` of its author: the blocks of the site, and those of whoever owns the
+	 * local content it replies to.
+	 *
 	 * @param array $activity_object The ActivityPub object.
 	 *
 	 * @return bool True when the object may be kept.
@@ -170,7 +185,21 @@ class Builder {
 	private function is_trustworthy( $activity_object ) {
 		// An object naming no author cannot be bound at all, which would make omitting the
 		// property the way around this check.
-		return is_same_host( $activity_object['id'], $activity_object['attributedTo'] ?? '' );
+		if ( ! is_same_host( $activity_object['id'], $activity_object['attributedTo'] ?? '' ) ) {
+			return false;
+		}
+
+		$activity = Activity::init_from_array(
+			array(
+				// Without an id of its own the activity would build one from the object's dates.
+				'id'     => $activity_object['id'],
+				'type'   => 'Create',
+				'actor'  => object_to_id( $activity_object['attributedTo'] ),
+				'object' => $activity_object,
+			)
+		);
+
+		return $activity instanceof Activity && ! Moderation::activity_is_blocked( $activity );
 	}
 
 	/**
@@ -238,7 +267,7 @@ class Builder {
 		// Marked before the parent is placed, so a cycle cannot recurse forever.
 		$placed[ $id ] = true;
 
-		$parent_id = object_to_uri( $objects[ $id ]['inReplyTo'] ?? '' );
+		$parent_id = object_to_id( $objects[ $id ]['inReplyTo'] ?? '' );
 
 		if ( $parent_id ) {
 			$this->place( $parent_id, $objects, $ordered, $placed );

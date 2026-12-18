@@ -660,6 +660,32 @@ function is_collection( $data ) {
 }
 
 /**
+ * Check if `$data` only names an object, so that the object itself still has to be fetched.
+ *
+ * That is a URI, a Link, or an object that carries nothing but its identity.
+ *
+ * @since unreleased
+ *
+ * @param mixed $data The data to check.
+ *
+ * @return boolean True if `$data` is a reference, false if it is an object or nothing usable.
+ */
+function is_reference( $data ) {
+	if ( ! \is_array( $data ) ) {
+		return \is_string( $data );
+	}
+
+	return 'Link' === ( $data['type'] ?? '' ) || ! \array_diff_key(
+		$data,
+		array(
+			'id'       => true,
+			'type'     => true,
+			'@context' => true,
+		)
+	);
+}
+
+/**
  * Private helper to check if $data is of a given type set.
  *
  * @param array|object|string $data  The data to check.

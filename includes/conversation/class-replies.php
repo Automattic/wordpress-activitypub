@@ -9,7 +9,8 @@ namespace Activitypub\Conversation;
 
 use Activitypub\Proxy;
 
-use function Activitypub\object_to_uri;
+use function Activitypub\is_reference;
+use function Activitypub\object_to_id;
 
 /**
  * Reaches a conversation by walking `replies` downward.
@@ -50,6 +51,16 @@ class Replies implements Source {
 	const MAX_COLLECTIONS = 20;
 
 	/**
+	 * How many replies one walk may read.
+	 *
+	 * A collection decides how many replies it lists, and a reply that is only named has to be
+	 * fetched. Without this the collections are counted, but not the requests for what they list.
+	 *
+	 * @var int
+	 */
+	const MAX_REPLIES = 100;
+
+	/**
 	 * Whether the object names a replies collection.
 	 *
 	 * @param array $activity_object The ActivityPub object.
@@ -69,9 +80,10 @@ class Replies implements Source {
 	 * @return array The ActivityPub objects found below it.
 	 */
 	public function parse( $activity_object ) {
-		$seen = array();
+		$seen   = array();
+		$budget = self::MAX_REPLIES;
 
-		return $this->descend( $activity_object, 0, $seen );
+		return $this->descend( $activity_object, 0, $seen, $budget );
 	}
 
 	/**
@@ -80,16 +92,17 @@ class Replies implements Source {
 	 * @param array $activity_object The object whose replies to read.
 	 * @param int   $depth           How many levels below the starting object this is.
 	 * @param array $seen            Visited collections, keyed by URI when available.
+	 * @param int   $budget          How many replies the walk may still read.
 	 *
 	 * @return array The ActivityPub objects found.
 	 */
-	private function descend( $activity_object, $depth, &$seen ) {
+	private function descend( $activity_object, $depth, &$seen, &$budget ) {
 		if ( $depth >= self::MAX_DEPTH || \count( $seen ) >= self::MAX_COLLECTIONS || ! $this->supports( $activity_object ) ) {
 			return array();
 		}
 
 		$collection = $activity_object['replies'];
-		$uri        = object_to_uri( $collection );
+		$uri        = object_to_id( $collection );
 
 		// A reply naming an ancestor's collection would otherwise walk the thread in circles.
 		if ( \is_string( $uri ) && $uri ) {
@@ -105,16 +118,14 @@ class Replies implements Source {
 		$found = array();
 
 		foreach ( Collection_Reader::read( $collection ) as $reply ) {
-			// Identity fields alone name a reference, not an object whose replies are available.
-			if ( \is_string( $reply ) || ( \is_array( $reply ) && ( 'Link' === ( $reply['type'] ?? '' ) || ! \array_diff_key(
-				$reply,
-				array(
-					'id'       => true,
-					'type'     => true,
-					'@context' => true,
-				)
-			) ) ) ) {
-				$uri = \is_array( $reply ) && 'Link' !== ( $reply['type'] ?? '' ) ? ( $reply['id'] ?? object_to_uri( $reply ) ) : object_to_uri( $reply );
+			if ( $budget <= 0 ) {
+				break;
+			}
+			--$budget;
+
+			// A reference names an object, it does not carry the replies of that object.
+			if ( is_reference( $reply ) ) {
+				$uri = object_to_id( $reply );
 				if ( ! \is_string( $uri ) || ! $uri ) {
 					continue;
 				}
@@ -128,7 +139,7 @@ class Replies implements Source {
 			$found[] = $reply;
 
 			// Appended rather than merged: `array_merge` copies the left side on every item.
-			foreach ( $this->descend( $reply, $depth + 1, $seen ) as $descendant ) {
+			foreach ( $this->descend( $reply, $depth + 1, $seen, $budget ) as $descendant ) {
 				$found[] = $descendant;
 			}
 		}
