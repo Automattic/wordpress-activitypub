@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Fix the link to FediDB after TLD change. And remove link to relaylist.com as it is no longer available.
