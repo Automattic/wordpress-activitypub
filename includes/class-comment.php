@@ -858,7 +858,7 @@ class Comment {
 				'label'          => \__( 'Dislikes', 'activitypub' ),
 				'singular'       => \__( 'Dislike', 'activitypub' ),
 				'description'    => 'A dislike is a small negative vote, sent by platforms like Lemmy or PieFed.',
-				'icon'           => $icon( 'dislike', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M20 12L19 4M10.7705 19.25C11.2291 19.25 11.6602 19.0315 11.9314 18.6617L16.9397 11.8322C16.9784 11.7795 16.9948 11.7138 16.9856 11.649L16.1227 5.60858C16.0523 5.11593 15.6304 4.75 15.1327 4.75H6.72751C6.29382 4.75 5.90956 5.02955 5.77606 5.44218L3.77889 11.6152C3.51769 12.4226 4.11964 13.25 4.96819 13.25H9.02424C9.65647 13.25 10.129 13.8311 10 14.45L9.3611 17.5167C9.17485 18.4107 9.8573 19.25 10.7705 19.25Z"/></svg>' ),
+				'icon'           => $icon( 'dislike', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><g transform="matrix(1 0 0 -1 0 24)"><path d="m3 12 1 8h1.5l-1-8H3Zm15.8-2h-4.4l.8-3.6c.3-1.3-.7-2.4-1.9-2.4h-.2c-.6 0-1.2.3-1.6.8l-5 6.6c-.3.4-.4.8-.4 1.2v.2l.7 5.4v.2c.2.9 1 1.5 1.9 1.5h8.2c.9 0 1.7-.6 1.9-1.4l1.8-6c.4-1.3-.6-2.6-1.9-2.6Zm.5 2.1-1.8 6c0 .2-.3.4-.5.4H8.8c-.3 0-.5-.2-.5-.4l-.7-5.4v-.4l5-6.6c0-.1.2-.2.4-.2h.2c.3 0 .6.3.5.6l-.8 3.6c-.1.4 0 .9.3 1.3s.7.6 1.2.6h4.4c.3 0 .6.3.5.6Z"/></g></svg>' ),
 				'class'          => 'p-dislike',
 				'type'           => 'dislike',
 				'collection'     => 'dislikes',
