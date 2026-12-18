@@ -1,4 +1,0 @@
-Significance: patch
-Type: fixed
-
-Mastodon apps no longer show the blog profile as the author of visitor comments on multisite networks.

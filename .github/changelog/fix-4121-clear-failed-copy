@@ -1,4 +1,0 @@
-Significance: patch
-Type: fixed
-
-A failed copy message in the dialogs is now cleared after a second instead of staying until the next click.

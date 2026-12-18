@@ -213,7 +213,7 @@ class Activity extends Base_Object {
 	 * A response (`Accept`, `Reject`, `TentativeAccept`, `TentativeReject`) takes nothing over
 	 * from the activity it answers, and embeds that activity without its audience.
 	 *
-	 * @since unreleased A response takes nothing over from the activity it answers.
+	 * @since 9.6.0 A response takes nothing over from the activity it answers.
 	 *
 	 * @return void
 	 */

@@ -1,4 +1,0 @@
-Significance: patch
-Type: security
-
-On multisite networks, an approval to be featured in a collection now only counts on the site that gave it. Existing approvals on networks are removed and can be requested again.

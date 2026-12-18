@@ -223,7 +223,7 @@ function is_ap_post( $post ) {
 /**
  * Check if a post is a cached remote actor.
  *
- * @since unreleased
+ * @since 9.6.0
  *
  * @param mixed $post The post object or ID.
  *

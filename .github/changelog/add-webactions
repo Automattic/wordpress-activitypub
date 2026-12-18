@@ -1,4 +1,0 @@
-Significance: minor
-Type: added
-
-The Follow, Like, Repost, Quote and Reply buttons are marked as IndieWeb web actions, so browser extensions and other tools can recognize them.

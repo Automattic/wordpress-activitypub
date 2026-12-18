@@ -1,4 +1,0 @@
-Significance: patch
-Type: fixed
-
-The Reader no longer shows an empty feed to users who cannot edit the posts of others, like Authors.
