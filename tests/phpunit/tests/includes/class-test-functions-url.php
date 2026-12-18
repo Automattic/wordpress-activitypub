@@ -70,6 +70,31 @@ class Test_Functions_Url extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The WebFinger host keeps the `www.` of the site unless the site owner chose to leave it out.
+	 *
+	 * @covers \Activitypub\webfinger_host
+	 */
+	public function test_webfinger_host() {
+		$home     = 'https://www.example.org';
+		$set_home = static function () use ( &$home ) {
+			return $home;
+		};
+		\add_filter( 'pre_option_home', $set_home );
+
+		$this->assertSame( 'www.example.org', \Activitypub\webfinger_host() );
+
+		\update_option( 'activitypub_webfinger_without_www', '1' );
+		$this->assertSame( 'example.org', \Activitypub\webfinger_host() );
+
+		// Other subdomains are kept.
+		$home = 'https://blog.example.org';
+		$this->assertSame( 'blog.example.org', \Activitypub\webfinger_host() );
+
+		\remove_filter( 'pre_option_home', $set_home );
+		\delete_option( 'activitypub_webfinger_without_www' );
+	}
+
+	/**
 	 * Internationalized hosts are converted to their A-label, everything else is returned as it is.
 	 *
 	 * @covers \Activitypub\to_ascii_host

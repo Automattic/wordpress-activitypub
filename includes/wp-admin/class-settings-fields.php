@@ -12,6 +12,7 @@ use Activitypub\Moderation;
 
 use function Activitypub\get_post_type_description;
 use function Activitypub\home_host;
+use function Activitypub\normalize_host;
 
 /**
  * Class Settings_Fields.
@@ -153,6 +154,18 @@ class Settings_Fields {
 			'activitypub_general',
 			array( 'label_for' => 'activitypub_use_opengraph' )
 		);
+
+		// Only a host with a leading `www.` has something to leave out.
+		if ( normalize_host( home_host() ) !== home_host() ) {
+			\add_settings_field(
+				'activitypub_webfinger_without_www',
+				\__( 'Profile handles', 'activitypub' ),
+				array( self::class, 'render_webfinger_without_www_field' ),
+				'activitypub_settings',
+				'activitypub_general',
+				array( 'label_for' => 'activitypub_webfinger_without_www' )
+			);
+		}
 
 		\add_settings_field(
 			'activitypub_attribution_domains',
@@ -490,6 +503,43 @@ class Settings_Fields {
 				<input type="checkbox" id="activitypub_use_opengraph" name="activitypub_use_opengraph" value="1" <?php \checked( '1', $value ); ?> />
 				<?php echo \wp_kses( \__( 'Automatically add <code>&lt;meta name="fediverse:creator" /&gt;</code> tags for Authors and the Blog-User. You can read more about the feature on the <a href="https://blog.joinmastodon.org/2024/07/highlighting-journalism-on-mastodon/" target="_blank">Mastodon Blog</a>.', 'activitypub' ), 'post' ); ?>
 			</label>
+		</p>
+		<?php
+	}
+
+	/**
+	 * Render the field to leave out the leading `www.` in profile handles.
+	 *
+	 * @since unreleased
+	 *
+	 * @return void
+	 */
+	public static function render_webfinger_without_www_field() {
+		$value = (string) \get_option( 'activitypub_webfinger_without_www', '0' );
+		$host  = home_host();
+		$short = normalize_host( $host );
+		?>
+		<p>
+			<label>
+				<input type="checkbox" id="activitypub_webfinger_without_www" name="activitypub_webfinger_without_www" value="1" <?php \checked( '1', $value ); ?> />
+				<?php
+				\printf(
+					/* translators: 1: The host without www, e.g. example.org. 2: The host with www, e.g. www.example.org. */
+					\esc_html__( 'Use %1$s instead of %2$s in the handles of your profiles.', 'activitypub' ),
+					'<code>@' . \esc_html( $short ) . '</code>',
+					'<code>@' . \esc_html( $host ) . '</code>'
+				);
+				?>
+			</label>
+		</p>
+		<p class="description">
+			<?php
+			\printf(
+				/* translators: %s: The WebFinger URL on the host without www, e.g. https://example.org/.well-known/webfinger. */
+				\esc_html__( 'Only enable this if %s reaches this site, directly or by a redirect. Existing followers keep following you, but the handle they see changes when their server refreshes your profile, which can take a while. Some platforms, such as Pixelfed and Misskey, build the handle from the address of the profile and keep showing the one with www.', 'activitypub' ),
+				'<code>' . \esc_html( 'https://' . $short . '/.well-known/webfinger' ) . '</code>'
+			);
+			?>
 		</p>
 		<?php
 	}

@@ -17,6 +17,7 @@ use function Activitypub\get_rest_url_by_path;
 use function Activitypub\is_blog_public;
 use function Activitypub\is_single_user;
 use function Activitypub\site_icon;
+use function Activitypub\webfinger_host;
 
 /**
  * Blog class.
@@ -449,7 +450,7 @@ class Blog extends Actor {
 	 * @return string The Webfinger-Identifier.
 	 */
 	public function get_webfinger() {
-		return $this->get_preferred_username() . '@' . \wp_parse_url( \home_url(), \PHP_URL_HOST );
+		return $this->get_preferred_username() . '@' . webfinger_host();
 	}
 
 	/**
