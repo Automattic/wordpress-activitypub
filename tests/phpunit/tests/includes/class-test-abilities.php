@@ -74,6 +74,7 @@ class Test_Abilities extends \WP_UnitTestCase {
 			$this->assertArrayHasKey( 'user_id', $input_schema['properties'], $name );
 			$this->assertNotEmpty( $ability->get_output_schema(), $name );
 			$this->assertTrue( $ability->get_meta_item( 'show_in_rest' ), $name );
+			$this->assertTrue( $ability->get_meta_item( 'public' ), $name );
 
 			foreach ( array( 'readonly', 'destructive', 'idempotent' ) as $annotation ) {
 				$this->assertIsBool( $annotations[ $annotation ] ?? null, \sprintf( '%s: %s', $name, $annotation ) );

@@ -126,7 +126,7 @@ includes/
 
 - `activitypub.php` hooks `Abilities::register_categories()` into `wp_abilities_api_categories_init` and `Abilities::register_abilities()` into `wp_abilities_api_init`. Both actions only fire when the Abilities API exists, so there is no version check.
 - An ability class stands for one domain and holds several abilities. It extends `Ability\Base` and returns its abilities from `get_abilities()`.
-- `Ability\Base` registers them, sets the permission callback unless an ability brings its own, and decides which local actor an ability acts as (`get_actor_id()`).
+- `Ability\Base` registers them, sets the permission callback unless an ability brings its own, and decides which local actor an ability acts as (`get_actor_id()`). It marks every ability as `public`, which is what offers it to clients like agents and the REST API (WordPress 7.1+), and sets `show_in_rest` for older versions.
 - The callbacks are closures that call private methods, so an ability can only be run through the Abilities API.
 
 ## Adding an ability

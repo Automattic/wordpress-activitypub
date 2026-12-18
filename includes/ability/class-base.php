@@ -49,7 +49,14 @@ abstract class Base {
 				},
 			);
 
-			$args['meta'] = \array_merge( array( 'show_in_rest' => true ), $args['meta'] ?? array() );
+			// `public` offers an ability to clients like agents (WordPress 7.1+), `show_in_rest` is its REST part for older versions.
+			$args['meta'] = \array_merge(
+				array(
+					'public'       => true,
+					'show_in_rest' => true,
+				),
+				$args['meta'] ?? array()
+			);
 
 			\wp_register_ability( $name, $args );
 		}
