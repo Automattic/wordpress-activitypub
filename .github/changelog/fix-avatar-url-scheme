@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Profile pictures of Fediverse comments now also load on phones when the site address is set to http but the site is shown over https.
