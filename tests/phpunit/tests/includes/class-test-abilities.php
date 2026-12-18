@@ -66,7 +66,7 @@ class Test_Abilities extends \WP_UnitTestCase {
 		$names = \array_keys( $this->get_abilities() );
 		\sort( $names );
 
-		$this->assertSame( array( 'activitypub/follow', 'activitypub/get-following', 'activitypub/unfollow' ), $names );
+		$this->assertSame( array( 'activitypub/follow', 'activitypub/get-following', 'activitypub/get-profile', 'activitypub/unfollow' ), $names );
 	}
 
 	/**

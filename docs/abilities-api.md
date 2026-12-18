@@ -58,7 +58,31 @@ Each ability also declares the annotations `readonly`, `destructive` and `idempo
 
 ## Ability reference
 
-All abilities are in the `activitypub-social` category. Every input is an object and takes no properties other than the ones listed.
+The abilities are in two categories: `activitypub-profile` and `activitypub-social`. Every input is an object and takes no properties other than the ones listed.
+
+### `activitypub/get-profile`
+
+Shows the Fediverse profile of the site or the current author. *Readonly · idempotent.* Category `activitypub-profile`.
+
+| Input | Type | Required | Notes |
+|-------|------|----------|-------|
+| `user_id` | integer | no | The local actor, see above. |
+
+**Returns:**
+
+```jsonc
+{
+  "kind": "author",                      // "blog" or "author"
+  "handle": "alice@example.com",          // what people search for to follow the profile
+  "id": "https://example.com/?author=1",  // the address that identifies the profile
+  "url": "https://example.com/author/alice/",
+  "name": "Alice",
+  "followers_count": 12,
+  "following_count": 3                   // accepted follows only
+}
+```
+
+An answer also means that the site is on the Fediverse. When the plugin is not active, the ability does not exist.
 
 ### `activitypub/get-following`
 
@@ -121,7 +145,8 @@ includes/
 ├── class-abilities.php              # Registers the categories and lists the ability classes
 └── ability/
     ├── class-base.php               # Registration, permission, and who an ability acts as
-    └── class-following.php          # activitypub/get-following, follow, unfollow
+    ├── class-following.php          # activitypub/get-following, follow, unfollow
+    └── class-profile.php            # activitypub/get-profile
 ```
 
 - `activitypub.php` hooks `Abilities::register_categories()` into `wp_abilities_api_categories_init` and `Abilities::register_abilities()` into `wp_abilities_api_init`. Both actions only fire when the Abilities API exists, so there is no version check.
@@ -140,7 +165,6 @@ Other plugins register their own abilities on core's `wp_abilities_api_categorie
 
 ## Planned
 
-- The own profile: handle, address and the number of followers.
 - Statistics: posts, reactions and the most popular posts of a period.
 - Account aliases, to prepare a move to this site.
 - Following several accounts in one call.

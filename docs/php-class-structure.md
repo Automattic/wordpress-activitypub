@@ -20,7 +20,8 @@ wordpress-activitypub/
 │   │
 │   ├── ability/                # WordPress Abilities API registrations
 │   │   ├── class-base.php
-│   │   └── class-following.php
+│   │   ├── class-following.php
+│   │   └── class-profile.php
 │   │
 │   ├── activity/               # Activity type implementations
 │   │   ├── class-accept.php

@@ -9,6 +9,7 @@
 namespace Activitypub;
 
 use Activitypub\Ability\Following;
+use Activitypub\Ability\Profile;
 
 /**
  * Abilities class.
@@ -31,6 +32,14 @@ class Abilities {
 	 */
 	public static function register_categories() {
 		\wp_register_ability_category(
+			'activitypub-profile',
+			array(
+				'label'       => \__( 'Profile', 'activitypub' ),
+				'description' => \__( 'The Fediverse profile of this site and its authors.', 'activitypub' ),
+			)
+		);
+
+		\wp_register_ability_category(
 			'activitypub-social',
 			array(
 				'label'       => \__( 'Social', 'activitypub' ),
@@ -50,5 +59,6 @@ class Abilities {
 	 */
 	public static function register_abilities() {
 		Following::register();
+		Profile::register();
 	}
 }

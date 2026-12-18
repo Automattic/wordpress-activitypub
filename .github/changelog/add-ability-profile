@@ -1,0 +1,4 @@
+Significance: minor
+Type: added
+
+Agents and other plugins can now read the Fediverse profile of the site or an author, with its handle and the number of followers, through the WordPress Abilities API.
