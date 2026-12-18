@@ -121,10 +121,10 @@ class Options {
 			'activitypub',
 			'activitypub_webfinger_without_www',
 			array(
-				'type'              => 'integer',
+				'type'              => 'boolean',
 				'description'       => 'Leave out the leading "www." of the site host in the profile handles.',
-				'default'           => '0',
-				'sanitize_callback' => 'absint',
+				'default'           => false,
+				'sanitize_callback' => 'rest_sanitize_boolean',
 			)
 		);
 

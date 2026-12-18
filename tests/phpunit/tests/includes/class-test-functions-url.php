@@ -90,6 +90,16 @@ class Test_Functions_Url extends \WP_UnitTestCase {
 		$home = 'https://WWW.Example.org';
 		$this->assertSame( 'Example.org', \Activitypub\webfinger_host() );
 
+		// Any value that means "on" turns it on, and "off" values turn it off.
+		$home = 'https://www.example.org';
+		\update_option( 'activitypub_webfinger_without_www', 2 );
+		$this->assertSame( 'example.org', \Activitypub\webfinger_host() );
+		\update_option( 'activitypub_webfinger_without_www', 'false' );
+		$this->assertSame( 'www.example.org', \Activitypub\webfinger_host() );
+		\update_option( 'activitypub_webfinger_without_www', '0' );
+		$this->assertSame( 'www.example.org', \Activitypub\webfinger_host() );
+		\update_option( 'activitypub_webfinger_without_www', true );
+
 		// Other subdomains are kept.
 		$home = 'https://blog.example.org';
 		$this->assertSame( 'blog.example.org', \Activitypub\webfinger_host() );

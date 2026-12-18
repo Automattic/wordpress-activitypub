@@ -514,13 +514,13 @@ class Settings_Fields {
 	 * @return void
 	 */
 	public static function render_webfinger_without_www_field() {
-		$value = (string) \get_option( 'activitypub_webfinger_without_www', '0' );
+		$value = \rest_sanitize_boolean( \get_option( 'activitypub_webfinger_without_www', false ) );
 		$host  = home_host();
 		$short = \substr( $host, 4 );
 		?>
 		<p>
 			<label>
-				<input type="checkbox" id="activitypub_webfinger_without_www" name="activitypub_webfinger_without_www" value="1" <?php \checked( '1', $value ); ?> />
+				<input type="checkbox" id="activitypub_webfinger_without_www" name="activitypub_webfinger_without_www" value="1" <?php \checked( $value ); ?> />
 				<?php
 				\printf(
 					/* translators: 1: The host without www, e.g. example.org. 2: The host with www, e.g. www.example.org. */
