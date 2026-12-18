@@ -1114,7 +1114,8 @@ class Post extends Base {
 			switch ( $block['blockName'] ) {
 				case 'core/image':
 				case 'core/cover':
-					if ( ! empty( $block['attrs']['id'] ) ) {
+					// An image marked as decorative carries no information, and an attachment cannot say so.
+					if ( ! empty( $block['attrs']['id'] ) && empty( $block['attrs']['isDecorative'] ) ) {
 						$alt       = '';
 						$processor = new \WP_HTML_Tag_Processor( $block['innerHTML'] );
 						if ( $processor->next_tag( array( 'tag_name' => 'img' ) ) ) {

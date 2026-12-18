@@ -506,6 +506,13 @@ abstract class Base {
 		// This linter warning is a false positive - we have to re-count each time here as we modify $images.
 		// phpcs:ignore Squiz.PHP.DisallowSizeFunctionsInLoops.Found
 		while ( $tags->next_tag( array( 'tag_name' => 'img' ) ) && ( \count( $images ) <= $max_images ) ) {
+			// A decorative image carries no information, and an attachment cannot say so.
+			// Of a list of roles, the first one counts.
+			$role = \strtok( \strtolower( (string) $tags->get_attribute( 'role' ) ), " \t\n\r\f" );
+			if ( \in_array( $role, array( 'none', 'presentation' ), true ) ) {
+				continue;
+			}
+
 			/**
 			 * Filter the image source URL.
 			 *
