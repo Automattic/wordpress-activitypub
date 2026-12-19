@@ -1,18 +1,20 @@
 # Connecting an ActivityPub client to your site
 
-The plugin supports the ActivityPub Client-to-Server (C2S) protocol, allowing third-party apps to create, edit, and delete posts on your behalf.
+The plugin supports the ActivityPub Client-to-Server (C2S) protocol, allowing third-party apps to read your timeline and to create, edit, and delete posts on your behalf.
 
 ## Enable C2S
 
-Go to **Settings > ActivityPub > Advanced** and enable **Client-to-Server**.
+Go to **Settings > ActivityPub > Advanced** and enable **ActivityPub API**.
+
+The **Advanced** tab is hidden by default. Turn it on under **Screen Options** on the ActivityPub settings page, or open the settings with `&tab=advanced` appended to the URL. See [Advanced Settings](advanced-settings.md) for details.
 
 ## Connect a client
 
-1. Open an ActivityPub C2S client (e.g. [box](https://github.com/go-ap/box)).
+1. Open an ActivityPub C2S client (e.g. [box](https://git.sr.ht/~mariusor/box)).
 2. Point it at your site's actor URL (e.g. `https://example.com/author/yourname`).
 3. The client will discover the OAuth endpoints from your actor profile and start the authorization flow.
 4. Log in to WordPress when prompted and approve the request.
-5. The client receives an access token and can now post to your outbox.
+5. The client receives an access token and can now read your inbox and post to your outbox.
 
 ## Register a client manually
 
@@ -26,9 +28,49 @@ If your client does not support dynamic registration, you can register it from y
 
 The **Connected Applications** section on your profile page lists all active OAuth tokens. You can revoke individual tokens or all of them at once.
 
+## Discovery
+
+A client finds everything it needs from the actor profile or the site's domain:
+
+- The actor's `endpoints` list `oauthAuthorizationEndpoint`, `oauthTokenEndpoint`, `oauthRegistrationEndpoint`, `proxyUrl`, `proxyEventStream`, and `actorAutocomplete`.
+- `/.well-known/oauth-authorization-server` returns the OAuth server metadata ([RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)), including the supported scopes and grant types.
+- `/.well-known/activitypub-client-config` returns the client configuration ([FEP-65ca](https://codeberg.org/fediverse/fep/src/branch/main/fep/65ca/fep-65ca.md)).
+
+## Authorization
+
+- Clients use the authorization code flow with PKCE. Only the `S256` challenge method is supported, and PKCE is required by default.
+- Access tokens expire after one hour. Clients renew them with the refresh token they receive along with the access token.
+- The scopes are `read`, `write`, and `push`. The canonical scope names of the [ActivityPub API](https://github.com/swicg/activitypub-api), such as `activitypub:read:all`, are accepted as well.
+- An access token only works for the plugin's own endpoints under `/wp-json/activitypub/1.0/`. Other REST API routes of your site reject it.
+
+## Reading
+
+With the `read` scope, a client can read what arrives for you and fetch remote content through your site.
+
+### Inbox
+
+`GET /wp-json/activitypub/1.0/actors/{id}/inbox` returns the activities your actor received, for example the posts of the accounts you follow. The response is an `OrderedCollection`. Use the `page` and `per_page` parameters to page through it.
+
+### Live updates
+
+The inbox lists its event stream in the `eventStream` property. `GET /wp-json/activitypub/1.0/actors/{id}/inbox/stream` sends new items as [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html):
+
+- `Add` for a new item, for example a `Create`, `Announce`, or `Like`.
+- `Remove` for an item that was taken back with `Undo`.
+
+Every event carries an `id`. A client that reconnects with the `Last-Event-ID` header continues after the last event it received.
+
+### Remote content
+
+Clients do not need to contact other servers themselves:
+
+- `proxyUrl` (`POST /wp-json/activitypub/1.0/proxy`) fetches a remote object or actor through your site, as described in the [ActivityPub specification](https://www.w3.org/TR/activitypub/#actor-objects). Pass its HTTPS URL or a handle such as `user@example.com` as `id`.
+- `proxyEventStream` (`GET /wp-json/activitypub/1.0/proxy/stream`) relays the event stream of a remote actor. Pass the actor's URL or handle as `id`.
+- `actorAutocomplete` (`GET /wp-json/activitypub/1.0/actors/autocomplete?q=…`) suggests actors while the user types a handle.
+
 ## Supported activities
 
-Clients can POST these activities to your outbox:
+Clients with the `write` scope can POST these activities to your outbox:
 
 - **Create** (Note or Article) — creates a WordPress post
 - **Update** — updates an existing post
