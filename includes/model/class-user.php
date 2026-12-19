@@ -15,6 +15,7 @@ use function Activitypub\get_attribution_domains;
 use function Activitypub\get_rest_url_by_path;
 use function Activitypub\is_blog_public;
 use function Activitypub\user_can_activitypub;
+use function Activitypub\webfinger_host;
 
 /**
  * User class.
@@ -366,7 +367,7 @@ class User extends Actor {
 	 * @return string The Webfinger-Identifier.
 	 */
 	public function get_webfinger() {
-		return $this->get_preferred_username() . '@' . \wp_parse_url( \home_url(), \PHP_URL_HOST );
+		return $this->get_preferred_username() . '@' . webfinger_host();
 	}
 
 	/**
