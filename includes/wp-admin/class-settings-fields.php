@@ -386,10 +386,11 @@ class Settings_Fields {
 			return;
 		}
 
-		$allow_likes   = \get_option( 'activitypub_allow_likes', '1' );
-		$allow_reposts = \get_option( 'activitypub_allow_reposts', '1' );
-		$auto_approve  = \get_option( 'activitypub_auto_approve_reactions', '0' );
-		$images        = \get_option( 'activitypub_allow_comment_images', '0' );
+		$allow_likes    = \get_option( 'activitypub_allow_likes', '1' );
+		$allow_reposts  = \get_option( 'activitypub_allow_reposts', '1' );
+		$allow_dislikes = \get_option( 'activitypub_allow_dislikes', '0' );
+		$auto_approve   = \get_option( 'activitypub_auto_approve_reactions', '0' );
+		$images         = \get_option( 'activitypub_allow_comment_images', '0' );
 		?>
 		<fieldset>
 			<p>
@@ -402,6 +403,12 @@ class Settings_Fields {
 				<label>
 					<input type="checkbox" name="activitypub_allow_reposts" value="1" <?php \checked( '1', $allow_reposts ); ?> />
 					<?php \esc_html_e( 'Receive reblogs (boosts)', 'activitypub' ); ?>
+				</label>
+			</p>
+			<p>
+				<label>
+					<input type="checkbox" name="activitypub_allow_dislikes" value="1" <?php \checked( '1', $allow_dislikes ); ?> />
+					<?php \esc_html_e( 'Receive dislikes (downvotes from platforms like Lemmy)', 'activitypub' ); ?>
 				</label>
 			</p>
 			<p class="interactions description"><?php \esc_html_e( 'Types of interactions from the Fediverse your blog should accept.', 'activitypub' ); ?></p>
@@ -541,7 +548,7 @@ class Settings_Fields {
 				)
 			);
 			?>
-			<?php echo \wp_kses( \__( 'You can find a list of public relays on <a href="https://relaylist.com/" target="_blank">relaylist.com</a> or on <a href="https://fedidb.org/software/activity-relay" target="_blank">FediDB</a>.', 'activitypub' ), 'default' ); ?>
+			<?php echo \wp_kses( \__( 'You can find a list of public relays on <a href="https://fedidb.com/software/activity-relay" target="_blank">FediDB</a>.', 'activitypub' ), 'default' ); ?>
 		</p>
 		<?php
 	}

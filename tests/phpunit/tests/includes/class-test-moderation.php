@@ -1490,4 +1490,38 @@ class Test_Moderation extends \WP_UnitTestCase {
 
 		$this->assertTrue( Moderation::activity_is_blocked_for_user( $activity, $this->test_user_id ) );
 	}
+
+	/**
+	 * A fetched object is checked as the Create of its author, without the data of the current request.
+	 *
+	 * @covers ::object_is_blocked
+	 */
+	public function test_object_is_blocked() {
+		$object = array(
+			'id'           => 'https://remote.example/notes/1',
+			'type'         => 'Note',
+			'attributedTo' => 'https://remote.example/users/alice',
+			'content'      => 'Hello',
+			// Other servers decide the types, and a list is no date.
+			'published'    => array( '2026-01-01T00:00:00Z' ),
+		);
+
+		$this->assertFalse( Moderation::object_is_blocked( $object ) );
+
+		// The address of whoever runs the fetch says nothing about the author.
+		$address                = $_SERVER['REMOTE_ADDR'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$_SERVER['REMOTE_ADDR'] = '203.0.113.7';
+		\update_option( 'disallowed_keys', '203.0.113.7' );
+		$blocked = Moderation::object_is_blocked( $object );
+		if ( null === $address ) {
+			unset( $_SERVER['REMOTE_ADDR'] );
+		} else {
+			$_SERVER['REMOTE_ADDR'] = $address;
+		}
+		\update_option( 'disallowed_keys', '' );
+		$this->assertFalse( $blocked );
+
+		Moderation::add_site_block( Moderation::TYPE_DOMAIN, 'remote.example' );
+		$this->assertTrue( Moderation::object_is_blocked( $object ) );
+	}
 }
