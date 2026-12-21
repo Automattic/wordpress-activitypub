@@ -20,13 +20,13 @@ The **Advanced** tab is hidden by default. Turn it on under **Screen Options** o
 
 If your client does not support dynamic registration, you can register it from your WordPress profile:
 
-1. Go to **Users > Profile > Connected Applications**.
+1. Go to **Users > Profile** and scroll to **OAuth Applications**.
 2. Enter the application name and redirect URI, then click **Register Application**.
 3. Copy the client ID shown in the notice and configure it in your client.
 
 ## Manage connected apps
 
-The **Connected Applications** section on your profile page lists all active OAuth tokens. You can revoke individual tokens or all of them at once.
+The **OAuth Applications** section on your profile page lists all active OAuth tokens under **Active Tokens**. You can revoke individual tokens or all of them at once.
 
 ## Discovery
 
@@ -49,7 +49,7 @@ With the `read` scope, a client can read what arrives for you and fetch remote c
 
 ### Inbox
 
-`GET /wp-json/activitypub/1.0/actors/{id}/inbox` returns the activities your actor received, for example the posts of the accounts you follow. The response is an `OrderedCollection`. Use the `page` and `per_page` parameters to page through it.
+`GET /wp-json/activitypub/1.0/actors/{id}/inbox` returns the activities your actor received, for example the posts of the accounts you follow. The response is an `OrderedCollection`. Use the `page` and `per_page` parameters to page through it. By default, received activities are kept for 180 days.
 
 ### Live updates
 
@@ -69,11 +69,15 @@ Clients do not need to contact other servers themselves:
 
 Clients with the `write` scope can POST these activities to your outbox:
 
-- **Create** (Note or Article) — creates a WordPress post
+- **Create** (Note or Article) — creates a WordPress post; a reply to a post or comment on your site becomes a comment
 - **Update** — updates an existing post
-- **Delete** — trashes a post
-- **Follow** / **Undo Follow** — manage who you follow
+- **Delete** — trashes a post or a comment
+- **Follow** — follow a remote actor
 - **Like** — like a remote object
 - **Announce** — boost/reblog a remote object
+- **Block** — block a remote actor
+- **Undo** — takes back an earlier activity, for example a Follow, Like, Announce, or Block
+- **Add** / **Remove** — add a post to your featured collection or remove it; the post becomes sticky or stops being sticky
+- **Arrive** — a check-in; creates a post with the location
 
-Notes are created with the "status" post format. Articles use the `name` field as the post title and `summary` as the excerpt. Hashtags in content are automatically saved as WordPress tags.
+Notes are created with the "status" post format. Articles use the `name` field as the post title and `summary` as the excerpt. Hashtags in content are saved as WordPress tags when the **Hashtags** setting is enabled.
