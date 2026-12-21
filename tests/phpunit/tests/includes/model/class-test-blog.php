@@ -132,6 +132,28 @@ class Test_Blog extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The handle of the blog leaves out the `www.` of the site only when the site owner chose so.
+	 *
+	 * @covers ::get_webfinger
+	 */
+	public function test_get_webfinger_without_www() {
+		$home = static function () {
+			return 'https://www.example.org';
+		};
+		\add_filter( 'pre_option_home', $home );
+		\update_option( 'activitypub_blog_identifier', 'news' );
+
+		$this->assertSame( 'news@www.example.org', ( new Blog() )->get_webfinger() );
+
+		\update_option( 'activitypub_webfinger_without_www', '1' );
+		$this->assertSame( 'news@example.org', ( new Blog() )->get_webfinger() );
+
+		\remove_filter( 'pre_option_home', $home );
+		\delete_option( 'activitypub_webfinger_without_www' );
+		\delete_option( 'activitypub_blog_identifier' );
+	}
+
+	/**
 	 * Test the custom blog name and its fallback to the site title.
 	 *
 	 * @covers ::get_name

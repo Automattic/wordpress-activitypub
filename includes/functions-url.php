@@ -324,6 +324,27 @@ function home_host() {
 }
 
 /**
+ * Retrieves the host used in the WebFinger handles of the site's profiles.
+ *
+ * This is the host of the site, without a leading `www.` when the site owner chose so in the
+ * settings. WebFinger lookups for both forms are answered either way, see {@see is_local_host()}.
+ *
+ * @since unreleased
+ *
+ * @return string The host for WebFinger handles.
+ */
+function webfinger_host() {
+	$host = home_host();
+
+	// Hosts are case-insensitive, so `WWW.` is left out as well.
+	if ( \rest_sanitize_boolean( \get_option( 'activitypub_webfinger_without_www', false ) ) && 0 === \stripos( $host, 'www.' ) ) {
+		$host = \substr( $host, 4 );
+	}
+
+	return $host;
+}
+
+/**
  * Get the base URL for uploads.
  *
  * @return string The upload base URL.
