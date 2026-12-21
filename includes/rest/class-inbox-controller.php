@@ -12,6 +12,7 @@ use Activitypub\Collection\Actors;
 use Activitypub\Collection\Following;
 use Activitypub\Collection\Inbox;
 use Activitypub\Collection\Remote_Actors;
+use Activitypub\Comment;
 use Activitypub\Moderation;
 use Activitypub\Proxy;
 
@@ -492,10 +493,15 @@ class Inbox_Controller extends \WP_REST_Controller {
 		}
 
 		/*
-		 * Still nobody: a reaction to a post or a comment of this site belongs to its owner, also
-		 * when the sender names no recipient. The blog answers for an author who has no actor.
+		 * Still nobody: a reaction (a Like, a Dislike, a boost) to a post or a comment of this site
+		 * belongs to its owner, also when the sender names no recipient, and so does its Undo.
+		 * Nothing is sent back for a reaction; a request is answered, so it has to name who it asks.
+		 * The blog stands in for an author who has no actor.
 		 */
-		if ( empty( $user_ids ) ) {
+		$type = $activity['type'] ?? '';
+		$type = 'Undo' === $type ? ( $activity['object']['type'] ?? '' ) : $type;
+
+		if ( empty( $user_ids ) && \is_string( $type ) && Comment::get_comment_type_by_activity_type( $type ) ) {
 			foreach ( Moderation::get_content_owners( $activity ) as $owner ) {
 				$owner = user_can_activitypub( $owner ) ? $owner : Actors::BLOG_USER_ID;
 

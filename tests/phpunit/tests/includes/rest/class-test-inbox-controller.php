@@ -483,7 +483,9 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	 * A handler on such a hook never runs when the shared inbox finds no recipient, and some servers
 	 * (Pixelfed, for a Like and its Undo) send to the shared inbox without `to` or `cc`.
 	 *
-	 * - `owner`:  the owner of the post or comment of this site that the activity targets.
+	 * - `owner`:  the owner of the post or comment of this site that the activity targets. Only for
+	 *             a reaction and its Undo: nothing is sent back for those.
+	 * - `named`:  nobody. The type is answered, so it has to name who it asks.
 	 * - `actor`:  the actor of this site in `object`.
 	 * - `follow`: the actor of the Follow that the activity answers.
 	 * - `once`:   the type is also handled once per activity, on a hook that needs no recipient.
@@ -495,7 +497,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		'dislike'         => 'owner',
 		'announce'        => 'owner',
 		'undo'            => 'owner',
-		'quote_request'   => 'owner',
+		'quote_request'   => 'named',
 		'follow'          => 'actor',
 		'feature_request' => 'actor',
 		'accept'          => 'follow',
@@ -609,14 +611,6 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			'actor'  => $actor,
 			'object' => \get_permalink( $post_id ),
 		);
-		if ( 'quote_request' === $hook ) {
-			$json['instrument'] = array(
-				'id'       => 'https://pixelfed.example/p/sender/1',
-				'type'     => 'Note',
-				'content'  => 'Hello',
-				'quoteUrl' => \get_permalink( $post_id ),
-			);
-		}
 		if ( 'undo' === $hook ) {
 			// An Undo carries what it takes back, which has to be here first.
 			$send( $like );
@@ -678,6 +672,11 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			array( $other ),
 			$method->invoke( $this->inbox_controller, $like + array( 'to' => array( Actors::get_by_id( $other )->get_id() ) ) ),
 			'An activity that names a recipient stays with that recipient.'
+		);
+		$this->assertSame(
+			array(),
+			$method->invoke( $this->inbox_controller, array( 'type' => 'QuoteRequest' ) + $like ),
+			'A request that names nobody reaches nobody, so nothing answers it.'
 		);
 		$this->assertSame(
 			array(),
