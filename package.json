@@ -79,7 +79,7 @@
 		"@wordpress/primitives": "^5.0.0",
 		"@wordpress/route": "^0.27.0",
 		"@wordpress/scripts": "^37.3.0",
-		"@wordpress/url": "^5.1.0",
+		"@wordpress/url": "^5.4.1",
 		"@wordpress/viewport": "^7.2.0",
 		"@wordpress/views": "^3.2.0",
 		"babel-jest": "^30.5.2",
