@@ -75,7 +75,7 @@
 		"@wordpress/notices": "^6.2.0",
 		"@wordpress/plugins": "^8.2.0",
 		"@wordpress/preferences": "^5.0.0",
-		"@wordpress/prettier-config": "^5.0.0",
+		"@wordpress/prettier-config": "^5.4.1",
 		"@wordpress/primitives": "^5.4.1",
 		"@wordpress/route": "^0.27.0",
 		"@wordpress/scripts": "^37.3.0",
