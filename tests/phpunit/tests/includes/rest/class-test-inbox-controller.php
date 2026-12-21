@@ -486,11 +486,13 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	 * or `cc`.
 	 *
 	 * - `owner`:  the owner of the post or comment of this site that the activity targets. Only for
-	 *             a reaction and its Undo: nothing is sent back for those.
+	 *             a reaction: nothing is sent back for one.
 	 * - `named`:  nobody. The type is answered and asks the owner of a post, and the owner lookup
 	 *             is not used for a type that is answered, so it has to name who it asks.
 	 * - `actor`:  the actor of this site in `object`.
-	 * - `undone`: like what it takes back: the owner for a reaction, the actor for a Follow.
+	 * - `undone`: whoever received what it takes back, read from the stored activity, whether the
+	 *             Undo carries it or names its id. A Follow that is no longer stored: the actor it
+	 *             followed.
 	 * - `follow`: the actor of the Follow that the activity answers.
 	 * - `once`:   the type is also handled once per activity, on a hook that needs no recipient.
 	 *
@@ -536,15 +538,17 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	/**
 	 * Activity types whose recipient is the owner of the content they target, for an author and for the blog.
 	 *
-	 * @return array[] Hook suffix of the type, whether the blog is the only actor.
+	 * The Undo of a reaction is sent here too, in both forms; the Undo of a Follow has its own test below.
+	 *
+	 * @return array[] Hook suffix of the type, whether the blog is the only actor, whether an Undo only names the id.
 	 */
 	public function data_activities_without_addressing() {
 		$data = array();
-		// The Undo of a reaction is sent here too; the Undo of a Follow has its own test below.
 		foreach ( \array_merge( \array_keys( self::RECIPIENT_WITHOUT_ADDRESSING, 'owner', true ), array( 'undo' ) ) as $hook ) {
 			$data[ $hook . ' on an author\'s post' ]           = array( $hook, false );
 			$data[ $hook . ' on a post the blog answers for' ] = array( $hook, true );
 		}
+		$data['undo that names the Like by its id'] = array( 'undo', false, true );
 
 		return $data;
 	}
@@ -562,10 +566,11 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	 * @covers ::get_local_recipients
 	 * @covers \Activitypub\Moderation::get_content_owners
 	 *
-	 * @param string $hook The hook suffix of the activity type.
-	 * @param bool   $blog Whether the blog is the only actor, so it answers for the author.
+	 * @param string $hook    The hook suffix of the activity type.
+	 * @param bool   $blog    Whether the blog is the only actor, so it answers for the author.
+	 * @param bool   $id_only Whether an Undo names what it takes back by its id instead of carrying it.
 	 */
-	public function test_activity_without_addressing_reaches_the_content_owner( $hook, $blog ) {
+	public function test_activity_without_addressing_reaches_the_content_owner( $hook, $blog, $id_only = false ) {
 		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
 		\update_option( 'activitypub_actor_mode', $blog ? ACTIVITYPUB_BLOG_MODE : ACTIVITYPUB_ACTOR_MODE );
 
@@ -618,10 +623,10 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			'object' => \get_permalink( $post_id ),
 		);
 		if ( 'undo' === $hook ) {
-			// An Undo carries what it takes back, which has to be here first.
+			// What an Undo takes back has to be here first.
 			$send( $like );
 			$this->assertSame( 1, $likes(), 'The Like should be stored before it is taken back.' );
-			$json['object'] = $like;
+			$json['object'] = $id_only ? $like['id'] : $like;
 		}
 
 		$send( $json );
@@ -641,15 +646,94 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	}
 
 	/**
-	 * An unfollow that names no recipient reaches the actor that was followed.
-	 *
-	 * Sent the way Pixelfed sends it: the Follow and its Undo go to the shared inbox without `to`
-	 * and `cc`, and the Undo carries the Follow, so the actor of this site is one level deeper.
+	 * An Undo only takes back what its sender sent, also when it finds its recipient through the stored activity.
 	 *
 	 * @covers ::create_item
 	 * @covers ::get_local_recipients
 	 */
-	public function test_unfollow_without_addressing_removes_the_follower() {
+	public function test_undo_without_addressing_from_another_actor_takes_nothing_back() {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
+
+		$actor   = 'https://pixelfed.example/users/sender';
+		$other   = 'https://elsewhere.example/users/other';
+		$author  = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create( array( 'post_author' => $author ) );
+		$profile = static function ( $response, $url ) use ( $actor, $other ) {
+			return \in_array( $url, array( $actor, $other ), true ) ? array(
+				'id'                => $url,
+				'type'              => 'Person',
+				'preferredUsername' => 'sender',
+				'inbox'             => $url . '/inbox',
+			) : $response;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+
+		$send = function ( $json ) use ( $post_id ) {
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $json ) );
+
+			$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+
+			return \get_comments(
+				array(
+					'post_id' => $post_id,
+					'type'    => 'like',
+					'count'   => true,
+				)
+			);
+		};
+
+		$like = array(
+			'id'     => $actor . '#likes/1',
+			'type'   => 'Like',
+			'actor'  => $actor,
+			'object' => \get_permalink( $post_id ),
+		);
+		$this->assertSame( 1, $send( $like ), 'The Like should be stored.' );
+
+		$undo = array(
+			'id'     => $other . '#undo/1',
+			'type'   => 'Undo',
+			'actor'  => $other,
+			'object' => $like['id'],
+		);
+		$this->assertSame( 1, $send( $undo ), 'Another actor cannot take the Like back.' );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
+	 * The forms an unfollow that names no recipient arrives in.
+	 *
+	 * @return array[] Whether the Undo only names the id of the Follow, whether the Follow is still stored.
+	 */
+	public function data_unfollows_without_addressing() {
+		return array(
+			'carries the Follow, as Pixelfed sends it'  => array( false, true ),
+			'names the Follow by its id'                => array( true, true ),
+			'carries a Follow that is no longer stored' => array( false, false ),
+		);
+	}
+
+	/**
+	 * An unfollow that names no recipient reaches the actor that was followed.
+	 *
+	 * The Follow and its Undo go to the shared inbox without `to` and `cc`. The Undo finds its
+	 * recipient through the stored Follow, or, when the inbox no longer has it, in the Follow it
+	 * carries, where the actor of this site is one level deeper.
+	 *
+	 * @dataProvider data_unfollows_without_addressing
+	 * @covers ::create_item
+	 * @covers ::get_local_recipients
+	 *
+	 * @param bool $id_only Whether the Undo names the Follow by its id instead of carrying it.
+	 * @param bool $stored  Whether the Follow is still in the inbox when the Undo arrives.
+	 */
+	public function test_unfollow_without_addressing_removes_the_follower( $id_only, $stored ) {
 		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
 		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
 
@@ -683,12 +767,16 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		$send( $follow );
 		$this->assertNotWPError( Followers::get_by_uri( $user_id, $actor ), 'The Follow should add the follower.' );
 
+		if ( ! $stored ) {
+			\wp_delete_post( Inbox_Collection::get_by_guid( $follow['id'] )->ID, true );
+		}
+
 		$send(
 			array(
 				'id'     => $actor . '#follow/1/undo',
 				'type'   => 'Undo',
 				'actor'  => $actor,
-				'object' => $follow,
+				'object' => $id_only ? $follow['id'] : $follow,
 			)
 		);
 		$this->assertWPError( Followers::get_by_uri( $user_id, $actor ), 'The Undo should remove the follower.' );
@@ -732,6 +820,31 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		);
 
 		$this->assertSame( array( $owner ), $method->invoke( $this->inbox_controller, $like ), 'Without addressing the owner of the post is the recipient.' );
+		$this->assertSame(
+			array( $owner ),
+			$method->invoke(
+				$this->inbox_controller,
+				array(
+					'object' => array(
+						'id'   => \get_permalink( $post_id ),
+						'type' => 'Note',
+					),
+				) + $like
+			),
+			'A post that is named as an object is found by its id.'
+		);
+		$this->assertSame(
+			array(),
+			$method->invoke(
+				$this->inbox_controller,
+				array(
+					'id'     => $actor . '#likes/1/undo',
+					'type'   => 'Undo',
+					'object' => $like,
+				) + $like
+			),
+			'An Undo of a reaction that was never stored has nothing to take back, so it reaches nobody.'
+		);
 		$this->assertSame(
 			array( $other ),
 			$method->invoke( $this->inbox_controller, $like + array( 'to' => array( Actors::get_by_id( $other )->get_id() ) ) ),
