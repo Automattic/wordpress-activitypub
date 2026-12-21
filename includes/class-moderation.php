@@ -57,22 +57,21 @@ class Moderation {
 	);
 
 	/**
-	 * Check if an owner of the local content an activity targets has blocked it.
+	 * Get the owners of the local content an activity targets.
 	 *
-	 * The inbox checks recipient blocks per recipient, but a reply, a reaction or a quote lands on
-	 * someone's post or comment, and that owner is not always among the recipients (the actor's local
-	 * followers, a mention, or nobody at all). So the owner decides for the whole activity, before
-	 * any handler sees it: the author of a post whose type the site publishes, and the author of a
-	 * local comment it targets. A cached remote object has no owner, whoever its `post_author` is,
-	 * because it sits in several users' streams; a received comment is stored without a user.
+	 * A reply, a reaction or a quote lands on someone's post or comment. The owner is the author
+	 * of a post whose type the site publishes, and the author of a local comment it targets. A
+	 * cached remote object has no owner, whoever its `post_author` is, because it sits in several
+	 * users' streams; a received comment is stored without a user, so its post's author owns it.
 	 *
-	 * @since 9.4.0
+	 * The block check and the shared inbox both read the owners here, so they agree on who they are.
 	 *
-	 * @param Activity $activity The activity.
-	 * @return bool True if an owner blocked it, false otherwise.
+	 * @since unreleased
+	 *
+	 * @param array $data The activity as array.
+	 * @return int[] The IDs of the users who own the targeted content.
 	 */
-	public static function activity_is_blocked_by_content_owner( $activity ) {
-		$data    = $activity->to_array( false );
+	public static function get_content_owners( $data ) {
 		$object  = $data['object'] ?? null;
 		$targets = array( object_to_id( $object ), object_to_id( $object['inReplyTo'] ?? null ), get_quote_url( $data ) );
 
@@ -94,7 +93,24 @@ class Moderation {
 			}
 		}
 
-		foreach ( \array_unique( $owners ) as $owner ) {
+		return \array_values( \array_unique( $owners ) );
+	}
+
+	/**
+	 * Check if an owner of the local content an activity targets has blocked it.
+	 *
+	 * The inbox checks recipient blocks per recipient, but a reply, a reaction or a quote lands on
+	 * someone's post or comment, and that owner is not always among the recipients (the actor's local
+	 * followers, a mention, or nobody at all). So the owner decides for the whole activity, before
+	 * any handler sees it. See get_content_owners() for who the owner is.
+	 *
+	 * @since 9.4.0
+	 *
+	 * @param Activity $activity The activity.
+	 * @return bool True if an owner blocked it, false otherwise.
+	 */
+	public static function activity_is_blocked_by_content_owner( $activity ) {
+		foreach ( self::get_content_owners( $activity->to_array( false ) ) as $owner ) {
 			if ( self::activity_is_blocked_for_user( $activity, $owner ) ) {
 				return true;
 			}

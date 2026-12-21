@@ -478,6 +478,294 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	}
 
 	/**
+	 * How an activity that names no recipient finds one, for every hook that runs once per recipient.
+	 *
+	 * A handler on such a hook never runs when the shared inbox finds no recipient, and some servers
+	 * (Pixelfed, for a Like and its Undo) send to the shared inbox without `to` or `cc`.
+	 *
+	 * - `owner`:  the owner of the post or comment of this site that the activity targets.
+	 * - `actor`:  the actor of this site in `object`.
+	 * - `follow`: the actor of the Follow that the activity answers.
+	 * - `once`:   the type is also handled once per activity, on a hook that needs no recipient.
+	 *
+	 * @var string[]
+	 */
+	const RECIPIENT_WITHOUT_ADDRESSING = array(
+		'like'            => 'owner',
+		'dislike'         => 'owner',
+		'announce'        => 'owner',
+		'undo'            => 'owner',
+		'quote_request'   => 'owner',
+		'follow'          => 'actor',
+		'feature_request' => 'actor',
+		'accept'          => 'follow',
+		'reject'          => 'follow',
+		'create'          => 'once',
+		'delete'          => 'once',
+		'move'            => 'once',
+	);
+
+	/**
+	 * Every hook that runs once per recipient is decided for activities that name no recipient.
+	 *
+	 * A handler added on a new `activitypub_inbox_{type}` hook fails here until it is added to
+	 * RECIPIENT_WITHOUT_ADDRESSING, and an `owner` there is sent through the shared inbox below.
+	 *
+	 * @covers ::get_local_recipients
+	 */
+	public function test_every_recipient_hook_is_decided_for_activities_without_addressing() {
+		global $wp_filter;
+
+		$hooks = \preg_grep( '/^activitypub_inbox_(?!shared(_|$)|purge$|create_item$)/', \array_keys( $wp_filter ) );
+		$types = \preg_replace( '/^activitypub_inbox_/', '', $hooks );
+
+		$this->assertContains( 'like', $types, 'The handlers should be registered.' );
+		$this->assertSame(
+			array(),
+			\array_values( \array_diff( $types, \array_keys( self::RECIPIENT_WITHOUT_ADDRESSING ) ) ),
+			'Decide how these activity types find a recipient when the sender names none.'
+		);
+	}
+
+	/**
+	 * Activity types whose recipient is the owner of the content they target, for an author and for the blog.
+	 *
+	 * @return array[] Hook suffix of the type, whether the blog is the only actor.
+	 */
+	public function data_activities_without_addressing() {
+		$data = array();
+		foreach ( \array_keys( self::RECIPIENT_WITHOUT_ADDRESSING, 'owner', true ) as $hook ) {
+			$data[ $hook . ' on an author\'s post' ]           = array( $hook, false );
+			$data[ $hook . ' on a post the blog answers for' ] = array( $hook, true );
+		}
+
+		return $data;
+	}
+
+	/**
+	 * An activity that names no recipient reaches the owner of the content it targets.
+	 *
+	 * Sent the way Pixelfed sends a Like: to the shared inbox, with nothing but `id`, `type`,
+	 * `actor` and `object`, from an account no user of this site follows. Fixed twice and lost
+	 * twice, because the tests handed the recipient to the handler instead of sending the activity.
+	 *
+	 * @dataProvider data_activities_without_addressing
+	 * @covers ::create_item
+	 * @covers ::get_local_recipients
+	 * @covers \Activitypub\Moderation::get_content_owners
+	 *
+	 * @param string $hook The hook suffix of the activity type.
+	 * @param bool   $blog Whether the blog is the only actor, so it answers for the author.
+	 */
+	public function test_activity_without_addressing_reaches_the_content_owner( $hook, $blog ) {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\update_option( 'activitypub_actor_mode', $blog ? ACTIVITYPUB_BLOG_MODE : ACTIVITYPUB_ACTOR_MODE );
+
+		$actor   = 'https://pixelfed.example/users/sender';
+		$author  = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create( array( 'post_author' => $author ) );
+		$profile = static function ( $response, $url ) use ( $actor ) {
+			return $actor === $url ? array(
+				'id'                => $actor,
+				'type'              => 'Person',
+				'preferredUsername' => 'sender',
+				'inbox'             => $actor . '/inbox',
+			) : $response;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+
+		$recipients = array();
+		$record     = static function ( $data, $user_id ) use ( &$recipients ) {
+			$recipients[] = $user_id;
+		};
+		\add_action( 'activitypub_inbox_' . $hook, $record, 10, 2 );
+
+		$send  = function ( $json ) {
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $json ) );
+
+			$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+		};
+		$likes = static function () use ( $post_id ) {
+			return \get_comments(
+				array(
+					'post_id' => $post_id,
+					'type'    => 'like',
+					'count'   => true,
+				)
+			);
+		};
+
+		$like = array(
+			'id'     => $actor . '#likes/1',
+			'type'   => 'Like',
+			'actor'  => $actor,
+			'object' => \get_permalink( $post_id ),
+		);
+		$json = array(
+			'id'     => $actor . '#' . $hook . '/1',
+			'type'   => \str_replace( '_', '', \ucwords( $hook, '_' ) ),
+			'actor'  => $actor,
+			'object' => \get_permalink( $post_id ),
+		);
+		if ( 'quote_request' === $hook ) {
+			$json['instrument'] = array(
+				'id'       => 'https://pixelfed.example/p/sender/1',
+				'type'     => 'Note',
+				'content'  => 'Hello',
+				'quoteUrl' => \get_permalink( $post_id ),
+			);
+		}
+		if ( 'undo' === $hook ) {
+			// An Undo carries what it takes back, which has to be here first.
+			$send( $like );
+			$this->assertSame( 1, $likes(), 'The Like should be stored before it is taken back.' );
+			$json['object'] = $like;
+		}
+
+		$send( $json );
+
+		$this->assertSame( array( $blog ? Actors::BLOG_USER_ID : $author ), $recipients, 'The owner of the post is the recipient.' );
+		if ( 'like' === $hook ) {
+			$this->assertSame( 1, $likes(), 'The Like should show on the post.' );
+		}
+		if ( 'undo' === $hook ) {
+			$this->assertSame( 0, $likes(), 'The Like should be gone from the post.' );
+		}
+
+		\remove_action( 'activitypub_inbox_' . $hook, $record, 10 );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
+	 * The owner of the targeted content is only the recipient when nothing else names one.
+	 *
+	 * @covers ::get_local_recipients
+	 * @covers \Activitypub\Moderation::get_content_owners
+	 */
+	public function test_content_owner_is_the_last_resort_for_recipients() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
+
+		$actor   = 'https://pixelfed.example/users/sender';
+		$owner   = self::factory()->user->create( array( 'role' => 'author' ) );
+		$other   = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create( array( 'post_author' => $owner ) );
+		$cached  = 'https://elsewhere.example/post/1';
+		self::factory()->post->create(
+			array(
+				'post_type'   => Remote_Posts::POST_TYPE,
+				'post_author' => $owner,
+				'guid'        => $cached,
+			)
+		);
+
+		$method = new \ReflectionMethod( $this->inbox_controller, 'get_local_recipients' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+		$like = array(
+			'id'     => $actor . '#likes/1',
+			'type'   => 'Like',
+			'actor'  => $actor,
+			'object' => \get_permalink( $post_id ),
+		);
+
+		$this->assertSame( array( $owner ), $method->invoke( $this->inbox_controller, $like ), 'Without addressing the owner of the post is the recipient.' );
+		$this->assertSame(
+			array( $other ),
+			$method->invoke( $this->inbox_controller, $like + array( 'to' => array( Actors::get_by_id( $other )->get_id() ) ) ),
+			'An activity that names a recipient stays with that recipient.'
+		);
+		$this->assertSame(
+			array(),
+			$method->invoke( $this->inbox_controller, array( 'object' => $cached ) + $like ),
+			'A cached remote object has no owner, whoever its author is.'
+		);
+		$this->assertSame(
+			array(),
+			$method->invoke(
+				$this->inbox_controller,
+				array(
+					'id'     => $actor . '/create/1',
+					'type'   => 'Create',
+					'actor'  => $actor,
+					'to'     => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+					'object' => array(
+						'id'      => 'https://pixelfed.example/p/sender/1',
+						'type'    => 'Note',
+						'content' => 'Hello',
+					),
+				)
+			),
+			'A public post of an account nobody follows reaches nobody.'
+		);
+
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
+	 * The owner's block also stops an activity that reaches the owner only as the content owner.
+	 *
+	 * @covers ::create_item
+	 * @covers \Activitypub\Moderation::activity_is_blocked_by_content_owner
+	 */
+	public function test_owner_block_stops_activity_without_addressing() {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
+
+		$actor   = 'https://pixelfed.example/users/sender';
+		$owner   = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create( array( 'post_author' => $owner ) );
+		$profile = static function ( $response, $url ) use ( $actor ) {
+			return $actor === $url ? array(
+				'id'                => $actor,
+				'type'              => 'Person',
+				'preferredUsername' => 'sender',
+				'inbox'             => $actor . '/inbox',
+			) : $response;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+		$this->assertTrue( Moderation::add_user_block( $owner, Moderation::TYPE_ACTOR, $actor ) );
+
+		$handled = new \MockAction();
+		\add_action( 'activitypub_inbox_like', array( $handled, 'action' ) );
+
+		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+		$request->set_header( 'Content-Type', 'application/activity+json' );
+		$request->set_body(
+			\wp_json_encode(
+				array(
+					'id'     => $actor . '#likes/1',
+					'type'   => 'Like',
+					'actor'  => $actor,
+					'object' => \get_permalink( $post_id ),
+				)
+			)
+		);
+		$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+
+		$this->assertSame( 0, $handled->get_call_count(), 'No handler may see a Like the owner of the post blocked.' );
+		$this->assertSame(
+			0,
+			\get_comments(
+				array(
+					'post_id' => $post_id,
+					'count'   => true,
+				)
+			),
+			'Nothing is stored on the post.'
+		);
+
+		\remove_action( 'activitypub_inbox_like', array( $handled, 'action' ) );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
 	 * No block stops a sender from taking back what it sent.
 	 *
 	 * @dataProvider data_retractions

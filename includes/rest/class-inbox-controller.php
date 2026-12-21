@@ -491,6 +491,20 @@ class Inbox_Controller extends \WP_REST_Controller {
 			}
 		}
 
+		/*
+		 * Still nobody: a reaction to a post or a comment of this site belongs to its owner, also
+		 * when the sender names no recipient. The blog answers for an author who has no actor.
+		 */
+		if ( empty( $user_ids ) ) {
+			foreach ( Moderation::get_content_owners( $activity ) as $owner ) {
+				$owner = user_can_activitypub( $owner ) ? $owner : Actors::BLOG_USER_ID;
+
+				if ( user_can_activitypub( $owner ) ) {
+					$user_ids[] = $owner;
+				}
+			}
+		}
+
 		return \array_unique( \array_map( 'intval', $user_ids ) );
 	}
 

@@ -17,6 +17,15 @@ Read the "owner's block" pitfall in `AGENTS.md`. `Moderation::activity_is_blocke
 
 - A block check inside one handler or in `Interactions` is a finding: every other handler and plugin bypasses it.
 
+## Recipients of the shared inbox
+
+Read the "names no recipient" pitfall in `AGENTS.md`. `Inbox_Controller::get_local_recipients()` decides who an activity is for, and a handler on `activitypub_inbox_{type}` does not run without a recipient.
+
+- A change to `get_local_recipients()`, `extract_recipients_from_activity()` or `is_activity_public()` is checked against an activity without `to` and `cc` (Pixelfed sends a `Like` and its `Undo` that way): it still reaches the owner of the post or comment it targets.
+- The owner is the last resort. A change that adds the owner to named recipients, makes an activity without addressing public, or sends a public activity to users who do not follow the actor is a finding.
+- A new handler on an `activitypub_inbox_{type}` hook without an entry in `RECIPIENT_WITHOUT_ADDRESSING` (inbox controller tests) is a finding.
+- A test that calls a handler or `Inbox::add()` with the recipient handed in does not cover the inbox. For a fix of an incoming activity, ask for a test that sends it through the route.
+
 ## Every reference is bound to the signing actor
 
 The signature binds only the top-level `actor`. Everything else a handler reads, stores or acts on (`object`, `attributedTo`, any field specific to the activity) must be on the actor's host: `host(ref) === host(actor)`. This includes create paths: `Remote_Posts::add()` requires `actor === object.attributedTo`, like `Remote_Posts::update()`.
