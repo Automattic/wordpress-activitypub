@@ -587,6 +587,30 @@ function is_activity( $data ) {
 }
 
 /**
+ * Get the activity types that are reactions to a post or a comment.
+ *
+ * A reaction that names no recipient is given to the owner of the content it targets, see
+ * `Rest\Inbox_Controller::get_local_recipients()`.
+ *
+ * @since unreleased
+ *
+ * @return string[] The activity types.
+ */
+function get_reaction_types() {
+	/**
+	 * Filters the activity types that are reactions to a post or a comment.
+	 *
+	 * Only add a type that nothing is sent back for. A type that is answered, like a request,
+	 * has to name who it asks.
+	 *
+	 * @since unreleased
+	 *
+	 * @param string[] $types The activity types.
+	 */
+	return (array) \apply_filters( 'activitypub_reaction_types', array( 'Like', 'Dislike', 'Announce' ) );
+}
+
+/**
  * Check if an `$data` is an Activity Object.
  *
  * @see https://www.w3.org/TR/activitystreams-vocabulary/#object-types

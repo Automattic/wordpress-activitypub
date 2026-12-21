@@ -12,12 +12,12 @@ use Activitypub\Collection\Actors;
 use Activitypub\Collection\Following;
 use Activitypub\Collection\Inbox;
 use Activitypub\Collection\Remote_Actors;
-use Activitypub\Comment;
 use Activitypub\Moderation;
 use Activitypub\Proxy;
 
 use function Activitypub\camel_to_snake_case;
 use function Activitypub\extract_recipients_from_activity;
+use function Activitypub\get_reaction_types;
 use function Activitypub\is_activity_public;
 use function Activitypub\is_collection;
 use function Activitypub\is_same_domain;
@@ -501,7 +501,7 @@ class Inbox_Controller extends \WP_REST_Controller {
 		$type = $activity['type'] ?? '';
 		$type = 'Undo' === $type ? ( $activity['object']['type'] ?? '' ) : $type;
 
-		if ( empty( $user_ids ) && \is_string( $type ) && Comment::get_comment_type_by_activity_type( $type ) ) {
+		if ( empty( $user_ids ) && \in_array( $type, get_reaction_types(), true ) ) {
 			foreach ( Moderation::get_content_owners( $activity ) as $owner ) {
 				$owner = user_can_activitypub( $owner ) ? $owner : Actors::BLOG_USER_ID;
 

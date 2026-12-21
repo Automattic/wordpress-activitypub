@@ -680,6 +680,22 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		);
 		$this->assertSame(
 			array(),
+			$method->invoke( $this->inbox_controller, array( 'type' => 'Quote' ) + $like ),
+			'A type registered as a comment type is not a reaction for that reason alone.'
+		);
+
+		$add_type = static function ( $types ) {
+			return \array_merge( $types, array( 'EmojiReact' ) );
+		};
+		\add_filter( 'activitypub_reaction_types', $add_type );
+		$this->assertSame(
+			array( $owner ),
+			$method->invoke( $this->inbox_controller, array( 'type' => 'EmojiReact' ) + $like ),
+			'A reaction type that was added on purpose reaches the owner.'
+		);
+		\remove_filter( 'activitypub_reaction_types', $add_type );
+		$this->assertSame(
+			array(),
 			$method->invoke( $this->inbox_controller, array( 'object' => $cached ) + $like ),
 			'A cached remote object has no owner, whoever its author is.'
 		);
