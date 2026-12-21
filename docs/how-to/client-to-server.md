@@ -40,7 +40,7 @@ A client finds everything it needs from the actor profile or the site's domain:
 
 - Clients use the authorization code flow with PKCE. Only the `S256` challenge method is supported, and PKCE is required by default.
 - Access tokens expire after one hour. Clients renew them with the refresh token they receive along with the access token.
-- The scopes are `read`, `write`, and `push`. The canonical scope names of the [ActivityPub API](https://github.com/swicg/activitypub-api), such as `activitypub:read:all`, are accepted as well.
+- The scopes are `read`, `write`, and `push`. Reading, including the event streams, only needs `read`; no endpoint asks for `push` on its own. The canonical scope names of the [ActivityPub API](https://github.com/swicg/activitypub-api), such as `activitypub:read:all`, are accepted as well.
 - An access token only works for the plugin's own endpoints under `/wp-json/activitypub/1.0/`. Other REST API routes of your site reject it.
 
 ## Reading
@@ -53,10 +53,7 @@ With the `read` scope, a client can read what arrives for you and fetch remote c
 
 ### Live updates
 
-The inbox lists its event stream in the `eventStream` property. `GET /wp-json/activitypub/1.0/actors/{id}/inbox/stream` sends new items as [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html):
-
-- `Add` for a new item, for example a `Create`, `Announce`, or `Like`.
-- `Remove` for an item that was taken back with `Undo`.
+The inbox lists its event stream in the `eventStream` property. `GET /wp-json/activitypub/1.0/actors/{id}/inbox/stream` sends new items as [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html). Every item arrives as an `Add` event, whatever the type of the activity, for example a `Create`, `Announce`, or `Like`.
 
 Every event carries an `id`. A client that reconnects with the `Last-Event-ID` header continues after the last event it received.
 
