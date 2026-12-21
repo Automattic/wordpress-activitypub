@@ -482,11 +482,13 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	 * How an activity that names no recipient finds one, for every hook that runs once per recipient.
 	 *
 	 * A handler on such a hook never runs when the shared inbox finds no recipient, and some servers
-	 * (Pixelfed, for a Like and its Undo) send to the shared inbox without `to` or `cc`.
+	 * (Pixelfed, for a Like, a Follow and the Undo of each) send to the shared inbox without `to`
+	 * or `cc`.
 	 *
 	 * - `owner`:  the owner of the post or comment of this site that the activity targets. Only for
 	 *             a reaction and its Undo: nothing is sent back for those.
-	 * - `named`:  nobody. The type is answered, so it has to name who it asks.
+	 * - `named`:  nobody. The type is answered and asks the owner of a post, and the owner lookup
+	 *             is not used for a type that is answered, so it has to name who it asks.
 	 * - `actor`:  the actor of this site in `object`.
 	 * - `undone`: like what it takes back: the owner for a reaction, the actor for a Follow.
 	 * - `follow`: the actor of the Follow that the activity answers.
@@ -551,8 +553,9 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	 * An activity that names no recipient reaches the owner of the content it targets.
 	 *
 	 * Sent the way Pixelfed sends a Like: to the shared inbox, with nothing but `id`, `type`,
-	 * `actor` and `object`, from an account no user of this site follows. Fixed twice and lost
-	 * twice, because the tests handed the recipient to the handler instead of sending the activity.
+	 * `actor` and `object`, from an account no user of this site follows. This worked before and
+	 * was lost again, because the tests handed the recipient to the handler instead of sending the
+	 * activity.
 	 *
 	 * @dataProvider data_activities_without_addressing
 	 * @covers ::create_item
@@ -748,13 +751,13 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		$add_type = static function ( $types ) {
 			return \array_merge( $types, array( 'EmojiReact' ) );
 		};
-		\add_filter( 'activitypub_reaction_types', $add_type );
+		\add_filter( 'activitypub_reaction_activity_types', $add_type );
 		$this->assertSame(
 			array( $owner ),
 			$method->invoke( $this->inbox_controller, array( 'type' => 'EmojiReact' ) + $like ),
 			'A reaction type that was added on purpose reaches the owner.'
 		);
-		\remove_filter( 'activitypub_reaction_types', $add_type );
+		\remove_filter( 'activitypub_reaction_activity_types', $add_type );
 		$this->assertSame(
 			array(),
 			$method->invoke( $this->inbox_controller, array( 'object' => $cached ) + $like ),
@@ -804,36 +807,41 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			) : $response;
 		};
 		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
-		$this->assertTrue( Moderation::add_user_block( $owner, Moderation::TYPE_ACTOR, $actor ) );
 
 		$handled = new \MockAction();
 		\add_action( 'activitypub_inbox_like', array( $handled, 'action' ) );
 
-		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
-		$request->set_header( 'Content-Type', 'application/activity+json' );
-		$request->set_body(
-			\wp_json_encode(
-				array(
-					'id'     => $actor . '#likes/1',
-					'type'   => 'Like',
-					'actor'  => $actor,
-					'object' => \get_permalink( $post_id ),
+		$send = function ( $id ) use ( $actor, $post_id ) {
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body(
+				\wp_json_encode(
+					array(
+						'id'     => $actor . '#likes/' . $id,
+						'type'   => 'Like',
+						'actor'  => $actor,
+						'object' => \get_permalink( $post_id ),
+					)
 				)
-			)
-		);
-		$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+			);
+			$this->assertSame( 202, \rest_do_request( $request )->get_status() );
 
-		$this->assertSame( 0, $handled->get_call_count(), 'No handler may see a Like the owner of the post blocked.' );
-		$this->assertSame(
-			0,
-			\get_comments(
+			return \get_comments(
 				array(
 					'post_id' => $post_id,
 					'count'   => true,
 				)
-			),
-			'Nothing is stored on the post.'
-		);
+			);
+		};
+
+		// Without the block the Like arrives, so the test below is not passing by accident.
+		$this->assertSame( 1, $send( 1 ), 'The Like should be stored without a block.' );
+		$this->assertSame( 1, $handled->get_call_count() );
+
+		$this->assertTrue( Moderation::add_user_block( $owner, Moderation::TYPE_ACTOR, $actor ) );
+
+		$this->assertSame( 1, $send( 2 ), 'Nothing more is stored on the post.' );
+		$this->assertSame( 1, $handled->get_call_count(), 'No handler may see a Like the owner of the post blocked.' );
 
 		\remove_action( 'activitypub_inbox_like', array( $handled, 'action' ) );
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );

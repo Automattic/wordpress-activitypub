@@ -596,7 +596,7 @@ function is_activity( $data ) {
  *
  * @return string[] The activity types.
  */
-function get_reaction_types() {
+function get_reaction_activity_types() {
 	/**
 	 * Filters the activity types that are reactions to a post or a comment.
 	 *
@@ -608,7 +608,7 @@ function get_reaction_types() {
 	 *
 	 * @param string[] $types The activity types.
 	 */
-	return (array) \apply_filters( 'activitypub_reaction_types', array( 'Like', 'Dislike', 'Announce' ) );
+	return (array) \apply_filters( 'activitypub_reaction_activity_types', array( 'Like', 'Dislike', 'Announce' ) );
 }
 
 /**

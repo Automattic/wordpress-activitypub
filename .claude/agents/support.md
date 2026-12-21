@@ -186,6 +186,7 @@ curl -s "https://mas.to/.well-known/webfinger?resource=acct:USER@DOMAIN"
 ### 13. Reports About Pixelfed
 
 - **Likes from Pixelfed do not arrive:** Pixelfed sends a `Like` to the shared inbox without `to` and `cc`. The plugin gives it to the author of the liked post. Check the plugin version first: this was lost between 7.7.0 and the release that restored it.
+- **A Pixelfed account is still listed as follower after it unfollowed:** Pixelfed sends the unfollow the same way, and it was not handled before that release either.
 - **Boosts from Pixelfed do not arrive:** Pixelfed sends a boost only to the followers of the booster, not to the author of the post. Nothing to fix on the site.
 - **Posts do not show on Pixelfed:** Pixelfed only accepts `Note`. The post has to use the format "Status" or "Image".
 
