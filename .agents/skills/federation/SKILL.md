@@ -322,7 +322,7 @@ curl https://site.com/.well-known/nodeinfo
 
 ### Interactions From Pixelfed
 Pixelfed differs from Mastodon in what it sends and where (read in its code, `dev` branch, December 2026):
-- `Like` and its `Undo`: sent to the author's shared inbox with only `id`, `type`, `actor` and `object`, no `to` and no `cc`. The `id` has a fragment (`…/users/name#likes/123`). `Follow` has no addressing either.
+- `Like` and its `Undo`: sent to the author's shared inbox with only `id`, `type`, `actor` and `object`, no `to` and no `cc`. The `id` has a fragment (`…/users/name#likes/123`). `Follow` and its `Undo` (the unfollow) have no addressing either; the `Undo` carries the whole `Follow`, so the followed actor is in `object.object`.
 - `Announce`: addressed to the public, but only sent to the followers of the booster, not to the author of the boosted post. A site only gets a boost when one of its users follows the booster. This is on Pixelfed's side.
 - Replies (`Create`) carry `to` and `cc`.
 - Pixelfed only accepts `Note`, not `Article`, so a post only shows there when it is sent as a `Note` (post format "Status" or "Image").

@@ -64,7 +64,7 @@ class Moderation {
 	 * cached remote object has no owner, whoever its `post_author` is, because it sits in several
 	 * users' streams; a received comment is stored without a user, so its post's author owns it.
 	 *
-	 * The block check and the shared inbox both read the owners here, so they agree on who they are.
+	 * The block check and the shared inbox both look the owners up here.
 	 *
 	 * @since unreleased
 	 *

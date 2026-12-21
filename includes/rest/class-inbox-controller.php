@@ -483,9 +483,15 @@ class Inbox_Controller extends \WP_REST_Controller {
 			$user_ids[] = $user_id;
 		}
 
-		// Check for an Actor in the Object field.
+		// Check for an Actor in the Object field, or in the Follow that an Undo takes back.
 		if ( empty( $user_ids ) && ! empty( $activity['object'] ) ) {
-			$user_id = Actors::get_id_by_resource( $activity['object'] );
+			$object = $activity['object'];
+
+			if ( 'Undo' === ( $activity['type'] ?? '' ) && 'Follow' === ( $object['type'] ?? '' ) ) {
+				$object = $object['object'] ?? '';
+			}
+
+			$user_id = Actors::get_id_by_resource( $object );
 
 			if ( ! \is_wp_error( $user_id ) && user_can_activitypub( $user_id ) ) {
 				$user_ids[] = $user_id;

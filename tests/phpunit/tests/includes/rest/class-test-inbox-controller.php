@@ -9,6 +9,7 @@ namespace Activitypub\Tests\Rest;
 
 use Activitypub\Activity\Activity;
 use Activitypub\Collection\Actors;
+use Activitypub\Collection\Followers;
 use Activitypub\Collection\Inbox as Inbox_Collection;
 use Activitypub\Collection\Remote_Posts;
 use Activitypub\Moderation;
@@ -487,6 +488,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	 *             a reaction and its Undo: nothing is sent back for those.
 	 * - `named`:  nobody. The type is answered, so it has to name who it asks.
 	 * - `actor`:  the actor of this site in `object`.
+	 * - `undone`: like what it takes back: the owner for a reaction, the actor for a Follow.
 	 * - `follow`: the actor of the Follow that the activity answers.
 	 * - `once`:   the type is also handled once per activity, on a hook that needs no recipient.
 	 *
@@ -496,7 +498,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		'like'            => 'owner',
 		'dislike'         => 'owner',
 		'announce'        => 'owner',
-		'undo'            => 'owner',
+		'undo'            => 'undone',
 		'quote_request'   => 'named',
 		'follow'          => 'actor',
 		'feature_request' => 'actor',
@@ -536,7 +538,8 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	 */
 	public function data_activities_without_addressing() {
 		$data = array();
-		foreach ( \array_keys( self::RECIPIENT_WITHOUT_ADDRESSING, 'owner', true ) as $hook ) {
+		// The Undo of a reaction is sent here too; the Undo of a Follow has its own test below.
+		foreach ( \array_merge( \array_keys( self::RECIPIENT_WITHOUT_ADDRESSING, 'owner', true ), array( 'undo' ) ) as $hook ) {
 			$data[ $hook . ' on an author\'s post' ]           = array( $hook, false );
 			$data[ $hook . ' on a post the blog answers for' ] = array( $hook, true );
 		}
@@ -629,6 +632,64 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		}
 
 		\remove_action( 'activitypub_inbox_' . $hook, $record, 10 );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
+	 * An unfollow that names no recipient reaches the actor that was followed.
+	 *
+	 * Sent the way Pixelfed sends it: the Follow and its Undo go to the shared inbox without `to`
+	 * and `cc`, and the Undo carries the Follow, so the actor of this site is one level deeper.
+	 *
+	 * @covers ::create_item
+	 * @covers ::get_local_recipients
+	 */
+	public function test_unfollow_without_addressing_removes_the_follower() {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
+
+		$actor   = 'https://pixelfed.example/users/sender';
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$profile = static function ( $response, $url ) use ( $actor ) {
+			return $actor === $url ? array(
+				'id'                => $actor,
+				'type'              => 'Person',
+				'preferredUsername' => 'sender',
+				'inbox'             => $actor . '/inbox',
+			) : $response;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+
+		$send = function ( $json ) {
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $json ) );
+
+			$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+		};
+
+		$follow = array(
+			'id'     => $actor . '#follows/1',
+			'type'   => 'Follow',
+			'actor'  => $actor,
+			'object' => Actors::get_by_id( $user_id )->get_id(),
+		);
+
+		$send( $follow );
+		$this->assertNotWPError( Followers::get_by_uri( $user_id, $actor ), 'The Follow should add the follower.' );
+
+		$send(
+			array(
+				'id'     => $actor . '#follow/1/undo',
+				'type'   => 'Undo',
+				'actor'  => $actor,
+				'object' => $follow,
+			)
+		);
+		$this->assertWPError( Followers::get_by_uri( $user_id, $actor ), 'The Undo should remove the follower.' );
+
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
 		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
 		\delete_option( 'activitypub_actor_mode' );

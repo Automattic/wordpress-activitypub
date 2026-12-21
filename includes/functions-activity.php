@@ -601,7 +601,8 @@ function get_reaction_types() {
 	 * Filters the activity types that are reactions to a post or a comment.
 	 *
 	 * Only add a type that nothing is sent back for. A type that is answered, like a request,
-	 * has to name who it asks.
+	 * has to name who it asks. The list is separate from the comment types: a reaction that is
+	 * registered with `register_comment_type()` is not in it until its activity type is added here.
 	 *
 	 * @since unreleased
 	 *
