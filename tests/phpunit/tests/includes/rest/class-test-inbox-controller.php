@@ -14,6 +14,8 @@ use Activitypub\Collection\Inbox as Inbox_Collection;
 use Activitypub\Collection\Remote_Posts;
 use Activitypub\Moderation;
 
+use function Activitypub\snake_to_camel_case;
+
 /**
  * Test class for Activitypub Rest Inbox.
  *
@@ -49,6 +51,40 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		parent::set_up();
 
 		$this->inbox_controller = new \Activitypub\Rest\Inbox_Controller();
+	}
+
+	/**
+	 * Serve the profile of remote actors without a request.
+	 *
+	 * @param string ...$urls The actor URLs.
+	 *
+	 * @return callable The filter, to remove it again.
+	 */
+	private function serve_remote_actors( ...$urls ) {
+		$profile = static function ( $response, $url ) use ( $urls ) {
+			return \in_array( $url, $urls, true ) ? array(
+				'id'                => $url,
+				'type'              => 'Person',
+				'preferredUsername' => 'sender',
+				'inbox'             => $url . '/inbox',
+			) : $response;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+
+		return $profile;
+	}
+
+	/**
+	 * Send an activity to the shared inbox.
+	 *
+	 * @param array $json The activity.
+	 */
+	private function post_to_shared_inbox( $json ) {
+		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+		$request->set_header( 'Content-Type', 'application/activity+json' );
+		$request->set_body( \wp_json_encode( $json ) );
+
+		$this->assertSame( 202, \rest_do_request( $request )->get_status() );
 	}
 
 	/**
@@ -577,15 +613,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		$actor   = 'https://pixelfed.example/users/sender';
 		$author  = self::factory()->user->create( array( 'role' => 'author' ) );
 		$post_id = self::factory()->post->create( array( 'post_author' => $author ) );
-		$profile = static function ( $response, $url ) use ( $actor ) {
-			return $actor === $url ? array(
-				'id'                => $actor,
-				'type'              => 'Person',
-				'preferredUsername' => 'sender',
-				'inbox'             => $actor . '/inbox',
-			) : $response;
-		};
-		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+		$profile = $this->serve_remote_actors( $actor );
 
 		$recipients = array();
 		$record     = static function ( $data, $user_id ) use ( &$recipients ) {
@@ -593,13 +621,6 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		};
 		\add_action( 'activitypub_inbox_' . $hook, $record, 10, 2 );
 
-		$send  = function ( $json ) {
-			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
-			$request->set_header( 'Content-Type', 'application/activity+json' );
-			$request->set_body( \wp_json_encode( $json ) );
-
-			$this->assertSame( 202, \rest_do_request( $request )->get_status() );
-		};
 		$likes = static function () use ( $post_id ) {
 			return \get_comments(
 				array(
@@ -610,26 +631,24 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			);
 		};
 
-		$like = array(
-			'id'     => $actor . '#likes/1',
-			'type'   => 'Like',
-			'actor'  => $actor,
-			'object' => \get_permalink( $post_id ),
-		);
 		$json = array(
 			'id'     => $actor . '#' . $hook . '/1',
-			'type'   => \str_replace( '_', '', \ucwords( $hook, '_' ) ),
+			'type'   => \ucfirst( snake_to_camel_case( $hook ) ),
 			'actor'  => $actor,
 			'object' => \get_permalink( $post_id ),
 		);
 		if ( 'undo' === $hook ) {
 			// What an Undo takes back has to be here first.
-			$send( $like );
+			$like = array(
+				'id'   => $actor . '#likes/1',
+				'type' => 'Like',
+			) + $json;
+			$this->post_to_shared_inbox( $like );
 			$this->assertSame( 1, $likes(), 'The Like should be stored before it is taken back.' );
 			$json['object'] = $id_only ? $like['id'] : $like;
 		}
 
-		$send( $json );
+		$this->post_to_shared_inbox( $json );
 
 		$this->assertSame( array( $blog ? Actors::BLOG_USER_ID : $author ), $recipients, 'The owner of the post is the recipient.' );
 		if ( 'like' === $hook ) {
@@ -659,22 +678,10 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		$other   = 'https://elsewhere.example/users/other';
 		$author  = self::factory()->user->create( array( 'role' => 'author' ) );
 		$post_id = self::factory()->post->create( array( 'post_author' => $author ) );
-		$profile = static function ( $response, $url ) use ( $actor, $other ) {
-			return \in_array( $url, array( $actor, $other ), true ) ? array(
-				'id'                => $url,
-				'type'              => 'Person',
-				'preferredUsername' => 'sender',
-				'inbox'             => $url . '/inbox',
-			) : $response;
-		};
-		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+		$profile = $this->serve_remote_actors( $actor, $other );
 
 		$send = function ( $json ) use ( $post_id ) {
-			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
-			$request->set_header( 'Content-Type', 'application/activity+json' );
-			$request->set_body( \wp_json_encode( $json ) );
-
-			$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+			$this->post_to_shared_inbox( $json );
 
 			return \get_comments(
 				array(
@@ -739,23 +746,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 
 		$actor   = 'https://pixelfed.example/users/sender';
 		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
-		$profile = static function ( $response, $url ) use ( $actor ) {
-			return $actor === $url ? array(
-				'id'                => $actor,
-				'type'              => 'Person',
-				'preferredUsername' => 'sender',
-				'inbox'             => $actor . '/inbox',
-			) : $response;
-		};
-		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
-
-		$send = function ( $json ) {
-			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
-			$request->set_header( 'Content-Type', 'application/activity+json' );
-			$request->set_body( \wp_json_encode( $json ) );
-
-			$this->assertSame( 202, \rest_do_request( $request )->get_status() );
-		};
+		$profile = $this->serve_remote_actors( $actor );
 
 		$follow = array(
 			'id'     => $actor . '#follows/1',
@@ -764,14 +755,14 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 			'object' => Actors::get_by_id( $user_id )->get_id(),
 		);
 
-		$send( $follow );
+		$this->post_to_shared_inbox( $follow );
 		$this->assertNotWPError( Followers::get_by_uri( $user_id, $actor ), 'The Follow should add the follower.' );
 
 		if ( ! $stored ) {
 			\wp_delete_post( Inbox_Collection::get_by_guid( $follow['id'] )->ID, true );
 		}
 
-		$send(
+		$this->post_to_shared_inbox(
 			array(
 				'id'     => $actor . '#follow/1/undo',
 				'type'   => 'Undo',
@@ -812,18 +803,18 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		if ( \PHP_VERSION_ID < 80100 ) {
 			$method->setAccessible( true );
 		}
-		$like = array(
+		$recipients = $method->getClosure( $this->inbox_controller );
+		$like       = array(
 			'id'     => $actor . '#likes/1',
 			'type'   => 'Like',
 			'actor'  => $actor,
 			'object' => \get_permalink( $post_id ),
 		);
 
-		$this->assertSame( array( $owner ), $method->invoke( $this->inbox_controller, $like ), 'Without addressing the owner of the post is the recipient.' );
+		$this->assertSame( array( $owner ), $recipients( $like ), 'Without addressing the owner of the post is the recipient.' );
 		$this->assertSame(
 			array( $owner ),
-			$method->invoke(
-				$this->inbox_controller,
+			$recipients(
 				array(
 					'object' => array(
 						'id'   => \get_permalink( $post_id ),
@@ -835,8 +826,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		);
 		$this->assertSame(
 			array(),
-			$method->invoke(
-				$this->inbox_controller,
+			$recipients(
 				array(
 					'id'     => $actor . '#likes/1/undo',
 					'type'   => 'Undo',
@@ -847,17 +837,17 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		);
 		$this->assertSame(
 			array( $other ),
-			$method->invoke( $this->inbox_controller, $like + array( 'to' => array( Actors::get_by_id( $other )->get_id() ) ) ),
+			$recipients( $like + array( 'to' => array( Actors::get_by_id( $other )->get_id() ) ) ),
 			'An activity that names a recipient stays with that recipient.'
 		);
 		$this->assertSame(
 			array(),
-			$method->invoke( $this->inbox_controller, array( 'type' => 'QuoteRequest' ) + $like ),
+			$recipients( array( 'type' => 'QuoteRequest' ) + $like ),
 			'A request that names nobody reaches nobody, so nothing answers it.'
 		);
 		$this->assertSame(
 			array(),
-			$method->invoke( $this->inbox_controller, array( 'type' => 'Quote' ) + $like ),
+			$recipients( array( 'type' => 'Quote' ) + $like ),
 			'A type registered as a comment type is not a reaction for that reason alone.'
 		);
 
@@ -867,19 +857,18 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		\add_filter( 'activitypub_reaction_activity_types', $add_type );
 		$this->assertSame(
 			array( $owner ),
-			$method->invoke( $this->inbox_controller, array( 'type' => 'EmojiReact' ) + $like ),
+			$recipients( array( 'type' => 'EmojiReact' ) + $like ),
 			'A reaction type that was added on purpose reaches the owner.'
 		);
 		\remove_filter( 'activitypub_reaction_activity_types', $add_type );
 		$this->assertSame(
 			array(),
-			$method->invoke( $this->inbox_controller, array( 'object' => $cached ) + $like ),
+			$recipients( array( 'object' => $cached ) + $like ),
 			'A cached remote object has no owner, whoever its author is.'
 		);
 		$this->assertSame(
 			array(),
-			$method->invoke(
-				$this->inbox_controller,
+			$recipients(
 				array(
 					'id'     => $actor . '/create/1',
 					'type'   => 'Create',
@@ -911,33 +900,20 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		$actor   = 'https://pixelfed.example/users/sender';
 		$owner   = self::factory()->user->create( array( 'role' => 'author' ) );
 		$post_id = self::factory()->post->create( array( 'post_author' => $owner ) );
-		$profile = static function ( $response, $url ) use ( $actor ) {
-			return $actor === $url ? array(
-				'id'                => $actor,
-				'type'              => 'Person',
-				'preferredUsername' => 'sender',
-				'inbox'             => $actor . '/inbox',
-			) : $response;
-		};
-		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+		$profile = $this->serve_remote_actors( $actor );
 
 		$handled = new \MockAction();
 		\add_action( 'activitypub_inbox_like', array( $handled, 'action' ) );
 
 		$send = function ( $id ) use ( $actor, $post_id ) {
-			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
-			$request->set_header( 'Content-Type', 'application/activity+json' );
-			$request->set_body(
-				\wp_json_encode(
-					array(
-						'id'     => $actor . '#likes/' . $id,
-						'type'   => 'Like',
-						'actor'  => $actor,
-						'object' => \get_permalink( $post_id ),
-					)
+			$this->post_to_shared_inbox(
+				array(
+					'id'     => $actor . '#likes/' . $id,
+					'type'   => 'Like',
+					'actor'  => $actor,
+					'object' => \get_permalink( $post_id ),
 				)
 			);
-			$this->assertSame( 202, \rest_do_request( $request )->get_status() );
 
 			return \get_comments(
 				array(
