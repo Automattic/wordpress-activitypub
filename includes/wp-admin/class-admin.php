@@ -130,28 +130,15 @@ class Admin {
 		}
 
 		if ( 'edit' === $current_screen->base && Extra_Fields::is_extra_fields_post_type( $current_screen->post_type ) ) {
-			if ( Extra_Fields::BLOG_POST_TYPE === $current_screen->post_type ) {
-				$profile_url = \admin_url( 'options-general.php?page=activitypub&tab=blog-profile' );
-				/* translators: %s: URL of the blog profile settings. */
-				$back_link = \__( 'Go back to the <a href="%s">blog profile settings</a>.', 'activitypub' );
-			} else {
-				$profile_url = \admin_url( 'profile.php#activitypub' );
-				/* translators: %s: URL of the user profile settings. */
-				$back_link = \__( 'Go back to your <a href="%s">profile settings</a>.', 'activitypub' );
-			}
+			$profile_url = Extra_Fields::is_extra_field_blog_post_type( $current_screen->post_type )
+				? \admin_url( 'options-general.php?page=activitypub&tab=blog-profile' )
+				: \admin_url( 'profile.php#activitypub' );
 			?>
 			<div class="notice" style="margin: 0; background: none; border: none; box-shadow: none; padding: 15px 0 0 0; font-size: 14px;">
-				<p>
-					<?php \esc_html_e( 'These are extra fields that are used for your ActivityPub profile. You can use your homepage, social profiles, pronouns, age, anything you want.', 'activitypub' ); ?>
-				</p>
-				<p>
-					<?php
-					\printf(
-						\wp_kses( $back_link, array( 'a' => array( 'href' => array() ) ) ),
-						\esc_url( $profile_url )
-					);
-					?>
-				</p>
+				<?php
+					\esc_html_e( 'These are extra fields that are used for your ActivityPub profile. You can use your homepage, social profiles, pronouns, age, anything you want.', 'activitypub' );
+				?>
+				<a href="<?php echo \esc_url( $profile_url ); ?>"><?php \esc_html_e( 'Back to the profile settings', 'activitypub' ); ?></a>
 			</div>
 			<?php
 		}
