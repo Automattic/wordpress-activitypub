@@ -1,0 +1,4 @@
+Significance: patch
+Type: changed
+
+Speed up processing of posts with many line breaks when adding links, mentions, and hashtags.
