@@ -70,7 +70,7 @@
 		"@wordpress/interactivity": "^8.0.0",
 		"@wordpress/interface": "^11.0.0",
 		"@wordpress/jest-preset-default": "^14.2.0",
-		"@wordpress/keyboard-shortcuts": "^6.0.0",
+		"@wordpress/keyboard-shortcuts": "^6.4.1",
 		"@wordpress/keycodes": "^5.0.0",
 		"@wordpress/notices": "^6.2.0",
 		"@wordpress/plugins": "^8.2.0",
