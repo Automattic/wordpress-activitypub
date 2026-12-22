@@ -468,6 +468,37 @@ class Test_Statistics extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A site whose date is still in the month before collects the month that ended in UTC, and runs again next month.
+	 *
+	 * @covers ::collect_all_monthly_stats
+	 */
+	public function test_collect_all_monthly_stats_on_a_site_behind_utc() {
+		$offset = ( \gmmktime( 12, 0, 0, (int) \gmdate( 'n' ), 0, (int) \gmdate( 'Y' ) ) - \time() ) / HOUR_IN_SECONDS;
+
+		\update_option( 'timezone_string', 'UTC' );
+		\add_filter(
+			'pre_option_gmt_offset',
+			static function () use ( $offset ) {
+				return $offset;
+			},
+			11
+		);
+
+		$collected = new \MockAction();
+		\add_action( 'activitypub_monthly_stats_collected', array( $collected, 'action' ), 10, 2 );
+
+		Statistics_Scheduler::collect_all_monthly_stats();
+
+		$next = \wp_next_scheduled( 'activitypub_collect_monthly_stats' );
+		\wp_clear_scheduled_hook( 'activitypub_collect_monthly_stats' );
+
+		$previous = \strtotime( 'first day of last month' );
+
+		$this->assertSame( array( (int) \gmdate( 'Y', $previous ), (int) \gmdate( 'n', $previous ) ), $collected->get_args()[0] );
+		$this->assertSame( \strtotime( 'first day of next month 02:00:00' ), $next );
+	}
+
+	/**
 	 * Provide a From address PHPMailer accepts.
 	 *
 	 * @return string The From address.

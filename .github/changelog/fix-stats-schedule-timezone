@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+On sites behind UTC, the monthly stats are collected once on the first of the month, instead of again and again for several hours for the month before last.

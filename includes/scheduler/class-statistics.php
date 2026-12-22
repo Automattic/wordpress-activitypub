@@ -39,8 +39,8 @@ class Statistics {
 		$user_ids = Statistics_Collector::get_active_user_ids();
 
 		// Get previous month.
-		$now        = \current_time( 'timestamp' ); // phpcs:ignore WordPress.DateTime.CurrentTimeTimestamp.Requested
-		$prev_month = \strtotime( '-1 month', $now );
+		$now        = \time();
+		$prev_month = \strtotime( 'first day of last month', $now );
 		$year       = (int) \gmdate( 'Y', $prev_month );
 		$month      = (int) \gmdate( 'n', $prev_month );
 
