@@ -78,7 +78,7 @@
 		"@wordpress/prettier-config": "^5.4.1",
 		"@wordpress/primitives": "^5.4.1",
 		"@wordpress/route": "^0.28.1",
-		"@wordpress/scripts": "^37.3.0",
+		"@wordpress/scripts": "^38.0.1",
 		"@wordpress/url": "^5.1.0",
 		"@wordpress/viewport": "^7.2.0",
 		"@wordpress/views": "^3.4.1",
