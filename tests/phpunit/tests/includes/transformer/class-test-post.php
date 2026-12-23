@@ -1509,12 +1509,32 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertArrayHasKey( 'canQuote', $policy );
 		$this->assertSame(
 			array(
-				'automaticApproval' => 'https://www.w3.org/ns/activitystreams#Public',
-				'always'            => 'https://www.w3.org/ns/activitystreams#Public',
+				'automaticApproval' => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'always'            => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			),
 			$policy['canQuote'],
 			"'anyone' permission should map to public policy."
 		);
+	}
+
+	/**
+	 * Test that the federated object has a list of IDs in every sub-policy.
+	 *
+	 * @covers ::get_interaction_policy
+	 */
+	public function test_interaction_policy_uses_arrays_in_the_object() {
+		$object = ( new Post( $this->create_test_post() ) )->to_object()->to_array();
+
+		foreach ( array( 'canAnnounce', 'canLike', 'canQuote', 'canReply' ) as $interaction ) {
+			$this->assertSame(
+				array(
+					'automaticApproval' => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+					'always'            => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				),
+				$object['interactionPolicy'][ $interaction ],
+				$interaction . ' should use lists.'
+			);
+		}
 	}
 
 	/**
@@ -1532,8 +1552,8 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertArrayHasKey( 'canQuote', $policy );
 		$this->assertSame(
 			array(
-				'automaticApproval' => 'https://www.w3.org/ns/activitystreams#Public',
-				'always'            => 'https://www.w3.org/ns/activitystreams#Public',
+				'automaticApproval' => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'always'            => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			),
 			$policy['canQuote'],
 			'No meta should fall back to global default (anyone) policy.'
@@ -1557,7 +1577,9 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertIsArray( $policy, 'Should fall back to global default policy when no meta set.' );
 		$this->assertArrayHasKey( 'canQuote', $policy );
 		$this->assertArrayHasKey( 'automaticApproval', $policy['canQuote'] );
-		$this->assertStringContainsString( 'followers', $policy['canQuote']['automaticApproval'], 'Should use global default followers policy.' );
+		$this->assertIsArray( $policy['canQuote']['automaticApproval'], 'Followers policy should be a list.' );
+		$this->assertCount( 1, $policy['canQuote']['automaticApproval'] );
+		$this->assertStringContainsString( 'followers', $policy['canQuote']['automaticApproval'][0], 'Should use global default followers policy.' );
 
 		\delete_option( 'activitypub_default_quote_policy' );
 		Post_Types::register_activitypub_post_meta();
@@ -1578,7 +1600,9 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertIsArray( $policy );
 		$this->assertArrayHasKey( 'canQuote', $policy );
 		$this->assertArrayHasKey( 'automaticApproval', $policy['canQuote'] );
-		$this->assertStringContainsString( '/followers', $policy['canQuote']['automaticApproval'], 'Followers permission should point to followers collection.' );
+		$this->assertIsArray( $policy['canQuote']['automaticApproval'], 'Followers policy should be a list.' );
+		$this->assertCount( 1, $policy['canQuote']['automaticApproval'] );
+		$this->assertStringContainsString( '/followers', $policy['canQuote']['automaticApproval'][0], 'Followers permission should point to followers collection.' );
 	}
 
 	/**
@@ -1606,12 +1630,9 @@ class Test_Post extends \WP_UnitTestCase {
 			$this->assertArrayHasKey( 'automaticApproval', $policy['canQuote'] );
 
 			$auto = $policy['canQuote']['automaticApproval'];
-			if ( ACTIVITYPUB_ACTOR_AND_BLOG_MODE === $mode ) {
-				$this->assertIsArray( $auto, 'Actor+Blog mode should return an array of IDs.' );
-				$this->assertCount( 2, $auto, 'Actor+Blog mode should supply two IDs.' );
-			} else {
-				$this->assertIsString( $auto, 'Single mode should return a single ID string.' );
-			}
+			$this->assertIsArray( $auto, 'Policy should be a list of IDs for mode ' . $mode );
+			$this->assertCount( ACTIVITYPUB_ACTOR_AND_BLOG_MODE === $mode ? 2 : 1, $auto, 'Wrong number of IDs for mode ' . $mode );
+			$this->assertContainsOnly( 'string', $auto );
 		}
 
 		// Cleanup.
@@ -1634,8 +1655,8 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertArrayHasKey( 'canQuote', $policy );
 		$this->assertSame(
 			array(
-				'automaticApproval' => 'https://www.w3.org/ns/activitystreams#Public',
-				'always'            => 'https://www.w3.org/ns/activitystreams#Public',
+				'automaticApproval' => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'always'            => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			),
 			$policy['canQuote'],
 			'Invalid permission should fall back to anyone (public) policy.'
