@@ -17,6 +17,7 @@ use Activitypub\Proxy;
 
 use function Activitypub\camel_to_snake_case;
 use function Activitypub\extract_recipients_from_activity;
+use function Activitypub\get_reaction_activity_types;
 use function Activitypub\is_activity_public;
 use function Activitypub\is_collection;
 use function Activitypub\is_same_domain;
@@ -482,12 +483,48 @@ class Inbox_Controller extends \WP_REST_Controller {
 			$user_ids[] = $user_id;
 		}
 
-		// Check for an Actor in the Object field.
+		$type = $activity['type'] ?? '';
+
+		/*
+		 * An Undo goes to whoever received what it takes back, named by its id or carried along.
+		 * The handler checks that the sender owns it.
+		 */
+		if ( empty( $user_ids ) && 'Undo' === $type && ! empty( $activity['object'] ) ) {
+			$undone = Inbox::get_by_guid( (string) object_to_id( $activity['object'] ) );
+
+			if ( ! \is_wp_error( $undone ) ) {
+				$user_ids = \array_filter( Inbox::get_recipients( $undone->ID ), '\Activitypub\user_can_activitypub' );
+			}
+		}
+
+		// Check for an Actor in the Object field, or in the Follow an Undo carries when that Follow is no longer stored.
 		if ( empty( $user_ids ) && ! empty( $activity['object'] ) ) {
-			$user_id = Actors::get_id_by_resource( $activity['object'] );
+			$object = $activity['object'];
+
+			if ( 'Undo' === $type && 'Follow' === ( $object['type'] ?? '' ) ) {
+				$object = $object['object'] ?? '';
+			}
+
+			$user_id = Actors::get_id_by_resource( $object );
 
 			if ( ! \is_wp_error( $user_id ) && user_can_activitypub( $user_id ) ) {
 				$user_ids[] = $user_id;
+			}
+		}
+
+		/*
+		 * Still nobody: a reaction (a Like, a Dislike, a boost) to a post or a comment of this site
+		 * belongs to its owner, also when the sender names no recipient. Nothing is sent back for a
+		 * reaction; a request is answered, so it has to name who it asks. The blog stands in for an
+		 * author who has no actor.
+		 */
+		if ( empty( $user_ids ) && \in_array( $type, get_reaction_activity_types(), true ) ) {
+			foreach ( Moderation::get_content_owners( $activity ) as $owner ) {
+				$owner = user_can_activitypub( $owner ) ? $owner : Actors::BLOG_USER_ID;
+
+				if ( user_can_activitypub( $owner ) ) {
+					$user_ids[] = $owner;
+				}
 			}
 		}
 
