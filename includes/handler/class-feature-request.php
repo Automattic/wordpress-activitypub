@@ -15,9 +15,10 @@ use Activitypub\Collection\Remote_Actors;
 use Activitypub\Proxy;
 
 use function Activitypub\add_to_outbox;
+use function Activitypub\get_meta_ids_by_value;
 use function Activitypub\is_same_actor;
 use function Activitypub\is_same_host;
-use function Activitypub\object_to_uri;
+use function Activitypub\object_to_id;
 use function Activitypub\user_can_activitypub;
 
 /**
@@ -38,6 +39,18 @@ class Feature_Request {
 	 * @var string
 	 */
 	const BLOG_STAMPS_OPTION = 'activitypub_blog_featured_by';
+
+	/**
+	 * User meta key of a user actor's feature stamps, without the site's table prefix.
+	 *
+	 * Stamps are stored and looked up under {@see get_stamp_key()}. Only stamps from
+	 * before that key existed are stored under this one.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @var string
+	 */
+	const STAMP_META_KEY = '_activitypub_featured_by';
 
 	/**
 	 * Initialize the class, registering WordPress hooks.
@@ -62,7 +75,7 @@ class Feature_Request {
 	 * @return void
 	 */
 	public static function handle_feature_request( $activity, $user_ids, $activity_object = null, $context = null ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable
-		$object_uri = object_to_uri( $activity['object'] );
+		$object_uri = object_to_id( $activity['object'] );
 		$target     = Actors::get_by_resource( $object_uri );
 
 		if ( \is_wp_error( $target ) ) {
@@ -92,7 +105,7 @@ class Feature_Request {
 				break;
 
 			case ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS:
-				$follower = Remote_Actors::get_by_uri( object_to_uri( $activity['actor'] ) );
+				$follower = Remote_Actors::get_by_uri( object_to_id( $activity['actor'] ) );
 				$state    = ! \is_wp_error( $follower ) && Followers::follows( $follower->ID, $user_id );
 				break;
 
@@ -108,7 +121,7 @@ class Feature_Request {
 		 * proof, so the collection is only fetched for an approval.
 		 */
 		if ( $state ) {
-			$instrument = Proxy::get( object_to_uri( $activity['instrument'] ) );
+			$instrument = Proxy::get( object_to_id( $activity['instrument'] ) );
 
 			/*
 			 * Without the collection there is nothing to decide: a Reject would be final, and an
@@ -120,7 +133,7 @@ class Feature_Request {
 			}
 
 			// The fetched collection has to be the instrument itself; an alias or redirect could otherwise lend another collection's owner.
-			$state = is_same_actor( $instrument['id'] ?? null, object_to_uri( $activity['instrument'] ) ) && is_same_actor( $instrument['attributedTo'] ?? null, $activity['actor'] );
+			$state = is_same_actor( $instrument['id'] ?? null, object_to_id( $activity['instrument'] ) ) && is_same_actor( $instrument['attributedTo'] ?? null, $activity['actor'] );
 		}
 
 		if ( $state ) {
@@ -181,7 +194,7 @@ class Feature_Request {
 			return;
 		}
 
-		$activity_object['instrument'] = object_to_uri( $activity_object['instrument'] );
+		$activity_object['instrument'] = object_to_id( $activity_object['instrument'] );
 
 		$stamp_id = self::add_stamp( $user_id, $activity_object['instrument'] );
 		if ( ! $stamp_id ) {
@@ -214,17 +227,34 @@ class Feature_Request {
 		$activity->set_actor( $actor->get_id() );
 		$activity->set_object( $activity_object );
 		$activity->set_result( $stamp_url );
-		$activity->add_to( object_to_uri( $activity_object['actor'] ) );
+		$activity->add_to( object_to_id( $activity_object['actor'] ) );
 
 		add_to_outbox( $activity, null, $user_id, ACTIVITYPUB_CONTENT_VISIBILITY_PRIVATE );
 	}
 
 	/**
+	 * The stored user meta key of a user actor's feature stamps on this site.
+	 *
+	 * A stamp is the consent of the actor on the site that issued it, and a multisite network
+	 * shares the user meta across all sites. So the key carries the site's table prefix, like a
+	 * user option, and a stamp only exists on its own site.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @return string The meta key.
+	 */
+	public static function get_stamp_key() {
+		global $wpdb;
+
+		return $wpdb->get_blog_prefix() . self::STAMP_META_KEY;
+	}
+
+	/**
 	 * Create (or reuse) a feature stamp for an actor.
 	 *
-	 * Stamps for users live in user meta, with the umeta_id doubling as the
-	 * stamp ID. The blog actor has no users-table row, so each of its stamps is
-	 * stored in its own option row instead.
+	 * Stamps for users live in user meta under the key of this site, see {@see get_stamp_key()},
+	 * with the umeta_id doubling as the stamp ID. The blog actor has no users-table row, so each
+	 * of its stamps is stored in its own option row instead.
 	 *
 	 * Idempotent: an existing stamp for the same instrument is reused.
 	 *
@@ -239,21 +269,7 @@ class Feature_Request {
 			return self::add_blog_stamp( $instrument );
 		}
 
-		$existing = \get_user_meta( $user_id, '_activitypub_featured_by', false );
-		if ( \in_array( $instrument, (array) $existing, true ) ) {
-			global $wpdb;
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			return (int) $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT umeta_id FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s AND meta_value = %s LIMIT 1",
-					$user_id,
-					'_activitypub_featured_by',
-					$instrument
-				)
-			);
-		}
-
-		return \add_user_meta( $user_id, '_activitypub_featured_by', $instrument );
+		return get_meta_ids_by_value( 'user', $user_id, self::get_stamp_key(), $instrument )[0] ?? \add_user_meta( $user_id, self::get_stamp_key(), $instrument );
 	}
 
 	/**
@@ -306,11 +322,15 @@ class Feature_Request {
 	/**
 	 * Resolve a stamp ID for an actor to the stamped instrument URI.
 	 *
+	 * A stamp only resolves for the actor it was issued for, on the site that issued it:
+	 * a user's stamp is looked up under the key of this site, see {@see get_stamp_key()},
+	 * and the blog actor's stamps are options of this site.
+	 *
 	 * @since 9.0.1
 	 *
 	 * @param int $user_id  The local actor ID (0 for the blog actor).
 	 * @param int $stamp_id The stamp ID.
-	 * @return string|null The instrument URI, or null if the stamp does not exist for this actor.
+	 * @return string|null The instrument URI, or null if the stamp does not exist for this actor on this site.
 	 */
 	public static function get_stamp( $user_id, $stamp_id ) {
 		if ( Actors::BLOG_USER_ID === $user_id ) {
@@ -320,7 +340,7 @@ class Feature_Request {
 		}
 
 		$meta = \get_metadata_by_mid( 'user', $stamp_id );
-		if ( ! $meta || '_activitypub_featured_by' !== $meta->meta_key || (int) $meta->user_id !== $user_id ) {
+		if ( ! $meta || self::get_stamp_key() !== $meta->meta_key || (int) $meta->user_id !== $user_id ) {
 			return null;
 		}
 
@@ -346,7 +366,7 @@ class Feature_Request {
 		}
 
 		if ( isset( $activity_object['instrument'] ) ) {
-			$activity_object['instrument'] = object_to_uri( $activity_object['instrument'] );
+			$activity_object['instrument'] = object_to_id( $activity_object['instrument'] );
 		}
 
 		// Only send minimal data.
@@ -365,7 +385,7 @@ class Feature_Request {
 		$activity->set_type( 'Reject' );
 		$activity->set_actor( $actor->get_id() );
 		$activity->set_object( $activity_object );
-		$activity->add_to( object_to_uri( $activity_object['actor'] ) );
+		$activity->add_to( object_to_id( $activity_object['actor'] ) );
 
 		add_to_outbox( $activity, null, $user_id, ACTIVITYPUB_CONTENT_VISIBILITY_PRIVATE );
 	}

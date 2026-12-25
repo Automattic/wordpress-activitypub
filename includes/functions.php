@@ -294,6 +294,11 @@ function esc_hashtag( $input ) {
  * @return string The content with links, mentions, hashtags, etc.
  */
 function enrich_content_data( $content, $regex, $regex_callback ) {
+	// Documents from other servers can hold any type here; only text is enriched.
+	if ( ! \is_string( $content ) ) {
+		return $content;
+	}
+
 	// Small protection against execution timeouts: limit to 1 MB.
 	if ( \mb_strlen( $content ) > MB_IN_BYTES ) {
 		return $content;
@@ -307,7 +312,7 @@ function enrich_content_data( $content, $regex, $regex_callback ) {
 		'a',
 	);
 	$content_with_links = '';
-	$in_protected_tag   = false;
+	$protected_index    = null;
 	foreach ( \wp_html_split( $content ) as $chunk ) {
 		if ( \preg_match( '#^<!--[\s\S]*-->$#i', $chunk, $m ) ) {
 			$content_with_links .= $chunk;
@@ -322,23 +327,24 @@ function enrich_content_data( $content, $regex, $regex_callback ) {
 				// We can only remove the tag from the stack if it is in the stack.
 				if ( false !== $i ) {
 					$tag_stack = \array_slice( $tag_stack, 0, $i );
+					if ( null !== $protected_index && $i <= $protected_index ) {
+						$protected_index = null;
+					}
 				}
 			} else {
-				// Opening tag, add it to the stack.
+				// Only track the first protected tag: removing it also removes all nested tags.
+				if ( null === $protected_index && \in_array( $tag, $protected_tags, true ) ) {
+					$protected_index = \count( $tag_stack );
+				}
 				$tag_stack[] = $tag;
 			}
-
-			// If we're in a protected tag, the tag_stack contains at least one protected tag string.
-			// The protected tag state can only change when we encounter a start or end tag.
-			$in_protected_tag = \array_intersect( $tag_stack, $protected_tags );
 
 			// Never inspect tags.
 			$content_with_links .= $chunk;
 			continue;
 		}
 
-		if ( $in_protected_tag ) {
-			// Don't inspect a chunk inside an inspected tag.
+		if ( null !== $protected_index ) {
 			$content_with_links .= $chunk;
 			continue;
 		}
@@ -366,7 +372,7 @@ function get_embed_html( $url, $inline_css = true ) {
 /**
  * Check whether terms of a taxonomy are federated.
  *
- * @since unreleased
+ * @since 9.4.0
  *
  * @param string $taxonomy The taxonomy name.
  *
@@ -385,4 +391,84 @@ function is_supported_taxonomy( $taxonomy ) {
 	$supported_taxonomies = \apply_filters( 'activitypub_supported_taxonomies', array( 'category', 'post_tag' ) );
 
 	return \in_array( $taxonomy, $supported_taxonomies, true );
+}
+
+/**
+ * Check whether an import is running.
+ *
+ * Core defines `WP_IMPORTING` for importers that run from the Tools → Import screen.
+ * Importers also fire `import_start` and `import_end`, which covers an import that
+ * runs somewhere else, for example from WP-CLI.
+ *
+ * @since 9.4.1
+ *
+ * @return bool True while an import is running.
+ */
+function is_importing() {
+	$importing = ( \defined( 'WP_IMPORTING' ) && WP_IMPORTING ) || \did_action( 'import_start' ) > \did_action( 'import_end' );
+
+	/**
+	 * Filters whether an import is running.
+	 *
+	 * @since 9.4.1
+	 *
+	 * @param bool $importing True while an import is running.
+	 */
+	return (bool) \apply_filters( 'activitypub_is_importing', $importing );
+}
+
+/**
+ * Get the IDs of the meta rows that hold exactly a value.
+ *
+ * Unlike a lookup by value through the metadata API, the value is matched byte for byte.
+ *
+ * @since 9.4.4
+ *
+ * @param string $meta_type  The object type: 'post', 'comment' or 'user'.
+ * @param int    $object_id  The object ID.
+ * @param string $meta_key   The meta key.
+ * @param string $meta_value The meta value.
+ *
+ * @return int[] The meta IDs.
+ */
+function get_meta_ids_by_value( $meta_type, $object_id, $meta_key, $meta_value ) {
+	global $wpdb;
+
+	$table = \_get_meta_table( $meta_type );
+
+	if ( ! $table ) {
+		return array();
+	}
+
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$meta_ids = $wpdb->get_col(
+		$wpdb->prepare(
+			'SELECT %i FROM %i WHERE %i = %d AND meta_key = %s AND CAST(meta_value AS BINARY) = %s',
+			'user' === $meta_type ? 'umeta_id' : 'meta_id',
+			$table,
+			$meta_type . '_id',
+			$object_id,
+			$meta_key,
+			// Stored unslashed, see add_metadata().
+			\wp_unslash( $meta_value )
+		)
+	);
+
+	return \array_map( 'intval', $meta_ids );
+}
+
+/**
+ * Encode the opening bracket of shortcodes in HTML with text from other servers or from the request.
+ *
+ * Browsers show `&#091;` as `[` again, in text and in attributes. Both `[` and `&#91;` are
+ * written in this form, which core keeps as text.
+ *
+ * @since 9.6.0
+ *
+ * @param string $html The HTML.
+ *
+ * @return string The HTML with `[` encoded.
+ */
+function encode_shortcode_brackets( $html ) {
+	return \str_replace( array( '[', '&#91;' ), '&#091;', (string) $html );
 }

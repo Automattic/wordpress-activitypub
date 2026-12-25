@@ -32,6 +32,7 @@ wp_interactivity_config(
 		'i18n'      => array(
 			'copied'              => __( 'Copied!', 'activitypub' ),
 			'copy'                => __( 'Copy', 'activitypub' ),
+			'copyFailed'          => __( 'Could not copy. Select the text in the field and copy it.', 'activitypub' ),
 			'emptyProfileError'   => __( 'Please enter a profile URL or handle.', 'activitypub' ),
 			'genericError'        => __( 'An error occurred. Please try again.', 'activitypub' ),
 			'invalidProfileError' => __( 'Please enter a valid profile URL or handle.', 'activitypub' ),
@@ -55,6 +56,7 @@ $wrapper_context = wp_interactivity_data_wp_context(
 		'commentId'         => $comment_id,
 		'commentURL'        => $selected_comment,
 		'copyButtonText'    => __( 'Copy', 'activitypub' ),
+		'copyStatus'        => '',
 		'errorMessage'      => '',
 		'isError'           => false,
 		'isLoading'         => false,
@@ -101,6 +103,7 @@ ob_start();
 		>
 			<span data-wp-text="context.copyButtonText"></span>
 		</button>
+		<span class="screen-reader-text" data-wp-text="context.copyStatus" role="status"></span>
 	</div>
 </div>
 <div class="activitypub-dialog__section">
@@ -189,6 +192,7 @@ $modal_content = ob_get_clean();
 		</button>
 	</div>
 
+	<indie-action do="reply" with="<?php echo esc_url( $selected_comment ); ?>">
 	<a
 		class="comment-reply-link activitypub-remote-reply__link"
 		data-wp-on--click="actions.toggleModal"
@@ -204,6 +208,7 @@ $modal_content = ob_get_clean();
 	>
 		<?php esc_html_e( 'Reply on the Fediverse', 'activitypub' ); ?>
 	</a>
+	</indie-action>
 
 	<?php
 	Blocks::render_modal(

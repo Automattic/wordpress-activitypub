@@ -18,8 +18,10 @@ use Activitypub\Sanitize;
 use Activitypub\Scheduler\Actor;
 use Activitypub\Tombstone;
 
+use function Activitypub\add_to_outbox;
 use function Activitypub\count_followers;
 use function Activitypub\get_content_visibility;
+use function Activitypub\get_wp_object_state;
 use function Activitypub\is_user_type_disabled;
 use function Activitypub\site_icon;
 use function Activitypub\site_supports_blocks;
@@ -43,6 +45,7 @@ class Admin {
 		\add_action( 'load-edit.php', array( self::class, 'list_posts' ) );
 		\add_filter( 'page_row_actions', array( self::class, 'row_actions' ), 10, 2 );
 		\add_filter( 'post_row_actions', array( self::class, 'row_actions' ), 10, 2 );
+		\add_filter( 'media_row_actions', array( self::class, 'row_actions' ), 10, 2 );
 		\add_action( 'personal_options_update', array( self::class, 'save_user_settings' ) );
 		\add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue_scripts' ) );
 		\add_action( 'admin_notices', array( self::class, 'admin_notices' ) );
@@ -59,9 +62,14 @@ class Admin {
 		\add_filter( 'manage_users_custom_column', array( self::class, 'manage_users_custom_column' ), 10, 3 );
 		\add_filter( 'bulk_actions-users', array( self::class, 'user_bulk_options' ) );
 		\add_filter( 'handle_bulk_actions-users', array( self::class, 'handle_bulk_request' ), 10, 3 );
+		\add_action( 'load-users.php', array( self::class, 'keep_bulk_nonce' ) );
 
 		\add_action( 'admin_post_delete_actor_confirmed', array( self::class, 'handle_bulk_actor_delete_confirmation' ) );
 		\add_action( 'admin_action_activitypub_confirm_removal', array( self::class, 'handle_bulk_actor_delete_page' ) );
+
+		self::register_post_bulk_actions();
+		\add_action( 'admin_post_activitypub_delete_post', array( self::class, 'handle_single_post_delete' ) );
+		\add_filter( 'removable_query_args', array( self::class, 'add_removable_query_args' ) );
 
 		if ( user_can_activitypub( \get_current_user_id() ) ) {
 			\add_action( 'show_user_profile', array( self::class, 'add_profile' ) );
@@ -106,7 +114,7 @@ class Admin {
 
 		// Check for self-destruct completion notice.
 		$self_destruct_complete = \get_option( 'activitypub_self_destruct_complete' );
-		if ( $self_destruct_complete ) {
+		if ( $self_destruct_complete && \current_user_can( 'manage_options' ) ) {
 			// Show the notice only once, then remove it.
 			\delete_option( 'activitypub_self_destruct_complete' );
 			?>
@@ -122,14 +130,73 @@ class Admin {
 		}
 
 		if ( 'edit' === $current_screen->base && Extra_Fields::is_extra_fields_post_type( $current_screen->post_type ) ) {
+			if ( Extra_Fields::is_extra_field_blog_post_type( $current_screen->post_type ) ) {
+				$profile_url  = \admin_url( 'options-general.php?page=activitypub&tab=blog-profile' );
+				$profile_link = \__( 'Back to the blog profile settings', 'activitypub' );
+			} else {
+				$profile_url  = \admin_url( 'profile.php#activitypub' );
+				$profile_link = \__( 'Back to your profile settings', 'activitypub' );
+			}
 			?>
 			<div class="notice" style="margin: 0; background: none; border: none; box-shadow: none; padding: 15px 0 0 0; font-size: 14px;">
 				<?php
 					\esc_html_e( 'These are extra fields that are used for your ActivityPub profile. You can use your homepage, social profiles, pronouns, age, anything you want.', 'activitypub' );
 				?>
+				<br />
+				<a href="<?php echo \esc_url( $profile_url ); ?>"><?php echo \esc_html( $profile_link ); ?></a>
 			</div>
 			<?php
 		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$deleted = \absint( $_GET['activitypub_deleted'] ?? 0 );
+		if ( $deleted ) {
+			\wp_admin_notice(
+				\esc_html(
+					\sprintf(
+						/* translators: %d: Number of posts. */
+						\_n( '%d post has been removed from the Fediverse.', '%d posts have been removed from the Fediverse.', $deleted, 'activitypub' ),
+						$deleted
+					)
+				),
+				array(
+					'type'        => 'success',
+					'dismissible' => true,
+				)
+			);
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$not_deleted = \absint( $_GET['activitypub_not_deleted'] ?? 0 );
+		if ( $not_deleted ) {
+			\wp_admin_notice(
+				\esc_html(
+					\sprintf(
+						/* translators: %d: Number of posts. */
+						\_n( '%d post could not be removed from the Fediverse. Only federated posts that you can edit are removed.', '%d posts could not be removed from the Fediverse. Only federated posts that you can edit are removed.', $not_deleted, 'activitypub' ),
+						$not_deleted
+					)
+				),
+				array(
+					'type'        => 'warning',
+					'dismissible' => true,
+				)
+			);
+		}
+	}
+
+	/**
+	 * Add the query args of the Remove from Fediverse notices to the removable query args.
+	 *
+	 * @param array $args The removable query args.
+	 *
+	 * @return array The extended removable query args.
+	 */
+	public static function add_removable_query_args( $args ) {
+		$args[] = 'activitypub_deleted';
+		$args[] = 'activitypub_not_deleted';
+
+		return $args;
 	}
 
 	/**
@@ -368,7 +435,7 @@ class Admin {
 					'assets/js/activitypub-admin.js',
 					ACTIVITYPUB_PLUGIN_FILE
 				),
-				array( 'jquery', 'wp-util' ),
+				array( 'clipboard', 'jquery', 'wp-a11y', 'wp-util' ),
 				ACTIVITYPUB_PLUGIN_VERSION,
 				false
 			);
@@ -396,6 +463,32 @@ class Admin {
 			\wp_add_inline_style(
 				'wp-emoji-styles',
 				'.column-author img.emoji { float: none; }'
+			);
+		}
+
+		if ( 'edit.php' === $hook_suffix || 'upload.php' === $hook_suffix ) {
+			// Confirm the "Remove from Fediverse" row and bulk actions without inline event-handler attributes.
+			\wp_add_inline_script(
+				'common',
+				\sprintf(
+					'document.addEventListener( "click", function ( event ) {
+	var link = event.target.closest && event.target.closest( ".activitypub-delete-link" );
+	if ( link && ! window.confirm( link.dataset.activitypubConfirm ) ) {
+		event.preventDefault();
+	}
+} );
+document.addEventListener( "submit", function ( event ) {
+	// Core keeps both bulk selects in step and sends the form through the top "Apply"; "Filter" runs no bulk action.
+	var select = document.getElementById( "bulk-action-selector-top" );
+	if ( event.submitter && "filter_action" === event.submitter.name ) {
+		return;
+	}
+	if ( select && "activitypub_delete" === select.value && ! window.confirm( %s ) ) {
+		event.preventDefault();
+	}
+} );',
+					\wp_json_encode( \__( 'Remove the selected posts from the Fediverse? They stay on your site, but other servers may not show them again.', 'activitypub' ) )
+				)
 			);
 		}
 	}
@@ -656,7 +749,7 @@ class Admin {
 	 * Only the browsable `source_url` is linked, not the ActivityPub ID: reactions like Likes
 	 * and Announces store only that, and it is not always a page.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param int $comment_id The comment id.
 	 *
@@ -750,6 +843,28 @@ class Admin {
 	}
 
 	/**
+	 * Keep the nonce of an ActivityPub bulk action in the request that runs it.
+	 *
+	 * For a bulk action it does not know, users.php first redirects to the same URL without
+	 * `_wpnonce` whenever the form sent `_wp_http_referer`, and runs the action on the second
+	 * request, where handle_bulk_request() could not verify the nonce anymore. Without the
+	 * field in `$_GET` it runs the action right away. `wp_get_referer()` reads the field from
+	 * `$_REQUEST`, so the URL to send the user back to stays the same.
+	 *
+	 * @since 9.5.0
+	 *
+	 * @return void
+	 */
+	public static function keep_bulk_nonce() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The nonce is verified in handle_bulk_request().
+		$action = \sanitize_key( \wp_unslash( $_REQUEST['action'] ?? '' ) );
+
+		if ( \array_key_exists( $action, self::user_bulk_options( array() ) ) ) {
+			unset( $_GET['_wp_http_referer'] );
+		}
+	}
+
+	/**
 	 * Handle bulk activitypub requests.
 	 *
 	 * * `add_activitypub_cap` - Add the activitypub capability to the selected users.
@@ -763,10 +878,31 @@ class Admin {
 	 * @return string The URL to send the user back to.
 	 */
 	public static function handle_bulk_request( $send_back, $action, $users ) {
+		$actions   = \array_keys( self::user_bulk_options( array() ) );
+		$actions[] = 'delete_actor_confirmed';
+
+		// Core does not verify the nonce or the capability for bulk actions added by plugins.
+		if ( \in_array( $action, $actions, true ) ) {
+			\check_admin_referer( 'bulk-users' );
+
+			if ( ! \current_user_can( 'promote_users' ) ) {
+				\wp_die( \esc_html__( 'You do not have sufficient permissions to perform this action.', 'activitypub' ), 403 );
+			}
+		}
+
 		switch ( $action ) {
 			case 'add_activitypub_cap':
 				foreach ( $users as $user_id ) {
 					$user = new \WP_User( $user_id );
+
+					/*
+					 * Like core's role change: only members of the site whose role the current user may change.
+					 * A member has capabilities stored for this site, also where sites share their user tables.
+					 */
+					if ( ! \is_array( \get_user_meta( $user->ID, $user->cap_key, true ) ) || ! \current_user_can( 'promote_user', $user->ID ) ) {
+						continue;
+					}
+
 					$user->add_cap( 'activitypub' );
 
 					// Remove user from tombstone registry if they were previously buried.
@@ -831,7 +967,7 @@ class Admin {
 	public static function handle_bulk_actor_delete_page() {
 
 		// Check permissions.
-		if ( ! \current_user_can( 'edit_users' ) ) {
+		if ( ! \current_user_can( 'promote_users' ) ) {
 			\wp_die( \esc_html__( 'You do not have sufficient permissions to access this page.', 'activitypub' ) );
 		}
 
@@ -875,7 +1011,7 @@ class Admin {
 		}
 
 		// Check permissions.
-		if ( ! \current_user_can( 'edit_users' ) ) {
+		if ( ! \current_user_can( 'promote_users' ) ) {
 			\wp_die( \esc_html__( 'You do not have sufficient permissions to perform this action.', 'activitypub' ) );
 		}
 
@@ -925,6 +1061,16 @@ class Admin {
 			$users_to_delete       = \array_filter( $remove_from_fediverse );
 		}
 
+		// Only the members of this site in this removal that no longer publish to the Fediverse get a Delete.
+		$users_to_delete = \array_filter(
+			\array_intersect( $users_to_delete, \array_map( 'absint', (array) $users ) ),
+			static function ( $user_id ) {
+				$user = new \WP_User( $user_id );
+
+				return \is_array( \get_user_meta( $user->ID, $user->cap_key, true ) ) && ! user_can_activitypub( $user_id );
+			}
+		);
+
 		// Schedule delete activities for users who should be removed from fediverse.
 		if ( ! empty( $users_to_delete ) ) {
 			// Temporarily bypass capability checks for delete activity scheduling since capabilities were already removed.
@@ -942,6 +1088,128 @@ class Admin {
 		}
 
 		return $send_back;
+	}
+
+	/**
+	 * Register bulk actions for post types that support ActivityPub.
+	 *
+	 * @return void
+	 */
+	public static function register_post_bulk_actions() {
+		$post_types = \get_post_types_by_support( 'activitypub' );
+
+		foreach ( $post_types as $post_type ) {
+			// Attachments are listed on the upload screen, not on an edit screen.
+			$screen = 'attachment' === $post_type ? 'upload' : 'edit-' . $post_type;
+
+			\add_filter( "bulk_actions-{$screen}", array( self::class, 'post_bulk_options' ) );
+			\add_filter( "handle_bulk_actions-{$screen}", array( self::class, 'handle_post_bulk_request' ), 10, 3 );
+		}
+	}
+
+	/**
+	 * Add options to the Bulk dropdown on the posts page.
+	 *
+	 * @param array $actions The existing bulk options.
+	 *
+	 * @return array The extended bulk options.
+	 */
+	public static function post_bulk_options( $actions ) {
+		$actions['activitypub_delete'] = \__( 'Remove from Fediverse ⁂', 'activitypub' );
+
+		return $actions;
+	}
+
+	/**
+	 * Remove the selected posts from the Fediverse.
+	 *
+	 * @param string $send_back The URL to send the user back to.
+	 * @param string $action    The requested action.
+	 * @param array  $post_ids  The selected post IDs.
+	 *
+	 * @return string The URL to send the user back to.
+	 */
+	public static function handle_post_bulk_request( $send_back, $action, $post_ids ) {
+		if ( 'activitypub_delete' !== $action ) {
+			return $send_back;
+		}
+
+		\_prime_post_caches( $post_ids, false, true );
+
+		$deleted = 0;
+		foreach ( $post_ids as $post_id ) {
+			if ( self::soft_delete_post( (int) $post_id ) ) {
+				++$deleted;
+			}
+		}
+
+		return \add_query_arg(
+			array(
+				'activitypub_deleted'     => $deleted,
+				'activitypub_not_deleted' => \count( $post_ids ) - $deleted,
+			),
+			$send_back
+		);
+	}
+
+	/**
+	 * Remove a single post from the Fediverse, from its row action.
+	 *
+	 * @return void
+	 */
+	public static function handle_single_post_delete() {
+		$post_id = \absint( $_GET['post_id'] ?? 0 ); // phpcs:ignore WordPress.Security.NonceVerification
+
+		if ( ! \wp_verify_nonce( \sanitize_text_field( \wp_unslash( $_GET['_wpnonce'] ?? '' ) ), 'activitypub-delete-post-' . $post_id ) ) {
+			\wp_die( \esc_html__( 'Security check failed.', 'activitypub' ) );
+		}
+
+		// Back to the list the row action was on, with its filters and page.
+		$send_back = \wp_get_referer();
+		if ( ! $send_back ) {
+			$post_type = \get_post_type( $post_id );
+			$send_back = 'attachment' === $post_type ? \admin_url( 'upload.php' ) : \add_query_arg( 'post_type', $post_type, \admin_url( 'edit.php' ) );
+		}
+
+		\wp_safe_redirect( self::handle_post_bulk_request( $send_back, 'activitypub_delete', array( $post_id ) ) );
+		exit;
+	}
+
+	/**
+	 * Send a Delete for a federated post the current user can edit, and keep it from being federated again.
+	 *
+	 * @param int $post_id The post ID.
+	 *
+	 * @return bool Whether the Delete was queued.
+	 */
+	private static function soft_delete_post( $post_id ) {
+		$post = \get_post( $post_id );
+		if (
+			! $post ||
+			! \current_user_can( 'edit_post', $post->ID ) ||
+			ACTIVITYPUB_OBJECT_STATE_FEDERATED !== get_wp_object_state( $post )
+		) {
+			return false;
+		}
+
+		// Local first, like a change of the visibility in the editor: the Delete is then a Tombstone without the content.
+		$visibility = \get_post_meta( $post->ID, 'activitypub_content_visibility', true );
+		\update_post_meta( $post->ID, 'activitypub_content_visibility', ACTIVITYPUB_CONTENT_VISIBILITY_LOCAL );
+
+		$result = add_to_outbox( $post, 'Delete', (int) $post->post_author );
+
+		if ( $result && ! \is_wp_error( $result ) ) {
+			return true;
+		}
+
+		// Nothing was sent, so the post keeps the visibility it had.
+		if ( $visibility ) {
+			\update_post_meta( $post->ID, 'activitypub_content_visibility', $visibility );
+		} else {
+			\delete_post_meta( $post->ID, 'activitypub_content_visibility' );
+		}
+
+		return false;
 	}
 
 	/**
@@ -1006,24 +1274,49 @@ class Admin {
 	 * @return array The modified actions.
 	 */
 	public static function row_actions( $actions, $post ) {
-		// check if the post is enabled for ActivityPub.
+		// Check if the post type supports ActivityPub.
 		if (
 			! \post_type_supports( \get_post_type( $post ), 'activitypub' ) ||
-			! \in_array( $post->post_status, array( 'pending', 'draft', 'future', 'publish' ), true ) ||
-			! \current_user_can( 'edit_post', $post->ID ) ||
-			ACTIVITYPUB_CONTENT_VISIBILITY_LOCAL === get_content_visibility( $post->ID ) ||
-			( site_supports_blocks() && \use_block_editor_for_post_type( $post->post_type ) )
+			! \current_user_can( 'edit_post', $post->ID )
 		) {
 			return $actions;
 		}
 
-		$preview_url = \add_query_arg( 'activitypub', 'true', \get_preview_post_link( $post ) );
+		// Add the preview link for non-local posts that are not edited in the block editor.
+		if (
+			\in_array( $post->post_status, array( 'pending', 'draft', 'future', 'publish' ), true ) &&
+			ACTIVITYPUB_CONTENT_VISIBILITY_LOCAL !== get_content_visibility( $post->ID ) &&
+			! ( site_supports_blocks() && \use_block_editor_for_post_type( $post->post_type ) )
+		) {
+			$preview_url = \add_query_arg( 'activitypub', 'true', \get_preview_post_link( $post ) );
 
-		$actions['activitypub'] = \sprintf(
-			'<a href="%s" target="_blank">%s</a>',
-			\esc_url( $preview_url ),
-			\esc_html__( 'Fediverse Preview ⁂', 'activitypub' )
-		);
+			$actions['activitypub'] = \sprintf(
+				'<a href="%s" target="_blank">%s</a>',
+				\esc_url( $preview_url ),
+				\esc_html__( 'Fediverse Preview ⁂', 'activitypub' )
+			);
+		}
+
+		// Add the "Remove from Fediverse" link for federated posts.
+		if ( ACTIVITYPUB_OBJECT_STATE_FEDERATED === get_wp_object_state( $post ) ) {
+			$delete_url = \wp_nonce_url(
+				\add_query_arg(
+					array(
+						'action'  => 'activitypub_delete_post',
+						'post_id' => $post->ID,
+					),
+					\admin_url( 'admin-post.php' )
+				),
+				'activitypub-delete-post-' . $post->ID
+			);
+
+			$actions['activitypub_delete'] = \sprintf(
+				'<a href="%s" class="activitypub-delete-link" data-activitypub-confirm="%s">%s</a>',
+				\esc_url( $delete_url ),
+				\esc_attr__( 'Remove this post from the Fediverse? It stays on your site, but other servers may not show it again.', 'activitypub' ),
+				\esc_html__( 'Remove from Fediverse ⁂', 'activitypub' )
+			);
+		}
 
 		return $actions;
 	}
@@ -1352,7 +1645,7 @@ class Admin {
 		$meta_key = \sanitize_text_field( \wp_unslash( $_POST['meta_key'] ?? '' ) ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Not a DB query parameter.
 
 		// Verify the meta key belongs to our token prefix.
-		if ( 0 !== \strpos( $meta_key, Token::META_PREFIX ) ) {
+		if ( 0 !== \strpos( $meta_key, Token::get_token_key() ) ) {
 			\wp_send_json_error( array( 'message' => \__( 'Invalid token.', 'activitypub' ) ) );
 		}
 
@@ -1369,7 +1662,7 @@ class Admin {
 
 		// Delete the associated refresh token index.
 		if ( ! empty( $token_data['refresh_token_hash'] ) ) {
-			\delete_user_meta( $user_id, Token::REFRESH_INDEX_PREFIX . $token_data['refresh_token_hash'] );
+			\delete_user_option( $user_id, Token::REFRESH_INDEX_PREFIX . $token_data['refresh_token_hash'] );
 		}
 
 		\wp_send_json_success( array( 'deleted' => true ) );

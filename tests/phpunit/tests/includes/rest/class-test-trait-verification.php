@@ -134,6 +134,8 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 	 */
 	public function test_verify_signature_post_requires_signature() {
 		$request = new \WP_REST_Request( 'POST', '/activitypub/1.0/users/1/inbox' );
+		$request->set_header( 'Content-Type', 'application/activity+json' );
+		$request->set_body( \wp_json_encode( array( 'actor' => 'https://remote.example/users/alice' ) ) );
 
 		$result = $this->instance->verify_signature( $request );
 
@@ -171,7 +173,7 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 		);
 
 		$route                     = '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox';
-		$url                       = \set_url_scheme( 'http://example.net' . \wp_parse_url( \home_url( '/' . \rest_get_url_prefix() . $route ), PHP_URL_PATH ) );
+		$url                       = \set_url_scheme( 'http://' . \wp_parse_url( \home_url(), PHP_URL_HOST ) . \wp_parse_url( \home_url( '/' . \rest_get_url_prefix() . $route ), PHP_URL_PATH ) );
 		$signer                    = 'draft' === $format ? new Http_Signature_Draft() : new Http_Message_Signature();
 		$args                      = $signer->sign(
 			array(
@@ -229,6 +231,99 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A key signs only for its own actor, not for another actor on the same host.
+	 *
+	 * @dataProvider signing_key_owner_provider
+	 * @covers ::verify_signature
+	 *
+	 * @param string $format Signature format.
+	 * @param string $actor  The actor the activity claims, on the signer's host.
+	 * @param bool   $passes Whether the signature has to be accepted.
+	 */
+	public function test_verify_signature_binds_the_key_to_its_actor( $format, $actor, $passes ) {
+		$this->stub_remote_requests();
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$fixtures                   = \json_decode( \file_get_contents( AP_TESTS_DIR . '/data/fixtures/http-signature-keys.json' ), true )['rsa'];
+		$keys                       = $fixtures['2048'];
+		$signer                     = 'https://example.com/users/mallory';
+		$this->responses[ $signer ] = array(
+			'id'        => $signer,
+			'type'      => 'Person',
+			'publicKey' => array(
+				'id'           => $signer . '#main-key',
+				'owner'        => $signer,
+				'publicKeyPem' => $keys['public_key'],
+			),
+		);
+		$this->responses['https://example.com/users/alice'] = array(
+			'id'        => 'https://example.com/users/alice',
+			'type'      => 'Person',
+			'publicKey' => array(
+				'id'           => 'https://example.com/users/alice#main-key',
+				'owner'        => 'https://example.com/users/alice',
+				'publicKeyPem' => $fixtures['4096']['public_key'],
+			),
+		);
+
+		$route  = '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox';
+		$url    = \set_url_scheme( 'http://' . \wp_parse_url( \home_url(), PHP_URL_HOST ) . \wp_parse_url( \home_url( '/' . \rest_get_url_prefix() . $route ), PHP_URL_PATH ) );
+		$method = 'draft' === $format ? new Http_Signature_Draft() : new Http_Message_Signature();
+		$args   = $method->sign(
+			array(
+				'method'      => 'POST',
+				'body'        => \wp_json_encode(
+					array(
+						'id'     => 'https://example.com/activities/1',
+						'type'   => 'Update',
+						'actor'  => $actor,
+						'object' => array( 'id' => $actor ),
+					)
+				),
+				'headers'     => array(
+					'Host'         => \wp_parse_url( $url, PHP_URL_HOST ),
+					'Date'         => \gmdate( 'D, d M Y H:i:s T' ),
+					'Content-Type' => 'application/activity+json',
+				),
+				'key_id'      => $signer . '#main-key',
+				'private_key' => \openssl_pkey_get_private( $keys['private_key'] ),
+			),
+			$url
+		);
+
+		$_SERVER['REQUEST_URI']    = \wp_parse_url( $url, PHP_URL_PATH );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_SERVER['HTTP_HOST']      = \wp_parse_url( $url, PHP_URL_HOST );
+		$request                   = new \WP_REST_Request( 'POST', $route );
+		$request->set_headers( $args['headers'] );
+		$request->set_body( $args['body'] );
+
+		$result = $this->instance->verify_signature( $request );
+
+		if ( $passes ) {
+			$this->assertTrue( $result );
+		} else {
+			$this->assertWPError( $result );
+			$this->assertSame( 'activitypub_key_actor_mismatch', $result->get_error_code() );
+			$this->assertSame( 400, $result->get_error_data()['status'] );
+			$this->assertSame( 'https://w3id.org/fep/c180#principal-actor-mismatch', $result->get_error_data()['type'] );
+		}
+	}
+
+	/**
+	 * Signer and claimed actor on the same host, in both signature formats.
+	 *
+	 * @return array Test cases.
+	 */
+	public function signing_key_owner_provider() {
+		return array(
+			'draft own actor'     => array( 'draft', 'https://example.com/users/mallory', true ),
+			'draft other actor'   => array( 'draft', 'https://example.com/users/alice', false ),
+			'rfc9421 own actor'   => array( 'rfc9421', 'https://example.com/users/mallory', true ),
+			'rfc9421 other actor' => array( 'rfc9421', 'https://example.com/users/alice', false ),
+		);
+	}
+
+	/**
 	 * Test defer filter bypasses signature verification.
 	 *
 	 * @covers ::verify_signature
@@ -237,6 +332,8 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
 
 		$request = new \WP_REST_Request( 'POST', '/activitypub/1.0/users/1/inbox' );
+		$request->set_header( 'Content-Type', 'application/activity+json' );
+		$request->set_body( \wp_json_encode( array( 'actor' => 'https://remote.example/users/alice' ) ) );
 
 		$this->assertTrue( $this->instance->verify_signature( $request ) );
 	}
@@ -326,7 +423,14 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 	public function test_verify_signature_delete_delivery_to_inbox_defers() {
 		$request = new \WP_REST_Request( 'POST', '/activitypub/1.0/actors/1/inbox' );
 		$request->set_header( 'Content-Type', 'application/activity+json' );
-		$request->set_body( \wp_json_encode( array( 'type' => 'Delete' ) ) );
+		$request->set_body(
+			\wp_json_encode(
+				array(
+					'type'  => 'Delete',
+					'actor' => 'https://remote.example/users/alice',
+				)
+			)
+		);
 
 		$this->assertTrue( $this->instance->verify_signature( $request ) );
 	}
@@ -659,85 +763,96 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 	/**
 	 * Data provider for verify_key_id tests.
 	 *
-	 * @return array[] Test cases: [ verified_key_id, actor, expected_pass ].
+	 * @return array[] Test cases: [ verified key owner, actor, expected_pass ].
 	 */
 	public function data_verify_key_id() {
 		return array(
-			'matching hosts'          => array(
-				'https://remote.example/users/alice#main-key',
+			'own key'                 => array(
+				'https://remote.example/users/alice',
 				'https://remote.example/users/alice',
 				true,
 			),
-			'mismatched hosts'        => array(
-				'https://evil.example/users/alice#main-key',
+			// A user on the same server who holds their own key must not sign for another user.
+			'key of another actor'    => array(
+				'https://remote.example/users/mallory',
+				'https://remote.example/users/alice',
+				false,
+			),
+			'key on another host'     => array(
+				'https://evil.example/users/alice',
 				'https://remote.example/users/alice',
 				false,
 			),
 			'no actor in body'        => array(
-				'https://remote.example/users/alice#main-key',
+				'https://remote.example/users/alice',
 				null,
 				true,
 			),
-			// A missing keyId cannot be bound to the actor, so it must fail closed.
-			'no verified key id'      => array(
+			// No owner cannot be bound to the actor, so it must fail closed.
+			'no key owner'            => array(
 				null,
 				'https://remote.example/users/alice',
 				false,
 			),
-			// A non-URL `acct:` keyId resolves to a real key but yields no host: the bypass this guards.
-			'acct key id cannot bind' => array(
-				'acct:mallory@attacker.example',
-				'https://victim.example/users/alice',
-				false,
-			),
-			// An `acct:` actor likewise has no host and cannot be bound.
-			'acct actor cannot bind'  => array(
-				'https://remote.example/users/alice#main-key',
-				'acct:alice@remote.example',
-				false,
-			),
-			// The FeatureRequest fill sets actor = strip_fragment( keyId ); a hostless `acct:`
-			// keyId makes both sides hostless, which must still fail closed rather than self-match.
-			'acct key id and actor'   => array(
-				'acct:mallory@attacker.example',
-				'acct:mallory@attacker.example',
-				false,
-			),
-			// An empty keyId string has no host and cannot be bound.
-			'empty key id'            => array(
+			'empty key owner'         => array(
 				'',
 				'https://remote.example/users/alice',
 				false,
 			),
+			'acct actor cannot bind'  => array(
+				'https://remote.example/users/alice',
+				'acct:alice@remote.example',
+				false,
+			),
+			// A hostless owner must not bind by matching a hostless actor, as the FeatureRequest fill could produce.
+			'acct owner and actor'    => array(
+				'acct:mallory@attacker.example',
+				'acct:mallory@attacker.example',
+				false,
+			),
 			'actor as object with id' => array(
-				'https://remote.example/users/alice#main-key',
+				'https://remote.example/users/alice',
 				array( 'id' => 'https://remote.example/users/alice' ),
 				true,
 			),
 			'actor object mismatch'   => array(
-				'https://evil.example/users/alice#main-key',
+				'https://remote.example/users/mallory',
 				array( 'id' => 'https://remote.example/users/alice' ),
 				false,
 			),
-			'case-insensitive hosts'  => array(
-				'https://Remote.Example/users/alice#main-key',
+			// An actor is bound by its id, whatever type it claims: the url is not the actor.
+			'media actor by its id'   => array(
 				'https://remote.example/users/alice',
+				array(
+					'id'   => 'https://remote.example/users/alice',
+					'type' => 'Image',
+					'url'  => 'https://cdn.example/users/bob',
+				),
 				true,
+			),
+			'media actor by its url'  => array(
+				'https://cdn.example/users/bob',
+				array(
+					'id'   => 'https://remote.example/users/alice',
+					'type' => 'Image',
+					'url'  => 'https://cdn.example/users/bob',
+				),
+				false,
 			),
 		);
 	}
 
 	/**
-	 * Test that verify_key_id checks the verified keyId's host against the actor host.
+	 * Test that verify_key_id requires the verified key's owner to be the actor.
 	 *
 	 * @dataProvider data_verify_key_id
 	 * @covers ::verify_key_id
 	 *
-	 * @param string|null       $key_id      The keyId that verified the signature.
+	 * @param string|null       $owner       The id of the actor that owns the verified key.
 	 * @param string|array|null $actor       The actor value in the JSON body.
 	 * @param bool              $should_pass Whether the check should pass.
 	 */
-	public function test_verify_key_id( $key_id, $actor, $should_pass ) {
+	public function test_verify_key_id( $owner, $actor, $should_pass ) {
 		$request = new \WP_REST_Request( 'POST', '/activitypub/1.0/inbox' );
 
 		$body = array(
@@ -758,14 +873,14 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 		if ( \PHP_VERSION_ID < 80100 ) {
 			$method->setAccessible( true );
 		}
-		$result = $method->invoke( $this->instance, $request, $key_id );
+		$result = $method->invoke( $this->instance, $request, $owner );
 
 		if ( $should_pass ) {
 			$this->assertTrue( $result );
 		} else {
 			$this->assertWPError( $result );
 			$this->assertEquals( 'activitypub_key_actor_mismatch', $result->get_error_code() );
-			$this->assertEquals( 403, $result->get_error_data()['status'] );
+			$this->assertEquals( 400, $result->get_error_data()['status'] );
 		}
 	}
 
@@ -778,44 +893,54 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 	 */
 	public function data_verify_activity_id() {
 		return array(
-			'matching hosts'           => array(
+			'matching hosts'             => array(
 				'https://remote.example/activity/1',
 				'https://remote.example/users/alice',
 				true,
 			),
 			// The collision this guards: a valid signer filing an activity under another host's id.
-			'id on a foreign host'     => array(
+			'id on a foreign host'       => array(
 				'https://victim.example/activity/1',
 				'https://attacker.example/users/mallory',
 				false,
 			),
-			'case-insensitive hosts'   => array(
+			'case-insensitive hosts'     => array(
 				'https://Remote.Example/activity/1',
 				'https://remote.example/users/alice',
 				true,
 			),
 			// An id with no parsable host cannot be tied to the actor, so it must fail closed.
-			'hostless id'              => array(
+			'hostless id'                => array(
 				'urn:uuid:8f5d1c2e',
 				'https://remote.example/users/alice',
 				false,
 			),
 			// Nothing to bind: argument validation rejects an id-less inbox delivery later.
-			'no id in body'            => array(
+			'no id in body'              => array(
 				null,
 				'https://remote.example/users/alice',
 				true,
 			),
 			// An authorized-fetch GET carries neither field.
-			'no actor in body'         => array(
+			'no actor in body'           => array(
 				'https://remote.example/activity/1',
 				null,
 				true,
 			),
-			'id as object with nested' => array(
+			'id as object with nested'   => array(
 				array( 'id' => 'https://remote.example/activity/1' ),
 				'https://remote.example/users/alice',
 				true,
+			),
+			// The host of the actor's id counts, not the host of a url it names.
+			'media actor url on id host' => array(
+				'https://victim.example/activity/1',
+				array(
+					'id'   => 'https://attacker.example/users/mallory',
+					'type' => 'Image',
+					'url'  => 'https://victim.example/users/mallory',
+				),
+				false,
 			),
 		);
 	}
@@ -860,6 +985,72 @@ class Test_Trait_Verification extends \WP_UnitTestCase {
 			$this->assertEquals( 'activitypub_activity_id_mismatch', $result->get_error_code() );
 			$this->assertEquals( 403, $result->get_error_data()['status'] );
 		}
+	}
+
+	/**
+	 * Data provider for deliveries without a readable actor.
+	 *
+	 * @return array[] Test cases: [ actor, or the string 'missing' to leave it out ].
+	 */
+	public function data_delivery_without_actor() {
+		return array(
+			'object without id' => array( array( 'type' => 'Person' ) ),
+			'object with a url' => array(
+				array(
+					'type' => 'Person',
+					'url'  => 'https://remote.example/users/alice',
+				),
+			),
+			'empty list'        => array( array() ),
+			'list without ids'  => array( array( array( 'type' => 'Person' ) ) ),
+			'empty string'      => array( '' ),
+			'null'              => array( null ),
+			'missing'           => array( 'missing' ),
+		);
+	}
+
+	/**
+	 * A delivery without a readable actor is rejected before anything else.
+	 *
+	 * The key binding would have nothing to bind, and the activity would take its actor from
+	 * its object. Runs ahead of the deferral, so a deferred delivery is rejected too.
+	 *
+	 * @dataProvider data_delivery_without_actor
+	 * @covers ::verify_signature
+	 *
+	 * @param mixed $actor The actor value, or 'missing'.
+	 */
+	public function test_verify_signature_rejects_delivery_without_actor( $actor ) {
+		$body = array(
+			'type' => 'Create',
+			'id'   => 'https://remote.example/activity/1',
+		);
+		if ( 'missing' !== $actor ) {
+			$body['actor'] = $actor;
+		}
+
+		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/inbox' );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_body( \wp_json_encode( $body ) );
+
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		$result = $this->instance->verify_signature( $request );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+
+		$this->assertWPError( $result );
+		$this->assertEquals( 'activitypub_actor_without_id', $result->get_error_code() );
+		$this->assertEquals( 400, $result->get_error_data()['status'] );
+	}
+
+	/**
+	 * A read has no body and no actor, and still passes.
+	 *
+	 * @covers ::verify_signature
+	 */
+	public function test_verify_signature_lets_reads_without_actor_pass() {
+		$request = new \WP_REST_Request( 'GET', '/' . ACTIVITYPUB_REST_NAMESPACE . '/actors/1' );
+
+		$this->assertTrue( $this->instance->verify_signature( $request ) );
 	}
 
 	/**

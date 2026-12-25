@@ -166,6 +166,7 @@ class Statistics {
 				'most_active_month_name' => $most_active_month_name,
 				'followers_text'         => $followers_text,
 				'supporter_text'         => $supporter_text,
+				'stats_url'              => \admin_url( 'index.php#activitypub_stats' ),
 				'user_id'                => $user_id,
 			)
 		);
@@ -173,30 +174,11 @@ class Statistics {
 		$subject = \sprintf(
 			/* translators: 1: Blog name, 2: Year */
 			\__( '[%1$s] Your %2$d Fediverse Year in Review', 'activitypub' ),
-			\esc_html( \get_option( 'blogname' ) ),
+			Mailer::get_blogname(),
 			$year
 		);
 
-		// Build plain text alternative.
-		/* translators: %d: Year */
-		$alt_body = \sprintf( \__( "Here's your %d Fediverse year in review:\n\n", 'activitypub' ), $year );
-
-		if ( ! empty( $args['posts_count'] ) ) {
-			/* translators: %d: Number of posts */
-			$alt_body .= \sprintf( \__( "Posts published: %d\n", 'activitypub' ), $args['posts_count'] );
-		}
-
-		if ( ! empty( $args['followers_net_change'] ) ) {
-			/* translators: %d: Net follower change */
-			$alt_body .= \sprintf( \__( "Follower growth: %+d\n", 'activitypub' ), $args['followers_net_change'] );
-		}
-
-		if ( ! empty( $most_active_month_name ) ) {
-			/* translators: %s: Month name */
-			$alt_body .= \sprintf( \__( "Most active month: %s\n", 'activitypub' ), $most_active_month_name );
-		}
-
-		Mailer::send( $user_id, $subject, 'stats-report', $args, $alt_body );
+		Mailer::send( $user_id, $subject, 'stats-report', $args, self::get_plain_text( $args ) );
 	}
 
 	/**
@@ -268,6 +250,7 @@ class Statistics {
 				'closing'        => \__( 'Keep sharing great content on the Fediverse!', 'activitypub' ),
 				'followers_text' => $followers_text,
 				'supporter_text' => $supporter_text,
+				'stats_url'      => \admin_url( 'index.php#activitypub_stats' ),
 				'user_id'        => $user_id,
 			)
 		);
@@ -275,25 +258,85 @@ class Statistics {
 		$subject = \sprintf(
 			/* translators: 1: Blog name, 2: Month and year */
 			\__( '[%1$s] Your Fediverse Stats for %2$s', 'activitypub' ),
-			\esc_html( \get_option( 'blogname' ) ),
+			Mailer::get_blogname(),
 			$month_name
 		);
 
-		// Build plain text alternative.
-		/* translators: %s: Month and year */
-		$alt_body = \sprintf( \__( "Here's your Fediverse stats for %s:\n\n", 'activitypub' ), $month_name );
+		Mailer::send( $user_id, $subject, 'stats-report', $args, self::get_plain_text( $args ) );
+	}
 
-		if ( ! empty( $stats['posts_count'] ) ) {
-			/* translators: %d: Number of posts */
-			$alt_body .= \sprintf( \__( "Posts published: %d\n", 'activitypub' ), $stats['posts_count'] );
+	/**
+	 * Build the plain text alternative of a stats report email.
+	 *
+	 * Carries the same data as the `stats-report` email template.
+	 *
+	 * @param array $args The template arguments of the report.
+	 *
+	 * @return string The plain text message.
+	 */
+	private static function get_plain_text( $args ) {
+		$to_text = static function ( $html ) {
+			return \html_entity_decode( \wp_strip_all_tags( $html, true ), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401 );
+		};
+
+		/* translators: 1: Name of a statistic, 2: Its value */
+		$stat = \__( '%1$s: %2$s', 'activitypub' );
+
+		$lines = array(
+			$args['title'],
+			'',
+			$args['intro'],
+			'',
+			\sprintf( $stat, \__( 'Posts Federated', 'activitypub' ), \number_format_i18n( $args['posts_count'] ?? 0 ) ),
+		);
+
+		foreach ( Statistics_Collector::get_comment_types_for_stats() as $slug => $type ) {
+			$lines[] = \sprintf( $stat, $type['label'], \number_format_i18n( $args[ $slug . '_count' ] ?? 0 ) );
 		}
 
-		if ( ! empty( $stats['followers_count'] ) ) {
-			/* translators: %d: New follower count */
-			$alt_body .= \sprintf( \__( "New followers: %+d\n", 'activitypub' ), $stats['followers_count'] );
+		if ( ! empty( $args['most_active_month_name'] ) ) {
+			$lines[] = '';
+			$lines[] = \sprintf( $stat, \__( 'Most Active Month', 'activitypub' ), $args['most_active_month_name'] );
 		}
 
-		Mailer::send( $user_id, $subject, 'stats-report', $args, $alt_body );
+		$net_change = $args['followers_net_change'] ?? $args['followers_count'] ?? null;
+		if ( null !== $net_change ) {
+			$lines[] = '';
+			$lines[] = \sprintf( $stat, \__( 'Follower Growth', 'activitypub' ), ( $net_change >= 0 ? '+' : '' ) . \number_format_i18n( $net_change ) );
+
+			if ( ! empty( $args['followers_text'] ) ) {
+				$lines[] = $to_text( $args['followers_text'] );
+			}
+		}
+
+		if ( ! empty( $args['top_multiplicator'] ) && ! empty( $args['supporter_text'] ) ) {
+			$lines[] = '';
+			$lines[] = \sprintf( $stat, \__( 'Top Supporter', 'activitypub' ), $to_text( $args['supporter_text'] ) );
+			$lines[] = \sanitize_url( $args['top_multiplicator']['url'] );
+		}
+
+		if ( ! empty( $args['top_posts'] ) ) {
+			$lines[] = '';
+			$lines[] = \__( 'Top Posts', 'activitypub' );
+
+			foreach ( $args['top_posts'] as $top_post ) {
+				$lines[] = \sprintf(
+					/* translators: 1: Post title, 2: Engagement count in parentheses */
+					\__( '- %1$s %2$s', 'activitypub' ),
+					$top_post['title'] ?: \__( '(no title)', 'activitypub' ),
+					/* translators: %s: engagement count */
+					\sprintf( \__( '(%s engagements)', 'activitypub' ), \number_format_i18n( $top_post['engagement_count'] ?? 0 ) )
+				);
+				$lines[] = \sprintf( '  %s', \sanitize_url( $top_post['url'] ) );
+			}
+		}
+
+		$lines[] = '';
+		$lines[] = $args['closing'];
+		$lines[] = '';
+
+		/* translators: %s: URL of the Fediverse Stats dashboard widget */
+		return \implode( "\n", $lines ) . "\n" . \sprintf( \__( "View your stats: %s\n", 'activitypub' ), $args['stats_url'] );
 	}
 
 	/**
@@ -340,17 +383,6 @@ class Statistics {
 		}
 
 		// Check that there is meaningful activity.
-		if ( ! empty( $stats['posts_count'] ) || ! empty( $stats['followers_count'] ) ) {
-			return true;
-		}
-
-		$comment_types = \array_keys( Statistics_Collector::get_comment_types_for_stats() );
-		foreach ( $comment_types as $type ) {
-			if ( ! empty( $stats[ $type . '_count' ] ) ) {
-				return true;
-			}
-		}
-
-		return false;
+		return Statistics_Collector::has_activity( $stats );
 	}
 }

@@ -25,6 +25,7 @@ import './style.scss';
 
 export function PopularTags(): ReactNode {
 	const { records: tags, isResolving } = useEntityRecords< Term >( 'taxonomy', 'ap_tag', {
+		context: 'view',
 		per_page: 5,
 		orderby: 'count',
 		order: 'desc',

@@ -17,6 +17,7 @@ use Activitypub\Collection\Remote_Posts;
 use Activitypub\Comment;
 use Activitypub\Dispatcher;
 use Activitypub\Migration;
+use Activitypub\Moderation;
 use Activitypub\Scheduler;
 
 use function Activitypub\add_to_outbox;
@@ -480,6 +481,69 @@ class Test_Scheduler extends \WP_UnitTestCase {
 
 		// Run async_batch without registered callback.
 		Scheduler::async_batch();
+	}
+
+	/**
+	 * Calls recorded by record_call(), a callable that is not a registered batch callback.
+	 *
+	 * @var int
+	 */
+	public static $calls = 0;
+
+	/**
+	 * Records that it was called.
+	 */
+	public static function record_call() {
+		++self::$calls;
+	}
+
+	/**
+	 * A cron event on the generic hook only runs a registered callback, not any callable in its arguments.
+	 *
+	 * @covers ::async_batch
+	 */
+	public function test_async_batch_ignores_unregistered_callback_on_generic_hook() {
+		$this->setExpectedIncorrectUsage( 'Activitypub\Scheduler::async_batch' );
+		self::$calls = 0;
+
+		\do_action( 'activitypub_async_batch', array( self::class, 'record_call' ) );
+
+		$this->assertSame( 0, self::$calls );
+	}
+
+	/**
+	 * A callable passed as the first argument of a registered hook is data for its callback, not a callback.
+	 *
+	 * @covers ::async_batch
+	 */
+	public function test_async_batch_ignores_callable_argument_on_registered_hook() {
+		self::$calls = 0;
+
+		\do_action( 'activitypub_retry_activity', self::class . '::record_call', 1 );
+
+		$this->assertSame( 0, self::$calls );
+	}
+
+	/**
+	 * An event on the generic hook moves to the hook of its registered callback.
+	 *
+	 * @covers ::async_batch
+	 */
+	public function test_async_batch_moves_generic_hook_event_to_registered_hook() {
+		$callback = array( Migration::class, 'update_comment_counts' );
+		$key      = \md5( \serialize( $callback ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+
+		// A held lock makes the event schedule itself again.
+		Scheduler::lock( $key );
+
+		\do_action( 'activitypub_async_batch', $callback, 10, 0 );
+
+		$this->assertNotFalse( \wp_next_scheduled( 'activitypub_update_comment_counts', array( 10, 0 ) ) );
+		$this->assertFalse( \wp_next_scheduled( 'activitypub_async_batch', array( $callback, 10, 0 ) ) );
+
+		// Clean up.
+		Scheduler::unlock( $key );
+		\wp_clear_scheduled_hook( 'activitypub_update_comment_counts', array( 10, 0 ) );
 	}
 
 	/**
@@ -1053,5 +1117,90 @@ class Test_Scheduler extends \WP_UnitTestCase {
 		$this->assertSame( $uri, \get_post( $id )->guid, 'The cached actor guid must be left unchanged.' );
 		$this->assertSame( 'Old Name', \get_post( $id )->post_title, 'A changed remote identity must not be applied to the cached actor.' );
 		$this->assertEmpty( Remote_Actors::get_outdated(), 'A skipped actor must be touched so it is not re-fetched on the next run.' );
+	}
+
+	/**
+	 * A block added after an activity was stored stops it when the stored activity is processed.
+	 *
+	 * @covers ::process_inbox_activity
+	 */
+	public function test_process_inbox_activity_rechecks_blocks() {
+		$actor   = 'https://remote.example/@test';
+		$owner   = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create( array( 'post_author' => $owner ) );
+
+		$activity = Activity::init_from_array(
+			array(
+				'id'     => 'https://remote.example/activity/queued-reply',
+				'type'   => 'Create',
+				'actor'  => $actor,
+				'object' => array(
+					'id'        => 'https://remote.example/post/queued-reply',
+					'type'      => 'Note',
+					'content'   => 'Hello',
+					'inReplyTo' => \get_permalink( $post_id ),
+				),
+			)
+		);
+		$this->assertIsInt( Inbox::add( $activity, array( $owner ) ) );
+
+		$handled = new \MockAction();
+		\add_action( 'activitypub_handled_inbox', array( $handled, 'action' ) );
+
+		Scheduler::process_inbox_activity( $activity->get_id() );
+		$this->assertSame( 1, $handled->get_call_count(), 'Without a block the stored activity is handled.' );
+
+		// Blocking an actor stores its profile, so serve one without a request.
+		$profile = static function ( $response, $url ) use ( $actor ) {
+			return $actor === $url ? array(
+				'id'                => $actor,
+				'type'              => 'Person',
+				'preferredUsername' => 'sender',
+				'inbox'             => $actor . '/inbox',
+			) : $response;
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
+		$this->assertTrue( Moderation::add_user_block( $owner, Moderation::TYPE_ACTOR, $actor ) );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
+
+		Scheduler::process_inbox_activity( $activity->get_id() );
+		\remove_action( 'activitypub_handled_inbox', array( $handled, 'action' ) );
+
+		$this->assertSame( 1, $handled->get_call_count(), 'A block added after storing must stop the activity.' );
+	}
+
+	/**
+	 * A stored activity without recipients is still handled; only blocks stop it.
+	 *
+	 * @covers ::process_inbox_activity
+	 */
+	public function test_process_inbox_activity_handles_item_without_recipients() {
+		$activity = Activity::init_from_array(
+			array(
+				'id'     => 'https://remote.example/activity/no-recipients',
+				'type'   => 'Create',
+				'actor'  => 'https://remote.example/@test',
+				'object' => array(
+					'id'      => 'https://remote.example/post/no-recipients',
+					'type'    => 'Note',
+					'content' => 'Hello',
+				),
+			)
+		);
+
+		self::factory()->post->create(
+			array(
+				'post_type'    => Inbox::POST_TYPE,
+				'post_content' => \wp_slash( $activity->to_json() ),
+				'guid'         => $activity->get_id(),
+			)
+		);
+
+		$handled = new \MockAction();
+		\add_action( 'activitypub_handled_inbox', array( $handled, 'action' ) );
+		Scheduler::process_inbox_activity( $activity->get_id() );
+		\remove_action( 'activitypub_handled_inbox', array( $handled, 'action' ) );
+
+		$this->assertSame( 1, $handled->get_call_count() );
 	}
 }

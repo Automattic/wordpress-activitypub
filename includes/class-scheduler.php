@@ -302,7 +302,8 @@ class Scheduler {
 			 * upsert would just rewrite the same stale data and this refresh
 			 * would be a no-op. The Update handler documents the same trap.
 			 */
-			$meta = Proxy::get( $actor->guid, array( 'cached' => false ) );
+			$actor_uri = unescape_guid( $actor->guid );
+			$meta      = Proxy::get( $actor_uri, array( 'cached' => false ) );
 
 			if ( empty( $meta ) || ! \is_array( $meta ) || \is_wp_error( $meta ) ) {
 				Remote_Actors::add_error( $actor->ID, 'Failed to fetch or parse metadata' );
@@ -315,8 +316,8 @@ class Scheduler {
 				 * Updating by the known post ID otherwise refreshes it without the
 				 * redundant get_by_uri() lookup upsert() would do.
 				 */
-				$fetched_id = isset( $meta['id'] ) && \is_string( $meta['id'] ) ? \esc_url_raw( $meta['id'] ) : '';
-				if ( $fetched_id !== $actor->guid ) {
+				$fetched_id = \esc_url_raw( (string) object_to_id( $meta ) );
+				if ( \esc_url_raw( $actor_uri ) !== $fetched_id ) {
 					/*
 					 * Bump only the modified date, directly, so the skipped actor
 					 * drops out of the outdated queue and is not re-fetched every
@@ -367,7 +368,7 @@ class Scheduler {
 		$actors = Remote_Actors::get_faulty( $number );
 
 		foreach ( $actors as $actor ) {
-			$meta = get_remote_metadata_by_actor( $actor->guid, false );
+			$meta = get_remote_metadata_by_actor( unescape_guid( $actor->guid ), false );
 
 			if ( Tombstone::exists( $meta ) ) {
 				Remote_Actors::delete( $actor->ID );
@@ -507,6 +508,29 @@ class Scheduler {
 		$context  = Inbox::CONTEXT_INBOX;
 		$user_ids = Inbox::get_recipients( $inbox_item->ID );
 
+		/*
+		 * A block can be added after the activity was stored, so the block decision is made again.
+		 * The disallowed list is not, it reads the sender's address, which a cron run does not have.
+		 */
+		if ( Moderation::activity_is_blocked_site_wide( $activity ) || Moderation::activity_is_blocked_by_content_owner( $activity ) ) {
+			return;
+		}
+
+		$allowed = \array_values(
+			\array_filter(
+				$user_ids,
+				static function ( $user_id ) use ( $activity ) {
+					return ! Moderation::activity_is_blocked_for_user( $activity, $user_id );
+				}
+			)
+		);
+
+		// Only stop when blocks removed every recipient; an item stored without recipients is handled as before.
+		if ( $user_ids && ! $allowed ) {
+			return;
+		}
+		$user_ids = $allowed;
+
 		/**
 		 * Fires after any ActivityPub Inbox activity has been handled, regardless of activity type.
 		 *
@@ -592,10 +616,23 @@ class Scheduler {
 	 * @return void
 	 */
 	public static function async_batch() {
-		$args     = \func_get_args(); // phpcs:ignore PHPCompatibility.FunctionUse.ArgumentFunctionsReportCurrentValue
-		$callback = self::$batch_callbacks[ \current_action() ] ?? $args[0] ?? null;
-		if ( ! \is_callable( $callback ) ) {
-			\_doing_it_wrong( __METHOD__, 'There must be a valid callback associated with the current action.', '5.2.0' );
+		$args = \func_get_args(); // phpcs:ignore PHPCompatibility.FunctionUse.ArgumentFunctionsReportCurrentValue
+		$hook = \current_action();
+
+		if ( isset( self::$batch_callbacks[ $hook ] ) ) {
+			$callback = self::$batch_callbacks[ $hook ];
+		} else {
+			/*
+			 * Events from versions before 5.9.0 run on `activitypub_async_batch` and name their
+			 * callback in the first argument. Only a registered callback runs, and from then on
+			 * on its own hook.
+			 */
+			$callback = \array_shift( $args );
+			$hook     = \array_search( $callback, self::$batch_callbacks, true );
+		}
+
+		if ( false === $hook || ! \is_callable( $callback ) ) {
+			\_doing_it_wrong( __METHOD__, 'There must be a registered callback associated with the current action.', '5.2.0' );
 			return;
 		}
 
@@ -603,22 +640,19 @@ class Scheduler {
 
 		// Bail if the existing lock is still valid.
 		if ( self::is_locked( $key ) ) {
-			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, \current_action(), $args );
+			\wp_schedule_single_event( \time() + MINUTE_IN_SECONDS, $hook, $args );
 			return;
 		}
 
 		self::lock( $key );
 
-		if ( \is_callable( $args[0] ?? null ) ) {
-			$callback = \array_shift( $args ); // Remove $callback from arguments.
-		}
 		$next = \call_user_func_array( $callback, $args );
 
 		self::unlock( $key );
 
 		if ( ! empty( $next ) ) {
 			// Schedule the next run, adding the result to the arguments.
-			\wp_schedule_single_event( \time() + self::get_retry_delay( \current_action() ), \current_action(), \array_values( $next ) );
+			\wp_schedule_single_event( \time() + self::get_retry_delay( $hook ), $hook, \array_values( $next ) );
 		}
 	}
 
@@ -784,7 +818,7 @@ class Scheduler {
 		$announce->set_type( 'Announce' );
 		$announce->set_actor( Actors::get_by_id( Actors::BLOG_USER_ID )->get_id() );
 		$announce->set_object( $activity );
-		$announce->add_cc( object_to_uri( $activity->get_actor() ) );
+		$announce->add_cc( object_to_id( $activity->get_actor() ) );
 
 		$outbox_activity_id = Outbox::add( $announce, Actors::BLOG_USER_ID );
 

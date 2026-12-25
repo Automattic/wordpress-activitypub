@@ -7,11 +7,14 @@
 
 namespace Activitypub;
 
+use Activitypub\Cache\Comment_Media;
+use Activitypub\Cache\Media;
 use Activitypub\Cache\Stats_Image;
 use Activitypub\Collection\Actors;
 use Activitypub\Collection\Followers;
 use Activitypub\Collection\Following;
 use Activitypub\Collection\Remote_Actors;
+use Activitypub\Transformer\Base;
 
 /**
  * Block class.
@@ -86,6 +89,14 @@ class Blocks {
 		\add_filter( 'activitypub_import_mastodon_post_data', array( self::class, 'filter_import_mastodon_post_data' ), 10, 2 );
 		\add_filter( 'activitypub_attachments', array( self::class, 'add_stats_image_attachment' ), 10, 2 );
 
+		// Before do_blocks() at 9.
+		\add_filter( 'the_content', array( Emoji::class, 'remove_blocks_in_tags' ), 8 );
+
+		foreach ( array( 'reply', 'quote', 'emoji', 'image', 'audio', 'video', 'stats', 'posts-and-replies' ) as $block_name ) {
+			// Late, after the callbacks that rebuild some of these blocks for federation.
+			\add_filter( 'render_block_activitypub/' . $block_name, __NAMESPACE__ . '\encode_shortcode_brackets', 20 );
+		}
+
 		\add_action( 'activitypub_before_get_content', array( self::class, 'add_post_transformation_callbacks' ) );
 		\add_filter( 'activitypub_the_content', array( self::class, 'remove_post_transformation_callbacks' ) );
 	}
@@ -113,6 +124,7 @@ class Blocks {
 			'noteLength'            => ACTIVITYPUB_NOTE_LENGTH,
 			'statsImageUrlEndpoint' => Stats_Image::is_available() ? \get_rest_url( null, ACTIVITYPUB_REST_NAMESPACE . '/stats/image-url/{user_id}/{year}' ) : '',
 			'reactionTypes'         => self::get_reaction_types(),
+			'useHashtags'           => '1' === \get_option( 'activitypub_use_hashtags', '0' ),
 		);
 		\wp_localize_script( 'wp-editor', '_activityPubOptions', $data );
 
@@ -130,6 +142,7 @@ class Blocks {
 		$asset_data = include ACTIVITYPUB_PLUGIN_DIR . 'build/pre-publish-panel/plugin.asset.php';
 		$plugin_url = \plugins_url( 'build/pre-publish-panel/plugin.js', ACTIVITYPUB_PLUGIN_FILE );
 		\wp_enqueue_script( 'activitypub-pre-publish-panel', $plugin_url, $asset_data['dependencies'], $asset_data['version'], true );
+		\wp_set_script_translations( 'activitypub-pre-publish-panel', 'activitypub', ACTIVITYPUB_PLUGIN_DIR . 'languages' );
 	}
 
 	/**
@@ -147,7 +160,7 @@ class Blocks {
 	 * The script reads the parameter itself and prefills the matching block, so nothing
 	 * is read here beyond the presence of the parameter.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param string $param  The URL parameter carrying the address.
 	 * @param string $script The build folder and script handle suffix.
@@ -168,7 +181,7 @@ class Blocks {
 	/**
 	 * Enqueue the quote intent script if the quotation_of GET param is set.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @return void
 	 */
@@ -227,6 +240,7 @@ class Blocks {
 					'url'     => array( 'type' => 'string' ),
 					'updated' => array( 'type' => 'string' ),
 				),
+				'uses_context'    => array( 'postId', 'activitypub/commentId' ),
 				'render_callback' => array( self::class, 'render_emoji_block' ),
 			)
 		);
@@ -235,8 +249,11 @@ class Blocks {
 			'activitypub/image',
 			array(
 				'attributes'      => array(
-					'url' => array( 'type' => 'string' ),
+					'url'        => array( 'type' => 'string' ),
+					'urlEncoded' => array( 'type' => 'boolean' ),
+					'alt'        => array( 'type' => 'string' ),
 				),
+				'uses_context'    => array( 'postId', 'activitypub/commentId' ),
 				'render_callback' => array( self::class, 'render_image_block' ),
 			)
 		);
@@ -247,6 +264,7 @@ class Blocks {
 				'attributes'      => array(
 					'url' => array( 'type' => 'string' ),
 				),
+				'uses_context'    => array( 'postId', 'activitypub/commentId' ),
 				'render_callback' => array( self::class, 'render_audio_block' ),
 			)
 		);
@@ -257,6 +275,7 @@ class Blocks {
 				'attributes'      => array(
 					'url' => array( 'type' => 'string' ),
 				),
+				'uses_context'    => array( 'postId', 'activitypub/commentId' ),
 				'render_callback' => array( self::class, 'render_video_block' ),
 			)
 		);
@@ -581,7 +600,8 @@ class Blocks {
 			array(
 				'id'                  => \wp_unique_id( 'activitypub-' . $endpoint . '-block-' ),
 				'data-wp-interactive' => $store_name,
-				'data-wp-context'     => \wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ),
+				// Core runs the content's shortcodes in attributes too; the browser decodes the attribute before reading the JSON.
+				'data-wp-context'     => encode_shortcode_brackets( \wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ) ),
 			)
 		);
 
@@ -600,6 +620,8 @@ class Blocks {
 					'total'        => $data['total'],
 					'per_page'     => $_per_page,
 					'nav_label'    => $nav_label,
+					'items'        => $prepared_items,
+					'namespace'    => $store_name,
 				)
 			);
 			?>
@@ -609,17 +631,41 @@ class Blocks {
 	}
 
 	/**
+	 * Whether a block of the plugin may act on its URL: download it, cache it or build an img from it.
+	 *
+	 * These blocks belong to content the ActivityPub path stores: received comments and remote
+	 * posts. Other code can render the same blocks, so the callback checks where the content came
+	 * from. A comment is identified by the plugin's own context key, which only
+	 * Comment::render_blocks() sets. Without it, the post in context, or the global post, decides.
+	 *
+	 * @since 9.4.4
+	 *
+	 * @param \WP_Block|null $block The block instance.
+	 *
+	 * @return bool True for a block of a received comment or a remote post.
+	 */
+	private static function is_activitypub_content( $block ) {
+		$comment_id = $block->context['activitypub/commentId'] ?? 0;
+		if ( $comment_id ) {
+			return Comment::was_received( $comment_id );
+		}
+
+		return is_ap_post( $block->context['postId'] ?? null );
+	}
+
+	/**
 	 * Render the emoji block.
 	 *
 	 * Replaces emoji shortcode with cached img tag at runtime.
 	 *
-	 * @param array  $attrs   The block attributes.
-	 * @param string $content The block inner content (emoji shortcode).
+	 * @param array          $attrs   The block attributes.
+	 * @param string         $content The block inner content (emoji shortcode).
+	 * @param \WP_Block|null $block   Optional. The block instance.
 	 *
 	 * @return string The rendered emoji img tag.
 	 */
-	public static function render_emoji_block( $attrs, $content ) {
-		if ( empty( $attrs['url'] ) || empty( $content ) ) {
+	public static function render_emoji_block( $attrs, $content, $block = null ) {
+		if ( empty( $attrs['url'] ) || empty( $content ) || ! self::is_activitypub_content( $block ) ) {
 			return $content;
 		}
 
@@ -651,22 +697,49 @@ class Blocks {
 	 *
 	 * Replaces remote image URL with cached URL at runtime.
 	 *
-	 * @param array  $attrs   The block attributes.
-	 * @param string $content The block inner content (img tag).
+	 * @param array          $attrs   The block attributes.
+	 * @param string         $content The block inner content (img tag).
+	 * @param \WP_Block|null $block   Optional. The block instance.
 	 *
-	 * @return string The rendered content with cached URL.
+	 * @return string The rendered content with cached URL, or the image description if a comment image has no URL.
 	 */
-	public static function render_image_block( $attrs, $content ) {
-		if ( empty( $attrs['url'] ) || empty( $content ) ) {
+	public static function render_image_block( $attrs, $content, $block = null ) {
+		if ( ! self::is_activitypub_content( $block ) ) {
 			return $content;
 		}
 
-		$url = $attrs['url'];
+		$comment_id = $block->context['activitypub/commentId'] ?? null;
 
-		// Get entity ID from context.
-		$entity_id = null;
-		$post      = \get_post();
-		if ( $post ) {
+		// Only blocks that carry their alt text can rebuild a missing img.
+		if ( empty( $attrs['url'] ) || ( empty( $content ) && ! isset( $attrs['alt'] ) ) ) {
+			return $comment_id ? self::render_image_description( $attrs ) : $content;
+		}
+
+		$url       = self::get_image_url( $attrs );
+		$processor = new \WP_HTML_Tag_Processor( $content );
+		if ( isset( $attrs['alt'] ) && ( ! $processor->next_tag( array( 'tag_name' => 'IMG' ) ) || ! $processor->get_attribute( 'src' ) ) ) {
+			// Comment sanitization removes img attributes; retain them in the block instead.
+			$content = \sprintf( '<img src="%s" alt="%s" loading="lazy" style="max-width:100%%;height:auto" />', \esc_url( \htmlspecialchars( $url, ENT_QUOTES, 'UTF-8', true ) ), \esc_attr( $attrs['alt'] ) );
+		}
+
+		/*
+		 * An img that sanitization kept, on a site that allows images in comments, still has the
+		 * size the remote server gave it. Comments are also shown where no stylesheet limits
+		 * images, as in the comments list of the admin, so the image carries the limit itself.
+		 */
+		if ( $comment_id ) {
+			$processor = new \WP_HTML_Tag_Processor( $content );
+			if ( $processor->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
+				$processor->set_attribute( 'style', 'max-width:100%;height:auto' );
+				$content = $processor->get_updated_html();
+			}
+		}
+
+		// Get entity ID from context, comment images are cached per comment.
+		$cache_context = $comment_id ? Comment_Media::CONTEXT : Media::CONTEXT;
+		$entity_id     = $comment_id ?: ( $block->context['postId'] ?? null );
+		$post          = \get_post();
+		if ( ! $entity_id && $post ) {
 			$entity_id = $post->ID;
 		}
 
@@ -674,17 +747,59 @@ class Blocks {
 		 * Filters a remote image URL for caching.
 		 *
 		 * @param string      $url       The remote image URL.
-		 * @param string      $context   The context ('media').
-		 * @param int|null    $entity_id The entity ID.
+		 * @param string      $context   The context ('media' or 'comment_media').
+		 * @param int|null    $entity_id The entity ID, a comment ID for 'comment_media'.
 		 * @param array       $options   Additional options.
 		 */
-		$cached_url = \apply_filters( 'activitypub_remote_media_url', $url, 'media', $entity_id, array() );
+		$cached_url = \apply_filters( 'activitypub_remote_media_url', $url, $cache_context, $entity_id, array() );
 
 		if ( $cached_url && $cached_url !== $url ) {
-			return \str_replace( $url, $cached_url, $content );
+			$processor = new \WP_HTML_Tag_Processor( $content );
+			if ( $processor->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
+				$processor->set_attribute( 'src', $cached_url );
+				// Browsers prefer srcset candidates, which still point to the remote host.
+				$processor->remove_attribute( 'srcset' );
+				return $processor->get_updated_html();
+			}
 		}
 
 		return $content;
+	}
+
+	/**
+	 * Get the remote URL of an image block.
+	 *
+	 * @since 9.4.0
+	 *
+	 * @param array $attrs The image block attributes.
+	 *
+	 * @return string The remote URL, empty if the block has none.
+	 */
+	public static function get_image_url( $attrs ) {
+		if ( empty( $attrs['url'] ) || ! \is_string( $attrs['url'] ) ) {
+			return '';
+		}
+
+		// Comment sanitization would mangle a raw URL, so generated blocks store it encoded.
+		return ! empty( $attrs['urlEncoded'] ) ? \wp_specialchars_decode( $attrs['url'], ENT_QUOTES ) : $attrs['url'];
+	}
+
+	/**
+	 * Render the description of an image that is not shown.
+	 *
+	 * @since 9.4.0
+	 *
+	 * @param array $attrs The image block attributes.
+	 *
+	 * @return string The description as a paragraph.
+	 */
+	public static function render_image_description( $attrs ) {
+		$alt = $attrs['alt'] ?? '';
+
+		return '<p>' . \esc_html(
+			/* translators: %s: Image description. */
+			$alt ? \sprintf( \__( 'Image: %s', 'activitypub' ), $alt ) : \__( 'Image', 'activitypub' )
+		) . '</p>';
 	}
 
 	/**
@@ -692,13 +807,14 @@ class Blocks {
 	 *
 	 * Replaces remote audio URL with cached URL at runtime.
 	 *
-	 * @param array  $attrs   The block attributes.
-	 * @param string $content The block inner content (audio tag).
+	 * @param array          $attrs   The block attributes.
+	 * @param string         $content The block inner content (audio tag).
+	 * @param \WP_Block|null $block   Optional. The block instance.
 	 *
 	 * @return string The rendered content with cached URL.
 	 */
-	public static function render_audio_block( $attrs, $content ) {
-		if ( empty( $attrs['url'] ) || empty( $content ) ) {
+	public static function render_audio_block( $attrs, $content, $block = null ) {
+		if ( empty( $attrs['url'] ) || empty( $content ) || ! self::is_activitypub_content( $block ) ) {
 			return $content;
 		}
 
@@ -733,13 +849,14 @@ class Blocks {
 	 *
 	 * Replaces remote video URL with cached URL at runtime.
 	 *
-	 * @param array  $attrs   The block attributes.
-	 * @param string $content The block inner content (video tag).
+	 * @param array          $attrs   The block attributes.
+	 * @param string         $content The block inner content (video tag).
+	 * @param \WP_Block|null $block   Optional. The block instance.
 	 *
 	 * @return string The rendered content with cached URL.
 	 */
-	public static function render_video_block( $attrs, $content ) {
-		if ( empty( $attrs['url'] ) || empty( $content ) ) {
+	public static function render_video_block( $attrs, $content, $block = null ) {
+		if ( empty( $attrs['url'] ) || empty( $content ) || ! self::is_activitypub_content( $block ) ) {
 			return $content;
 		}
 
@@ -840,7 +957,7 @@ class Blocks {
 	/**
 	 * Render the Quote block.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @see https://indieweb.org/quotation
 	 *
@@ -904,7 +1021,7 @@ class Blocks {
 	 * Comments come first, with the labels core uses. The reaction types bring their icons and
 	 * labels from the comment type registry.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @return array[] Types keyed by comment type, each with `icon`, `count_single` and `count_plural`.
 	 */
@@ -959,6 +1076,13 @@ class Blocks {
 		);
 
 		$args = \wp_parse_args( $args, $defaults );
+
+		$has_header = ! $args['is_compact'] || ! empty( $args['title'] ) || ! empty( $args['title_binding'] );
+		$title_id   = '';
+		if ( $has_header ) {
+			// The dialog is named by its heading, so the heading always needs an id.
+			$title_id = ! empty( $args['id'] ) ? $args['id'] . '-title' : \wp_unique_id( 'activitypub-modal-title-' );
+		}
 		?>
 
 		<div
@@ -970,16 +1094,17 @@ class Blocks {
 			<?php endif; ?>
 			role="dialog"
 			aria-modal="true"
+			<?php if ( $title_id ) : ?>
+				aria-labelledby="<?php echo \esc_attr( $title_id ); ?>"
+			<?php endif; ?>
 			hidden
 		>
 			<div class="activitypub-modal__frame">
-				<?php if ( ! $args['is_compact'] || ! empty( $args['title'] ) || ! empty( $args['title_binding'] ) ) : ?>
+				<?php if ( $has_header ) : ?>
 					<div class="activitypub-modal__header">
 						<h2
 							class="activitypub-modal__title"
-							<?php if ( ! empty( $args['id'] ) ) : ?>
-								id="<?php echo \esc_attr( $args['id'] . '-title' ); ?>"
-							<?php endif; ?>
+							id="<?php echo \esc_attr( $title_id ); ?>"
 							<?php if ( ! empty( $args['title_binding'] ) ) : ?>
 								data-wp-text="<?php echo \esc_attr( $args['title_binding'] ); ?>"
 							<?php endif; ?>
@@ -1042,6 +1167,8 @@ class Blocks {
 			'total'           => 0,
 			'per_page'        => 10,
 			'nav_label'       => \__( 'Actor navigation', 'activitypub' ),
+			'items'           => array(),
+			'namespace'       => '',
 		);
 
 		$args = \wp_parse_args( $args, $defaults );
@@ -1049,24 +1176,29 @@ class Blocks {
 		// Sanitize numeric values, ensuring per_page is at least 1 to avoid division by zero.
 		$args['total']    = \absint( $args['total'] );
 		$args['per_page'] = \max( 1, \absint( $args['per_page'] ) );
-		?>
 
-		<div class="activitypub-actor-list-container">
-			<ul class="activitypub-actor-list">
-				<template data-wp-each="context.items">
-					<li class="activitypub-actor-item">
-						<a href="#"
+		/*
+		 * One item, as the template for the browser or, with its data, as rendered on the server.
+		 * The server renders the items itself (`data-wp-each-child`), so the names from other
+		 * servers are encoded like other remote text before the content's shortcodes run.
+		 */
+		$render_item = static function ( $item = null ) use ( $args ) {
+			$icon = (string) object_to_uri( $item['icon'] ?? null );
+			?>
+					<li class="activitypub-actor-item"<?php echo $item ? ' data-wp-each-child="' . \esc_attr( $args['namespace'] . '::context.items' ) . '"' : ''; ?>>
+						<a href="<?php echo $item ? \esc_url( $item['url'] ) : '#'; ?>"
 							data-wp-bind--href="context.item.url"
 							class="activitypub-actor-link"
 							target="_blank"
 							rel="external noreferrer noopener"
+							<?php echo $item ? 'title="' . \esc_attr( $item['handle'] ) . '"' : ''; ?>
 							data-wp-bind--title="context.item.handle">
 
 							<?php if ( $args['show_avatars'] ) : ?>
 							<img
 								data-wp-bind--src="context.item.icon.url"
 								data-wp-on--error="callbacks.setDefaultAvatar"
-								src=""
+								src="<?php echo $item ? \esc_url( $icon ) : ''; ?>"
 								alt=""
 								class="activitypub-actor-avatar"
 								width="48"
@@ -1075,8 +1207,8 @@ class Blocks {
 							<?php endif; ?>
 
 							<div class="activitypub-actor-info">
-								<span class="activitypub-actor-name" data-wp-text="context.item.name"></span>
-								<span class="activitypub-actor-handle" data-wp-text="context.item.handle"></span>
+								<span class="activitypub-actor-name" data-wp-text="context.item.name"><?php echo $item ? \esc_html( $item['name'] ) : ''; ?></span>
+								<span class="activitypub-actor-handle" data-wp-text="context.item.handle"><?php echo $item ? \esc_html( $item['handle'] ) : ''; ?></span>
 							</div>
 
 							<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" class="external-link-icon" aria-hidden="true" focusable="false" fill="currentColor">
@@ -1084,7 +1216,23 @@ class Blocks {
 							</svg>
 						</a>
 					</li>
+			<?php
+		};
+		?>
+
+		<div class="activitypub-actor-list-container">
+			<ul class="activitypub-actor-list">
+				<template data-wp-each="context.items">
+					<?php $render_item(); ?>
 				</template>
+				<?php
+				\ob_start();
+				// The items need the store to be recognized by the browser.
+				foreach ( $args['namespace'] ? $args['items'] : array() as $item ) {
+					$render_item( $item );
+				}
+				echo encode_shortcode_brackets( \ob_get_clean() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in $render_item().
+				?>
 			</ul>
 
 			<?php if ( $args['show_pagination'] && $args['total'] > $args['per_page'] ) : ?>
@@ -1144,8 +1292,9 @@ class Blocks {
 		$data['post_content'] = \rtrim( \implode( PHP_EOL, $blocks ), PHP_EOL );
 
 		// Add reply block if it's a reply.
-		if ( ! empty( $post['object']['inReplyTo'] ) ) {
-			$reply_block          = \sprintf( '<!-- wp:activitypub/reply {"url":"%1$s","embedPost":true} /-->' . PHP_EOL, \esc_url( $post['object']['inReplyTo'] ) );
+		$in_reply_to = string_or_empty( $post['object']['inReplyTo'] ?? null );
+		if ( $in_reply_to ) {
+			$reply_block          = \sprintf( '<!-- wp:activitypub/reply {"url":"%1$s","embedPost":true} /-->' . PHP_EOL, \esc_url( $in_reply_to ) );
 			$data['post_content'] = $reply_block . $data['post_content'];
 		}
 
@@ -1232,31 +1381,35 @@ class Blocks {
 
 		$url = $block['attrs']['url'];
 
-		// Try to get ActivityPub representation. Is likely already cached.
-		$object = Proxy::get( $url );
-		if ( \is_wp_error( $object ) ) {
-			return '';
+		// The site is not requested while its own content is built, so the author of its own post or comment is read from the database.
+		if ( is_local_url( $url ) ) {
+			$author_url = Base::get_local_author( $url );
+		} else {
+			// Try to get ActivityPub representation. Is likely already cached.
+			$object     = Proxy::get( $url );
+			$author_url = \is_wp_error( $object ) ? '' : string_or_empty( $object['attributedTo'] ?? null );
 		}
 
-		$author_url = $object['attributedTo'] ?? '';
 		if ( ! $author_url ) {
 			return '';
 		}
 
-		// Fetch author information.
-		$author = Proxy::get( $author_url );
+		// Fetch author information. An actor of this site is read from the database.
+		$author = is_local_url( $author_url ) ? Actors::get_by_resource( $author_url ) : Proxy::get( $author_url );
 		if ( \is_wp_error( $author ) ) {
 			return '';
 		}
+		$author = \is_object( $author ) ? \json_decode( $author->to_json(), true ) : $author;
 
 		// Get webfinger identifier.
-		$webfinger = '';
-		if ( ! empty( $author['webfinger'] ) ) {
-			$webfinger = \str_replace( 'acct:', '', $author['webfinger'] );
-		} elseif ( ! empty( $author['preferredUsername'] ) && ! empty( $author['url'] ) ) {
+		$webfinger = string_or_empty( $author['webfinger'] ?? null );
+		$username  = string_or_empty( $author['preferredUsername'] ?? null );
+		if ( $webfinger ) {
+			$webfinger = \str_replace( 'acct:', '', $webfinger );
+		} elseif ( $username && ! empty( $author['url'] ) ) {
 			// Construct webfinger-style identifier from username and domain.
-			$domain    = \wp_parse_url( $author['url'], PHP_URL_HOST );
-			$webfinger = '@' . $author['preferredUsername'] . '@' . $domain;
+			$domain    = \wp_parse_url( (string) object_to_uri( $author['url'] ), PHP_URL_HOST );
+			$webfinger = '@' . $username . '@' . $domain;
 		}
 
 		if ( ! $webfinger ) {
@@ -1277,7 +1430,7 @@ class Blocks {
 	 *
 	 * Receivers render the quoted post from the `quote` property; inlining the embed would duplicate it.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param string $block_content The block content.
 	 * @param array  $block         The block data.

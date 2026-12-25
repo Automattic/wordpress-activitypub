@@ -7,6 +7,7 @@
 
 namespace Activitypub\Tests;
 
+use Activitypub\Collection\Remote_Posts;
 use Activitypub\Mention;
 
 use function Activitypub\object_to_uri;
@@ -17,6 +18,7 @@ use function Activitypub\object_to_uri;
  * @coversDefaultClass \Activitypub\Mention
  */
 class Test_Mention extends \WP_UnitTestCase {
+	use Equal_Html;
 
 	/**
 	 * Actors.
@@ -219,6 +221,99 @@ ENDPRE;
 	}
 
 	/**
+	 * In a comment, handles are only linked when the comment is sent to the Fediverse.
+	 *
+	 * @covers ::comment_text
+	 */
+	public function test_comment_text_links_mentions_only_in_federated_comments() {
+		$text    = 'hallo @username@example.org test';
+		$linked  = 'hallo <a rel="mention" class="u-url mention" href="https://example.org/users/username">@username</a> test';
+		$post_id = self::factory()->post->create( array( 'post_author' => 1 ) );
+		\update_post_meta( $post_id, 'activitypub_status', ACTIVITYPUB_OBJECT_STATE_FEDERATED );
+
+		$comments = array(
+			'visitor'  => array( 'user_id' => 0 ),
+			'received' => array(
+				'user_id'      => 0,
+				'comment_meta' => array( 'protocol' => 'activitypub' ),
+			),
+			'local'    => array( 'user_id' => 1 ),
+		);
+
+		$requests = 0;
+		$count    = static function ( $pre ) use ( &$requests ) {
+			++$requests;
+
+			return $pre;
+		};
+		\add_filter( 'pre_http_request', $count, 1 );
+
+		foreach ( $comments as $name => $args ) {
+			$comment  = self::factory()->comment->create_and_get( \array_merge( array( 'comment_post_ID' => $post_id ), $args ) );
+			$requests = 0;
+			$rendered = \apply_filters( 'comment_text', $text, $comment, array() );
+
+			if ( 'local' === $name ) {
+				$this->assertStringContainsString( $linked, $rendered, $name );
+			} else {
+				$this->assertStringContainsString( $text, $rendered, $name );
+				$this->assertSame( 0, $requests, $name );
+			}
+		}
+
+		// Core filters a comment text without the comment when it counts its links.
+		$requests = 0;
+		$this->assertStringContainsString( $text, \apply_filters( 'comment_text', $text, null, array() ) );
+		$this->assertSame( 0, $requests );
+
+		\remove_filter( 'pre_http_request', $count, 1 );
+	}
+
+	/**
+	 * Handles in the content and the excerpt of a received post are not looked up.
+	 *
+	 * @covers ::the_content
+	 * @covers ::the_excerpt
+	 */
+	public function test_received_posts_are_not_searched_for_mentions() {
+		$text     = 'hallo @username@example.org test';
+		$linked   = '<a rel="mention" class="u-url mention" href="https://example.org/users/username">@username</a>';
+		$requests = 0;
+		$count    = static function ( $pre ) use ( &$requests ) {
+			++$requests;
+
+			return $pre;
+		};
+
+		foreach ( array( Remote_Posts::POST_TYPE, 'post' ) as $post_type ) {
+			$GLOBALS['post'] = self::factory()->post->create_and_get( // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+				array(
+					'post_type'    => $post_type,
+					'post_content' => $text,
+					'post_excerpt' => $text,
+				)
+			);
+
+			$requests = 0;
+			\add_filter( 'pre_http_request', $count, 1 );
+			$content = \apply_filters( 'the_content', $text );
+			$excerpt = \get_the_excerpt( $GLOBALS['post'] );
+			\remove_filter( 'pre_http_request', $count, 1 );
+
+			if ( 'post' === $post_type ) {
+				$this->assertStringContainsString( $linked, $content );
+				$this->assertStringContainsString( $linked, $excerpt );
+			} else {
+				$this->assertStringContainsString( $text, $content );
+				$this->assertStringContainsString( $text, $excerpt );
+				$this->assertSame( 0, $requests );
+			}
+		}
+
+		unset( $GLOBALS['post'] );
+	}
+
+	/**
 	 * An ASCII handle is extracted from content that is not valid UTF-8.
 	 *
 	 * @covers ::extract_mentions
@@ -316,7 +411,7 @@ ENDPRE;
 	}
 
 	/**
-	 * The content links mentions, an excerpt keeps the full handle, since its tags are stripped.
+	 * While an excerpt is built, the content keeps the full handle, so stripping its tags cannot cut it.
 	 *
 	 * @covers ::the_content
 	 */
@@ -330,12 +425,113 @@ ENDPRE;
 			)
 		);
 
-		$this->assertStringContainsString( '<a rel="mention" class="u-url mention" href="https://example.org/users/username">@username</a>', \apply_filters( 'the_content', $post->post_content ) );
-		$this->assertSame( 'hallo @username@example.org test', \get_the_excerpt( $post ) );
+		$this->assert_equal_html( "<p>hallo <a rel=\"mention\" class=\"u-url mention\" href=\"https://example.org/users/username\">@username</a> test</p>\n", \apply_filters( 'the_content', $post->post_content ) );
+
+		$content  = null;
+		$building = static function ( $excerpt, $post ) use ( &$content ) {
+			$content = \apply_filters( 'the_content', $post->post_content );
+			return $excerpt;
+		};
+		\add_filter( 'get_the_excerpt', $building, 10, 2 );
+		\get_the_excerpt( $post );
+		\remove_filter( 'get_the_excerpt', $building );
+
+		$this->assert_equal_html( "<p>hallo @username@example.org test</p>\n", $content );
 	}
 
 	/**
-	 * A mention in a post summary built from the content is still linked.
+	 * Core's excerpt links mentions once it is built, and drops the HTML other plugins add to the content.
+	 *
+	 * @covers ::the_content
+	 * @covers ::the_excerpt
+	 */
+	public function test_the_excerpt_links_mentions_in_core_excerpt() {
+		$post = \get_post(
+			self::factory()->post->create(
+				array(
+					'post_excerpt' => '',
+					'post_content' => 'hallo @username@example.org test',
+				)
+			)
+		);
+
+		$third_party = static function ( $content ) {
+			return $content . '<div class="share"><a href="https://example.com/share">Share</a></div>';
+		};
+		\add_filter( 'the_content', $third_party );
+		$excerpt = \get_the_excerpt( $post );
+		\remove_filter( 'the_content', $third_party );
+
+		$this->assert_equal_html( 'hallo <a rel="mention" class="u-url mention" href="https://example.org/users/username">@username</a> test Share', $excerpt );
+	}
+
+	/**
+	 * An excerpt that keeps its HTML, like a theme builds it from the content, links mentions once.
+	 *
+	 * @covers ::the_content
+	 * @covers ::the_excerpt
+	 */
+	public function test_the_excerpt_links_mentions_in_html_excerpt() {
+		$post = \get_post(
+			self::factory()->post->create(
+				array(
+					'post_excerpt' => '',
+					'post_content' => 'hallo @username@example.org test',
+				)
+			)
+		);
+
+		$third_party  = static function ( $content ) {
+			return $content . '<div class="share"><a href="https://example.com/share">Share</a></div>';
+		};
+		$html_excerpt = static function ( $text, $post ) {
+			return \strip_tags( \apply_filters( 'the_content', $post->post_content ), '<a>,<p>' );
+		};
+		\add_filter( 'the_content', $third_party );
+		\remove_filter( 'get_the_excerpt', 'wp_trim_excerpt' );
+		\add_filter( 'get_the_excerpt', $html_excerpt, 10, 2 );
+
+		$excerpt = \get_the_excerpt( $post );
+
+		\remove_filter( 'get_the_excerpt', $html_excerpt );
+		\add_filter( 'get_the_excerpt', 'wp_trim_excerpt', 10, 2 );
+		\remove_filter( 'the_content', $third_party );
+
+		$this->assert_equal_html( "<p>hallo <a rel=\"mention\" class=\"u-url mention\" href=\"https://example.org/users/username\">@username</a> test</p>\n<a href=\"https://example.com/share\">Share</a>", $excerpt );
+	}
+
+	/**
+	 * A manual excerpt links mentions.
+	 *
+	 * @covers ::the_excerpt
+	 */
+	public function test_the_excerpt_links_mentions_in_manual_excerpt() {
+		$post = \get_post(
+			self::factory()->post->create(
+				array(
+					'post_excerpt' => 'hallo @username@example.org test',
+					'post_content' => 'Content',
+				)
+			)
+		);
+
+		$this->assert_equal_html( 'hallo <a rel="mention" class="u-url mention" href="https://example.org/users/username">@username</a> test', \get_the_excerpt( $post ) );
+	}
+
+	/**
+	 * A handle that is already the text of a link in the excerpt is not linked again.
+	 *
+	 * @covers ::the_excerpt
+	 */
+	public function test_the_excerpt_keeps_existing_links() {
+		$excerpt = '<p><a href="https://example.org/@username">@username@example.org</a> test</p>';
+
+		$this->assert_equal_html( $excerpt, Mention::the_excerpt( $excerpt ) );
+	}
+
+	/**
+	 * A mention in a post summary built from the content is still linked, while the HTML other
+	 * plugins add to the content is stripped.
 	 *
 	 * @covers ::the_content
 	 * @covers ::filter_activity_object
@@ -350,10 +546,17 @@ ENDPRE;
 			)
 		);
 
+		$third_party = static function ( $content ) {
+			return $content . '<div class="share"><a href="https://example.com/share">Share</a></div>';
+		};
+		\add_filter( 'the_content', $third_party );
+
 		$object = \Activitypub\Transformer\Factory::get_transformer( \get_post( $post_id ) )->to_object()->to_array();
 
+		\remove_filter( 'the_content', $third_party );
+
 		$this->assertSame( 'Article', $object['type'] );
-		$this->assertSame( 'Hello <a rel="mention" class="u-url mention" href="https://example.org/users/username">@username</a> how are you', $object['summary'] );
+		$this->assert_equal_html( 'Hello <a rel="mention" class="u-url mention" href="https://example.org/users/username">@username</a> how are you Share', $object['summary'] );
 	}
 
 	/**
@@ -365,5 +568,48 @@ ENDPRE;
 		$content = '<a rel="mention" href="https://mention.example/@alice">@alice</a> <a href="https://mention.example/some/page">a page</a>';
 
 		$this->assertSame( array( 'https://mention.example/@alice' ), Mention::extract_mention_links( $content ) );
+	}
+
+	/**
+	 * The language maps get the same mention links as `summary` and `content`.
+	 *
+	 * @covers ::filter_activity_object
+	 */
+	public function test_filter_activity_object_links_language_maps() {
+		$object = Mention::filter_activity_object(
+			array(
+				'type'       => 'Note',
+				'summary'    => 'Hello @username@example.org',
+				'summaryMap' => array(
+					'en' => 'Hello @username@example.org',
+					'de' => 'Hallo @username@example.org',
+				),
+				'content'    => '<p>Hello @username@example.org</p>',
+				'contentMap' => array(
+					'en' => '<p>Hello @username@example.org</p>',
+					'de' => '<p>Hallo @username@example.org</p>',
+				),
+			)
+		);
+
+		$this->assertSame( $object['summary'], $object['summaryMap']['en'] );
+		$this->assertSame( $object['content'], $object['contentMap']['en'] );
+		$this->assertStringContainsString( 'href="https://example.org/users/username"', $object['summaryMap']['de'] );
+		$this->assertStringContainsString( 'href="https://example.org/users/username"', $object['contentMap']['de'] );
+	}
+
+	/**
+	 * Test that summary and content of the wrong type are left as they are.
+	 *
+	 * @covers ::filter_activity_object
+	 */
+	public function test_filter_activity_object_ignores_values_of_wrong_type() {
+		$object = array(
+			'type'    => 'Person',
+			'summary' => array( 'x' ),
+			'content' => 42,
+		);
+
+		$this->assertSame( $object, Mention::filter_activity_object( $object ) );
 	}
 }

@@ -9,14 +9,18 @@ namespace Activitypub\Tests\Handler;
 
 use Activitypub\Activity\Activity;
 use Activitypub\Activity\Base_Object;
+use Activitypub\Collection\Actors;
 use Activitypub\Collection\Remote_Actors;
+use Activitypub\Collection\Remote_Posts;
 use Activitypub\Handler\Delete;
 use Activitypub\Proxy;
 use Activitypub\Tests\Quote_Post_Fixtures;
 use Activitypub\Tests\Remote_Request_Stub;
+use Activitypub\Tests\Uri_Test_Cases;
 use Activitypub\Tombstone;
 
 use function Activitypub\get_object_id;
+use function Activitypub\home_host;
 use function Activitypub\object_to_uri;
 
 /**
@@ -27,6 +31,7 @@ use function Activitypub\object_to_uri;
 class Test_Delete extends \WP_UnitTestCase {
 	use Quote_Post_Fixtures;
 	use Remote_Request_Stub;
+	use Uri_Test_Cases;
 
 	/**
 	 * Test user ID.
@@ -64,6 +69,8 @@ class Test_Delete extends \WP_UnitTestCase {
 	 */
 	public function tear_down() {
 		\remove_filter( 'pre_get_remote_metadata_by_actor', array( self::class, 'get_remote_metadata_by_actor' ) );
+		$this->unstub_remote_requests();
+		\delete_option( 'activitypub_rfc9421_signature' );
 		$this->remove_quoted_object_mock();
 
 		parent::tear_down();
@@ -334,6 +341,132 @@ class Test_Delete extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that a Tombstone only deletes interactions stored under its exact ID.
+	 *
+	 * @covers ::maybe_delete_interaction
+	 * @dataProvider lookalike_uri_provider
+	 *
+	 * @param string $stored    The stored ID.
+	 * @param string $requested The requested ID.
+	 */
+	public function test_maybe_delete_interaction_matches_exact_id( $stored, $requested ) {
+		$post_id    = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$comment_id = self::factory()->comment->create(
+			array(
+				'comment_post_ID' => $post_id,
+				'comment_type'    => 'like',
+				'comment_meta'    => array(
+					'protocol'  => 'activitypub',
+					'source_id' => \esc_url_raw( $stored ),
+				),
+			)
+		);
+
+		$filter = function ( $preempt, $args, $url ) use ( $requested ) {
+			if ( $url === $requested ) {
+				return array(
+					'headers'  => array(),
+					'body'     => '',
+					'response' => array( 'code' => 410 ),
+				);
+			}
+			return $preempt;
+		};
+		\add_filter( 'pre_http_request', $filter, 10, 3 );
+
+		$delete = array(
+			'type'   => 'Delete',
+			'actor'  => \sprintf( 'https://%s/users/author', \wp_parse_url( $requested, PHP_URL_HOST ) ),
+			'object' => $requested,
+		);
+
+		$this->assertFalse( Delete::maybe_delete_interaction( $delete ) );
+		$this->assertInstanceOf( 'WP_Comment', \get_comment( $comment_id ) );
+
+		// The other host's own interaction is the one deleted.
+		$other_id = self::factory()->comment->create(
+			array(
+				'comment_post_ID' => $post_id,
+				'comment_type'    => 'like',
+				'comment_meta'    => array(
+					'protocol'  => 'activitypub',
+					'source_id' => \esc_url_raw( $requested ),
+				),
+			)
+		);
+
+		$this->assertTrue( Delete::maybe_delete_interaction( $delete ) );
+		$this->assertNull( \get_comment( $other_id ) );
+		$this->assertInstanceOf( 'WP_Comment', \get_comment( $comment_id ) );
+
+		\remove_filter( 'pre_http_request', $filter );
+	}
+
+	/**
+	 * A Delete of an actor that is gone only deletes the actor stored under exactly that ID.
+	 *
+	 * @covers ::maybe_delete_follower
+	 * @dataProvider lookalike_uri_provider
+	 * @dataProvider escaped_uri_provider
+	 *
+	 * @param string $stored    The stored actor ID.
+	 * @param string $requested The ID that is gone.
+	 */
+	public function test_maybe_delete_follower_matches_exact_id( $stored, $requested ) {
+		$actor_id = Remote_Actors::upsert( $this->actor_for_uri( $stored ) );
+		$this->assertIsInt( $actor_id );
+
+		$this->stub_remote_requests();
+		$this->responses[ $requested ] = 410;
+
+		$delete = array(
+			'type'   => 'Delete',
+			'actor'  => $requested,
+			'object' => $requested,
+		);
+
+		$this->assertFalse( Delete::maybe_delete_follower( $delete ) );
+		$this->assertInstanceOf( 'WP_Post', \get_post( $actor_id ), 'The stored actor must stay.' );
+
+		$this->unstub_remote_requests();
+	}
+
+	/**
+	 * A Delete of an object that is gone only deletes the reader post stored under exactly that ID.
+	 *
+	 * @covers ::maybe_delete_post
+	 * @dataProvider lookalike_uri_provider
+	 * @dataProvider escaped_uri_provider
+	 *
+	 * @param string $stored    The stored object ID.
+	 * @param string $requested The ID that is gone.
+	 */
+	public function test_maybe_delete_post_matches_exact_id( $stored, $requested ) {
+		$post_id = \wp_insert_post(
+			array(
+				'post_type'   => \Activitypub\Collection\Remote_Posts::POST_TYPE,
+				'post_title'  => 'Note',
+				'post_status' => 'publish',
+				'guid'        => \esc_url_raw( $stored ),
+			)
+		);
+
+		$this->stub_remote_requests();
+		$this->responses[ $requested ] = 410;
+
+		$delete = array(
+			'type'   => 'Delete',
+			'actor'  => \sprintf( 'https://%s/users/author', \wp_parse_url( $requested, PHP_URL_HOST ) ),
+			'object' => $requested,
+		);
+
+		$this->assertFalse( Delete::maybe_delete_post( $delete ) );
+		$this->assertInstanceOf( 'WP_Post', \get_post( $post_id ), 'The stored post must stay.' );
+
+		$this->unstub_remote_requests();
+	}
+
+	/**
 	 * Test delete_object with Tombstone type for post deletion.
 	 *
 	 * Tests deleting a post from the Posts collection using a Tombstone object.
@@ -561,6 +694,344 @@ class Test_Delete extends \WP_UnitTestCase {
 		foreach ( $comments as $comment_id ) {
 			$this->assertInstanceOf( 'WP_Comment', \get_comment( $comment_id ) );
 		}
+	}
+
+	/**
+	 * Test that a Delete signed by the owner removes the object without fetching it.
+	 *
+	 * The remote server may still answer with a cached copy right after the deletion.
+	 *
+	 * @dataProvider signed_delete_provider
+	 * @covers ::defer_signature_verification
+	 * @covers ::maybe_delete_interaction
+	 * @covers ::maybe_delete_post
+	 *
+	 * @param string $target  The local copy: 'comment', 'post' or 'both'.
+	 * @param string $signer  The actor whose key signs the request.
+	 * @param string $actor   The actor of the Delete.
+	 * @param bool   $deleted Whether the local copy is deleted.
+	 */
+	public function test_signed_delete_by_owner( $target, $signer, $actor, $deleted ) {
+		$note = 'https://example.com/users/alice/statuses/1';
+
+		$this->stub_cached_note( $note );
+
+		$owner_id = $this->store_signing_actor( 'https://example.com/users/alice' );
+		$this->store_signing_actor( 'https://example.com/users/bob' );
+
+		$comment_id = null;
+		$post_id    = null;
+		if ( 'post' !== $target ) {
+			$comment_id = $this->create_owned_comment( $note, $owner_id );
+		}
+		if ( 'comment' !== $target ) {
+			$post_id = self::factory()->post->create(
+				array(
+					'post_type'  => Remote_Posts::POST_TYPE,
+					'guid'       => $note,
+					'meta_input' => array( '_activitypub_remote_actor_id' => $owner_id ),
+				)
+			);
+		}
+
+		$delete = array(
+			'id'     => $actor . '#delete',
+			'type'   => 'Delete',
+			'actor'  => $actor,
+			'object' => array(
+				'id'   => $note,
+				'type' => 'Tombstone',
+			),
+		);
+
+		$this->sign_delete( $delete, $signer );
+		Delete::handle_delete( $delete, array( self::$user_id ) );
+
+		if ( $comment_id ) {
+			$this->assertSame( ! $deleted, \get_comment( $comment_id ) instanceof \WP_Comment );
+		}
+		if ( $post_id ) {
+			$this->assertSame( ! $deleted, \get_post( $post_id ) instanceof \WP_Post );
+		}
+	}
+
+	/**
+	 * Test that the signature of a Delete is only checked for a local copy.
+	 *
+	 * @covers ::defer_signature_verification
+	 * @covers ::delete_object
+	 */
+	public function test_signed_delete_without_local_copy_skips_the_signature() {
+		$this->stub_remote_requests();
+
+		$delete = array(
+			'id'     => 'https://example.com/users/carol#delete',
+			'type'   => 'Delete',
+			'actor'  => 'https://example.com/users/carol',
+			'object' => 'https://example.com/users/carol/statuses/1',
+		);
+
+		// The actor is not stored, so a signature check would have to fetch its key.
+		$this->sign_delete( $delete, 'https://example.com/users/carol' );
+		Delete::handle_delete( $delete, array( self::$user_id ) );
+
+		// Nothing is stored or cached, so neither the key nor the object is fetched.
+		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * Test that a Delete of something the site has no copy of sends no request.
+	 *
+	 * @dataProvider delete_without_a_local_copy_provider
+	 * @covers ::handle_delete
+	 * @covers ::maybe_delete_follower
+	 * @covers ::maybe_delete_post
+	 *
+	 * @param string|array $object_data The object of the Delete.
+	 */
+	public function test_delete_without_a_local_copy_sends_no_request( $object_data ) {
+		$this->stub_remote_requests();
+
+		Delete::handle_delete(
+			array(
+				'id'     => 'https://remote.example/users/dave#delete',
+				'type'   => 'Delete',
+				'actor'  => 'https://remote.example/users/dave',
+				'object' => $object_data,
+			),
+			array( self::$user_id )
+		);
+
+		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * Every kind of object the handler tells apart.
+	 *
+	 * @return array The objects.
+	 */
+	public function delete_without_a_local_copy_provider() {
+		$objects = array(
+			'the actor'              => array( 'https://remote.example/users/dave' ),
+			'an id'                  => array( 'https://remote.example/users/dave/statuses/1' ),
+			'an id on another host'  => array( 'https://other.example/notes/1' ),
+			'an object without type' => array( array( 'id' => 'https://remote.example/users/dave/statuses/1' ) ),
+		);
+
+		$actor_types  = array( 'Person', 'Group', 'Organization', 'Service', 'Application' );
+		$object_types = array( 'Note', 'Article', 'Image', 'Audio', 'Video', 'Event', 'Document', 'Tombstone' );
+
+		foreach ( $actor_types as $type ) {
+			$objects[ $type ] = array(
+				array(
+					'id'   => 'https://remote.example/users/dave',
+					'type' => $type,
+				),
+			);
+		}
+
+		foreach ( $object_types as $type ) {
+			$objects[ $type ] = array(
+				array(
+					'id'   => 'https://remote.example/users/dave/statuses/1',
+					'type' => $type,
+				),
+			);
+		}
+
+		return $objects;
+	}
+
+	/**
+	 * Test that a verified signature only counts for its own Delete.
+	 *
+	 * @covers ::handle_delete
+	 */
+	public function test_signature_does_not_carry_over_to_the_next_delete() {
+		$note = 'https://example.com/users/alice/statuses/2';
+
+		$this->stub_cached_note( $note );
+
+		$owner_id   = $this->store_signing_actor( 'https://example.com/users/alice' );
+		$comment_id = $this->create_owned_comment( $note, $owner_id );
+
+		// A signed Delete of something else, then an unsigned Delete of the comment.
+		$other = array(
+			'id'     => 'https://example.com/users/alice#delete-1',
+			'type'   => 'Delete',
+			'actor'  => 'https://example.com/users/alice',
+			'object' => 'https://example.com/users/alice/statuses/1',
+		);
+		$this->sign_delete( $other, 'https://example.com/users/alice' );
+		Delete::handle_delete( $other, array( self::$user_id ) );
+
+		Delete::handle_delete(
+			array(
+				'id'     => 'https://example.com/users/alice#delete-2',
+				'type'   => 'Delete',
+				'actor'  => 'https://example.com/users/alice',
+				'object' => $note,
+			),
+			array( self::$user_id )
+		);
+
+		$this->assertInstanceOf( \WP_Comment::class, \get_comment( $comment_id ) );
+	}
+
+	/**
+	 * Store a remote actor whose key signs the test requests.
+	 *
+	 * @param string $uri The actor URI.
+	 *
+	 * @return int The ID of the remote actor post.
+	 */
+	private function store_signing_actor( $uri ) {
+		return Remote_Actors::upsert(
+			\array_merge(
+				$this->actor_for_uri( $uri ),
+				array(
+					'publicKey' => array(
+						'id'           => $uri . '#main-key',
+						'owner'        => $uri,
+						'publicKeyPem' => Actors::get_keypair( 1 )['public_key'],
+					),
+				)
+			)
+		);
+	}
+
+	/**
+	 * Answer remote requests, with a Note that still resolves like a cached copy.
+	 *
+	 * @param string $note The ID of the Note.
+	 */
+	private function stub_cached_note( $note ) {
+		$this->stub_remote_requests();
+		$this->responses[ $note ] = array(
+			'id'   => $note,
+			'type' => 'Note',
+		);
+	}
+
+	/**
+	 * Create a comment for a remote Note, owned by a remote actor.
+	 *
+	 * @param string $note     The ID of the Note.
+	 * @param int    $owner_id The ID of the remote actor post.
+	 *
+	 * @return int The comment ID.
+	 */
+	private function create_owned_comment( $note, $owner_id ) {
+		return self::factory()->comment->create(
+			array(
+				'comment_post_ID' => self::factory()->post->create(),
+				'comment_meta'    => array(
+					'protocol'                     => 'activitypub',
+					'source_id'                    => $note,
+					'_activitypub_remote_actor_id' => $owner_id,
+				),
+			)
+		);
+	}
+
+	/**
+	 * Pass a signed inbox request for a Delete through the signature deferral.
+	 *
+	 * @param array  $delete The Delete activity.
+	 * @param string $signer The actor whose key signs the request.
+	 */
+	private function sign_delete( $delete, $signer ) {
+		$this->assertTrue( Delete::defer_signature_verification( false, $this->build_signed_request( $delete, $signer ), false ) );
+	}
+
+	/**
+	 * Build a signed shared inbox request for a Delete.
+	 *
+	 * @param array  $delete The Delete activity.
+	 * @param string $signer The actor whose key signs the request.
+	 *
+	 * @return \WP_REST_Request The request.
+	 */
+	private function build_signed_request( $delete, $signer ) {
+		\update_option( 'activitypub_rfc9421_signature', '0' );
+
+		$args = \apply_filters(
+			'http_request_args',
+			array(
+				'method'      => 'POST',
+				'body'        => \wp_json_encode( $delete ),
+				'key_id'      => $signer . '#main-key',
+				'private_key' => Actors::get_private_key( 1 ),
+				'user_id'     => 1,
+				'headers'     => array(
+					'Content-Type' => 'application/activity+json',
+					'Date'         => \gmdate( 'D, d M Y H:i:s T' ),
+					'Host'         => home_host(),
+				),
+			),
+			\sprintf( 'https://%s/wp-json/activitypub/1.0/inbox', home_host() )
+		);
+
+		$request = new \WP_REST_Request( 'POST', '/activitypub/1.0/inbox' );
+		$request->set_body( $args['body'] );
+		$request->set_headers( $args['headers'] );
+
+		return $request;
+	}
+
+	/**
+	 * Test that a signed Delete through the shared inbox removes the owner's comment.
+	 *
+	 * The inbox runs the permission check first and the handler for every recipient, then once
+	 * for the shared inbox, so the request has to survive until that call.
+	 *
+	 * @covers ::defer_signature_verification
+	 * @covers ::handle_delete
+	 */
+	public function test_signed_delete_through_the_shared_inbox() {
+		$note = 'https://example.com/users/alice/statuses/3';
+
+		$this->stub_cached_note( $note );
+
+		$owner_id   = $this->store_signing_actor( 'https://example.com/users/alice' );
+		$comment_id = $this->create_owned_comment( $note, $owner_id );
+
+		$delete = array(
+			'id'     => $note . '#delete',
+			'type'   => 'Delete',
+			'actor'  => 'https://example.com/users/alice',
+			'to'     => array( Actors::get_by_id( self::$user_id )->get_id() ),
+			'object' => array(
+				'id'   => $note,
+				'type' => 'Tombstone',
+			),
+		);
+
+		$response = \rest_do_request( $this->build_signed_request( $delete, 'https://example.com/users/alice' ) );
+
+		$this->assertSame( 202, $response->get_status() );
+		$this->assertNull( \get_comment( $comment_id ) );
+	}
+
+	/**
+	 * Signed Deletes of a comment and a reader post.
+	 *
+	 * @return array[] Test cases: [ target, signer, actor, deleted ].
+	 */
+	public function signed_delete_provider() {
+		$alice = 'https://example.com/users/alice';
+		$bob   = 'https://example.com/users/bob';
+
+		return array(
+			'comment, signed by the owner'     => array( 'comment', $alice, $alice, true ),
+			'comment, signed by another actor' => array( 'comment', $bob, $bob, false ),
+			'comment, signer is not the actor' => array( 'comment', $bob, $alice, false ),
+			'post, signed by the owner'        => array( 'post', $alice, $alice, true ),
+			'post, signed by another actor'    => array( 'post', $bob, $bob, false ),
+			'post, signer is not the actor'    => array( 'post', $bob, $alice, false ),
+			'both, signed by the owner'        => array( 'both', $alice, $alice, true ),
+			'both, signed by another actor'    => array( 'both', $bob, $bob, false ),
+		);
 	}
 
 	/**
@@ -1114,6 +1585,31 @@ class Test_Delete extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A Delete signed by the quoted author revokes the stamp while it still resolves.
+	 *
+	 * @covers ::revoke_quote_authorization
+	 */
+	public function test_signed_stamp_delete_revokes_while_stamp_still_resolves() {
+		$post_id = $this->create_quote_post();
+		\update_post_meta( $post_id, '_activitypub_quote_authorization', 'https://remote.example/stamps/1' );
+		$before = $this->count_updates( $post_id );
+
+		$filter = $this->mock_stamp( $post_id );
+		$alive  = $this->mock_stamp_response( 200, \wp_json_encode( array( 'type' => 'QuoteAuthorization' ) ) );
+		$this->store_signing_actor( 'https://remote.example/users/alice' );
+
+		$delete = $this->build_stamp_delete();
+		$this->sign_delete( $delete, 'https://remote.example/users/alice' );
+		Delete::handle_delete( $delete, self::$user_id );
+
+		\remove_filter( 'pre_http_request', $alive );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $filter );
+
+		$this->assertSame( '', \get_post_meta( $post_id, '_activitypub_quote_authorization', true ) );
+		$this->assertSame( $before + 1, $this->count_updates( $post_id ) );
+	}
+
+	/**
 	 * An unsigned Delete is not trusted while the stamp still resolves.
 	 *
 	 * @covers ::revoke_quote_authorization
@@ -1156,5 +1652,46 @@ class Test_Delete extends \WP_UnitTestCase {
 
 		$this->assertSame( 'https://remote.example/stamps/1', \get_post_meta( $post_id, '_activitypub_quote_authorization', true ) );
 		$this->assertSame( $before, $this->count_updates( $post_id ) );
+	}
+
+	/**
+	 * Stamps whose ID only differs in case or accents from the deleted one.
+	 *
+	 * @return array<string, string[]> Test cases: stored stamp ID.
+	 */
+	public function lookalike_stamp_provider() {
+		return array(
+			'case in host'   => array( 'https://REMOTE.example/stamps/1' ),
+			'case in path'   => array( 'https://remote.example/STAMPS/1' ),
+			'accent in path' => array( 'https://remote.example/stämps/1' ),
+		);
+	}
+
+	/**
+	 * A Delete for a stamp leaves stamps with another ID alone.
+	 *
+	 * @covers ::revoke_quote_authorization
+	 * @dataProvider lookalike_stamp_provider
+	 *
+	 * @param string $stored The stamp ID of the other post.
+	 */
+	public function test_stamp_delete_matches_exact_id( $stored ) {
+		$other_id = $this->create_quote_post();
+		\update_post_meta( $other_id, '_activitypub_quote_authorization', $stored );
+
+		$gone = $this->mock_stamp_response( 404 );
+		Delete::handle_delete( $this->build_stamp_delete(), self::$user_id );
+
+		$this->assertSame( $stored, \get_post_meta( $other_id, '_activitypub_quote_authorization', true ) );
+
+		// The post with the exact stamp is the one cleared.
+		$post_id = $this->create_quote_post();
+		\update_post_meta( $post_id, '_activitypub_quote_authorization', 'https://remote.example/stamps/1' );
+
+		Delete::handle_delete( $this->build_stamp_delete(), self::$user_id );
+		\remove_filter( 'pre_http_request', $gone );
+
+		$this->assertEmpty( \get_post_meta( $post_id, '_activitypub_quote_authorization', true ) );
+		$this->assertSame( $stored, \get_post_meta( $other_id, '_activitypub_quote_authorization', true ) );
 	}
 }

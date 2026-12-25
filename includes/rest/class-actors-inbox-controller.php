@@ -16,7 +16,7 @@ use Activitypub\Moderation;
 use function Activitypub\camel_to_snake_case;
 use function Activitypub\get_masked_wp_version;
 use function Activitypub\get_rest_url_by_path;
-use function Activitypub\object_to_uri;
+use function Activitypub\object_to_id;
 
 /**
  * Actors_Inbox_Controller class.
@@ -91,7 +91,7 @@ class Actors_Inbox_Controller extends Actors_Controller {
 							'description'       => 'The actor performing the activity.',
 							'type'              => 'string',
 							'required'          => true,
-							'sanitize_callback' => '\Activitypub\object_to_uri',
+							'sanitize_callback' => '\Activitypub\object_to_id',
 						),
 						'type'    => array(
 							'description'       => 'The type of the activity.',
@@ -99,8 +99,8 @@ class Actors_Inbox_Controller extends Actors_Controller {
 							'required'          => true,
 							'sanitize_callback' => 'sanitize_html_class',
 							'validate_callback' => static function ( $param ) {
-								// Reject values that sanitize to empty so dynamic hook names always have a suffix.
-								return '' !== \sanitize_html_class( (string) $param );
+								// Reject values that are not text or sanitize to empty, so dynamic hook names always have a suffix.
+								return \is_string( $param ) && '' !== \sanitize_html_class( $param );
 							},
 						),
 						'object'  => array(
@@ -310,7 +310,7 @@ class Actors_Inbox_Controller extends Actors_Controller {
 	 * The inbox route's permission callback already refuses a non-owner, so unlike the outbox this
 	 * method needs no seek gate of its own.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param string           $item    The ActivityPub activity ID.
 	 * @param \WP_REST_Request $request Full details about the request.
@@ -463,7 +463,7 @@ class Actors_Inbox_Controller extends Actors_Controller {
 			$skip = \apply_filters( 'activitypub_skip_inbox_storage', false, $data );
 
 			if ( ! $skip ) {
-				$activity_id = object_to_uri( $data );
+				$activity_id = object_to_id( $data );
 
 				Inbox::add( $activity, (array) $user_id );
 
@@ -472,18 +472,7 @@ class Actors_Inbox_Controller extends Actors_Controller {
 			}
 		}
 
-		$response = \rest_ensure_response(
-			array(
-				'type'   => 'https://w3id.org/fep/c180#approval-required',
-				'title'  => 'Approval Required',
-				'status' => '202',
-				'detail' => 'This activity requires approval before it can be processed.',
-			)
-		);
-		$response->set_status( 202 );
-		$response->header( 'Content-Type', 'application/activity+json; charset=' . \get_option( 'blog_charset' ) );
-
-		return $response;
+		return Server::accepted_response();
 	}
 
 	/**

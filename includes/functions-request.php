@@ -163,6 +163,47 @@ function accept_prefers_activitypub( $accept ) {
 }
 
 /**
+ * Check whether a Content-Type header names an ActivityPub document.
+ *
+ * That is `application/activity+json`, or `application/ld+json` with the ActivityStreams profile.
+ * Unlike an Accept header, see accept_prefers_activitypub(), a Content-Type names exactly one
+ * media type.
+ *
+ * @since 9.5.0
+ *
+ * @param string|string[] $content_type The header value. An array when the header was sent more
+ *                                      than once; the last value counts then.
+ *
+ * @return bool True when the media type is ActivityPub.
+ */
+function is_activitypub_content_type( $content_type ) {
+	$content_type = \is_array( $content_type ) ? \end( $content_type ) : $content_type;
+	$parameters   = \array_map( 'trim', \explode( ';', \strtolower( (string) $content_type ) ) );
+	$media_type   = \array_shift( $parameters );
+
+	if ( 'application/activity+json' === $media_type ) {
+		return true;
+	}
+
+	if ( 'application/ld+json' !== $media_type ) {
+		return false;
+	}
+
+	foreach ( $parameters as $parameter ) {
+		$parameter = \array_map( 'trim', \explode( '=', $parameter, 2 ) );
+
+		if ( 'profile' === $parameter[0] && isset( $parameter[1] ) ) {
+			// A profile parameter can list several URIs, separated by spaces.
+			$profiles = \preg_split( '/\s+/', \trim( $parameter[1], '" ' ) );
+
+			return (bool) \array_intersect( array( 'https://www.w3.org/ns/activitystreams', 'http://www.w3.org/ns/activitystreams' ), $profiles );
+		}
+	}
+
+	return false;
+}
+
+/**
  * Mark a REST response non-shareable, on the response object and as a raw HTTP header.
  *
  * The raw header matters because the REST `_envelope=1` parameter makes WordPress move the response
@@ -184,6 +225,16 @@ function maybe_set_no_store( $response ) {
 
 /**
  * Requests the Meta-Data from the Actors profile.
+ *
+ * Avoid this function in new code and use {@see \Activitypub\Proxy::get()} instead. It returns
+ * the stored remote actor first (the `ap_actor` post, via {@see Remote_Actors::fetch_by_various()},
+ * which resolves an `acct:` handle through WebFinger first) and only fetches when none is stored,
+ * so it can be stale, and `$cached` is ignored.
+ *
+ * Every writer of that record stores what `Proxy::get()` fetched from the actor's own host, except
+ * an incoming Update, which stores the actor it embeds. Two checks keep that the actor's own data:
+ * the inbox requires the signing key's owner to be the actor, and `Update::update_actor()` requires
+ * the object's id to be the actor. Neither may be relaxed.
  *
  * @param array|string $actor  The Actor array or URL.
  * @param bool         $cached Optional. Whether the result should be cached. Default true.

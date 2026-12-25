@@ -27,6 +27,28 @@ use Activitypub\Rest\Remote_Posts_Controller;
  */
 class Post_Types {
 	/**
+	 * The capabilities of post types only the plugin writes.
+	 *
+	 * Nobody may create, edit, publish or delete their posts, not through XML-RPC, the REST API or
+	 * the admin: what the plugin stores there is sent or trusted later. The plugin writes them
+	 * without a capability check. Reading is left to core.
+	 *
+	 * @var string[]
+	 */
+	const LOCKED_CAPABILITIES = array(
+		'create_posts'           => 'do_not_allow',
+		'edit_posts'             => 'do_not_allow',
+		'edit_others_posts'      => 'do_not_allow',
+		'edit_private_posts'     => 'do_not_allow',
+		'edit_published_posts'   => 'do_not_allow',
+		'publish_posts'          => 'do_not_allow',
+		'delete_posts'           => 'do_not_allow',
+		'delete_others_posts'    => 'do_not_allow',
+		'delete_private_posts'   => 'do_not_allow',
+		'delete_published_posts' => 'do_not_allow',
+	);
+
+	/**
 	 * Initialize the class, registering all custom post types and post meta.
 	 *
 	 * @return void
@@ -60,6 +82,57 @@ class Post_Types {
 		foreach ( \get_option( 'activitypub_support_post_types', array( 'post' ) ) as $post_type ) {
 			\add_post_type_support( $post_type, 'activitypub' );
 		}
+
+		\add_filter( 'pre_do_shortcode_tag', array( self::class, 'skip_remote_post_shortcodes' ), 10, 4 );
+		\add_filter( 'wp_insert_post_data', array( self::class, 'keep_guid' ), 10, 4 );
+	}
+
+	/**
+	 * Keep the stored `guid` of a post whose `guid` is an ActivityPub ID when the post is updated.
+	 *
+	 * On every update, core writes the `guid` back as its `display` filters return it. That
+	 * spelling depends on the request and on the WordPress version, so each row would end up in
+	 * one of several forms.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @param array $data                The slashed post data that will be stored.
+	 * @param array $postarr             The sanitized post data.
+	 * @param array $unsanitized_postarr The post data as passed to `wp_insert_post()`.
+	 * @param bool  $update              Whether an existing post is updated.
+	 *
+	 * @return array The post data, with the stored `guid` on an update.
+	 */
+	public static function keep_guid( $data, $postarr, $unsanitized_postarr, $update ) {
+		if ( ! $update ) {
+			return $data;
+		}
+
+		if ( \in_array( $data['post_type'], array( Remote_Actors::POST_TYPE, Remote_Posts::POST_TYPE, Inbox::POST_TYPE, Outbox::POST_TYPE ), true ) ) {
+			// Core unslashes the data after this filter.
+			$data['guid'] = \wp_slash( \get_post_field( 'guid', $postarr['ID'], 'raw' ) );
+		}
+
+		return $data;
+	}
+
+	/**
+	 * Keep the shortcodes in a post from another server as text.
+	 *
+	 * New posts are stored encoded by {@see Sanitize::content()}, posts stored before that are not.
+	 * Every shortcode runs through this filter, `[embed]` too.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @param false|string $output The output to short-circuit with, false to run the shortcode.
+	 * @param string       $tag    The shortcode name.
+	 * @param array|string $attr   The shortcode attributes.
+	 * @param array        $m      The regular expression match of the shortcode.
+	 *
+	 * @return false|string The shortcode as text in a post from another server, else `$output`.
+	 */
+	public static function skip_remote_post_shortcodes( $output, $tag, $attr, $m ) {
+		return is_ap_post( \get_post() ) ? $m[0] : $output;
 	}
 
 	/**
@@ -135,9 +208,7 @@ class Post_Types {
 					'name'          => \_x( 'Inbox', 'post_type plural name', 'activitypub' ),
 					'singular_name' => \_x( 'Inbox Item', 'post_type single name', 'activitypub' ),
 				),
-				'capabilities'        => array(
-					'create_posts' => false,
-				),
+				'capabilities'        => self::LOCKED_CAPABILITIES,
 				'map_meta_cap'        => true,
 				'public'              => false,
 				'show_in_rest'        => false,
@@ -246,9 +317,7 @@ class Post_Types {
 					'name'          => \_x( 'Outbox', 'post_type plural name', 'activitypub' ),
 					'singular_name' => \_x( 'Outbox Item', 'post_type single name', 'activitypub' ),
 				),
-				'capabilities'        => array(
-					'create_posts' => false,
-				),
+				'capabilities'        => self::LOCKED_CAPABILITIES,
 				'map_meta_cap'        => true,
 				'public'              => false,
 				'show_in_rest'        => false,
@@ -376,9 +445,7 @@ class Post_Types {
 				),
 				'map_meta_cap'          => true,
 				'public'                => false,
-				'capabilities'          => array(
-					'create_posts' => false,
-				),
+				'capabilities'          => self::LOCKED_CAPABILITIES,
 				'show_in_rest'          => true,
 				'rest_controller_class' => Remote_Posts_Controller::class,
 				'rewrite'               => false,
@@ -391,6 +458,14 @@ class Post_Types {
 			)
 		);
 
+		// Only the plugin creates, renames, assigns and deletes the terms.
+		$term_capabilities = array(
+			'manage_terms' => 'do_not_allow',
+			'edit_terms'   => 'do_not_allow',
+			'delete_terms' => 'do_not_allow',
+			'assign_terms' => 'do_not_allow',
+		);
+
 		\register_taxonomy(
 			'ap_tag',
 			array( Remote_Posts::POST_TYPE ),
@@ -399,6 +474,7 @@ class Post_Types {
 				'query_var'             => true,
 				'show_in_rest'          => true,
 				'rest_controller_class' => Reader_Terms_Controller::class,
+				'capabilities'          => $term_capabilities,
 			)
 		);
 
@@ -410,6 +486,7 @@ class Post_Types {
 				'query_var'             => true,
 				'show_in_rest'          => true,
 				'rest_controller_class' => Reader_Terms_Controller::class,
+				'capabilities'          => $term_capabilities,
 			)
 		);
 
@@ -467,15 +544,16 @@ class Post_Types {
 			'show_ui'             => true,
 			'supports'            => array( 'title', 'editor', 'page-attributes', 'author' ),
 			'capabilities'        => array(
-				'create_posts'      => 'activitypub', // Require activitypub capability to create extra fields.
-				'edit_others_posts' => 'do_not_allow', // Disallow editing others' Extra Fields (only own ones).
+				'create_posts'        => 'activitypub', // Require activitypub capability to create extra fields.
+				'edit_others_posts'   => 'do_not_allow', // Disallow editing others' Extra Fields (only own ones).
+				'delete_others_posts' => 'manage_options', // Only an administrator removes the Extra Field of another user.
 			),
 		);
 
 		\register_post_type( Extra_Fields::USER_POST_TYPE, $extra_field_args );
 
-		// Blog Extra Fields require manage_options capability.
-		$extra_field_args['capabilities'] = array( 'create_posts' => 'manage_options' );
+		// Blog Extra Fields belong to the blog: creating, editing, publishing and deleting them require manage_options.
+		$extra_field_args['capabilities'] = \array_fill_keys( \array_keys( self::LOCKED_CAPABILITIES ), 'manage_options' );
 		\register_post_type( Extra_Fields::BLOG_POST_TYPE, $extra_field_args );
 
 		/**
@@ -501,6 +579,8 @@ class Post_Types {
 					'name'          => \_x( 'OAuth Clients', 'post_type plural name', 'activitypub' ),
 					'singular_name' => \_x( 'OAuth Client', 'post_type single name', 'activitypub' ),
 				),
+				'capabilities'        => self::LOCKED_CAPABILITIES,
+				'map_meta_cap'        => true,
 				'public'              => false,
 				'show_in_rest'        => false,
 				'hierarchical'        => false,
@@ -605,6 +685,8 @@ class Post_Types {
 					'name'          => \_x( 'Tombstones', 'post_type plural name', 'activitypub' ),
 					'singular_name' => \_x( 'Tombstone', 'post_type single name', 'activitypub' ),
 				),
+				'capabilities'        => self::LOCKED_CAPABILITIES,
+				'map_meta_cap'        => true,
 				'public'              => false,
 				'publicly_queryable'  => false,
 				'show_ui'             => false,

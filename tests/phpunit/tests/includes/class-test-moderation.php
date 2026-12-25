@@ -8,6 +8,7 @@
 namespace Activitypub\Tests;
 
 use Activitypub\Activity\Activity;
+use Activitypub\Collection\Remote_Actors;
 use Activitypub\Moderation;
 
 /**
@@ -16,6 +17,7 @@ use Activitypub\Moderation;
  * @coversDefaultClass \Activitypub\Moderation
  */
 class Test_Moderation extends \WP_UnitTestCase {
+	use Uri_Test_Cases;
 
 	/**
 	 * Test user ID for testing.
@@ -356,9 +358,9 @@ class Test_Moderation extends \WP_UnitTestCase {
 				'type'   => 'Create',
 				'actor'  => 'https://good.example.com/@user',
 				'object' => array(
-					'id'          => 'https://example.com/note/1',
-					'type'        => 'Note',
-					'content_map' => array(
+					'id'         => 'https://example.com/note/1',
+					'type'       => 'Note',
+					'contentMap' => array(
 						'en' => 'Check out this product, buy now!',
 						'de' => 'Überprüfe dieses Produkt, kaufe jetzt!',
 					),
@@ -1437,5 +1439,89 @@ class Test_Moderation extends \WP_UnitTestCase {
 		// Clean up.
 		Moderation::remove_site_block( 'domain', $domain );
 		Moderation::remove_user_block( $this->test_user_id, 'actor', $actor_uri3 );
+	}
+
+	/**
+	 * A block still applies after the blocked actor was updated, which escapes its stored guid.
+	 *
+	 * @covers ::is_actor_blocked
+	 * @covers ::get_user_blocks
+	 */
+	public function test_block_applies_after_actor_update() {
+		$uri     = 'https://example.com/uri-test/?a=1&b=2';
+		$actor   = $this->actor_for_uri( $uri );
+		$user_id = self::factory()->user->create();
+		$post_id = Remote_Actors::create( $actor );
+
+		Moderation::add_user_block( $user_id, Moderation::TYPE_ACTOR, $uri );
+		$this->with_rewritten_guid(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
+
+		$this->assertTrue( Moderation::is_actor_blocked( $uri, $user_id ) );
+		$this->assertContains( $uri, Moderation::get_user_blocks( $user_id )['actors'] );
+	}
+
+	/**
+	 * An activity without a readable actor is blocked by any list that has entries.
+	 *
+	 * Neither the blocked actors nor their domains can be checked without one.
+	 *
+	 * @covers ::activity_is_blocked_for_user
+	 */
+	public function test_activity_without_actor_is_blocked() {
+		$activity = Activity::init_from_array(
+			array(
+				'id'     => 'https://remote.example/activities/1',
+				'type'   => 'Create',
+				'object' => array(
+					'id'      => 'https://remote.example/notes/1',
+					'type'    => 'Note',
+					'content' => 'Hello',
+				),
+			)
+		);
+
+		$this->assertFalse( Moderation::activity_is_blocked_for_user( $activity, $this->test_user_id ), 'Without blocks nothing is blocked.' );
+
+		Moderation::add_user_block( $this->test_user_id, 'domain', 'blocked.example' );
+
+		$this->assertTrue( Moderation::activity_is_blocked_for_user( $activity, $this->test_user_id ) );
+	}
+
+	/**
+	 * A fetched object is checked as the Create of its author, without the data of the current request.
+	 *
+	 * @covers ::object_is_blocked
+	 */
+	public function test_object_is_blocked() {
+		$object = array(
+			'id'           => 'https://remote.example/notes/1',
+			'type'         => 'Note',
+			'attributedTo' => 'https://remote.example/users/alice',
+			'content'      => 'Hello',
+			// Other servers decide the types, and a list is no date.
+			'published'    => array( '2026-01-01T00:00:00Z' ),
+		);
+
+		$this->assertFalse( Moderation::object_is_blocked( $object ) );
+
+		// The address of whoever runs the fetch says nothing about the author.
+		$address                = $_SERVER['REMOTE_ADDR'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$_SERVER['REMOTE_ADDR'] = '203.0.113.7';
+		\update_option( 'disallowed_keys', '203.0.113.7' );
+		$blocked = Moderation::object_is_blocked( $object );
+		if ( null === $address ) {
+			unset( $_SERVER['REMOTE_ADDR'] );
+		} else {
+			$_SERVER['REMOTE_ADDR'] = $address;
+		}
+		\update_option( 'disallowed_keys', '' );
+		$this->assertFalse( $blocked );
+
+		Moderation::add_site_block( Moderation::TYPE_DOMAIN, 'remote.example' );
+		$this->assertTrue( Moderation::object_is_blocked( $object ) );
 	}
 }

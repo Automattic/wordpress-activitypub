@@ -17,7 +17,8 @@ use function Activitypub\extract_recipients_from_activity;
 use function Activitypub\get_masked_wp_version;
 use function Activitypub\get_object_id;
 use function Activitypub\get_rest_url_by_path;
-use function Activitypub\object_to_uri;
+use function Activitypub\object_to_id;
+use function Activitypub\unescape_guid;
 
 /**
  * ActivityPub Outbox Controller.
@@ -317,7 +318,7 @@ class Outbox_Controller extends \WP_REST_Controller {
 	 * the position counts only the activities they can see, so it cannot reveal how many private
 	 * ones precede it.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param string           $item    The ActivityPub activity ID.
 	 * @param \WP_REST_Request $request Full details about the request.
@@ -563,7 +564,11 @@ class Outbox_Controller extends \WP_REST_Controller {
 			return new \WP_Error(
 				'activitypub_activity_not_allowed',
 				\__( 'This activity type is not allowed.', 'activitypub' ),
-				array( 'status' => 403 )
+				array(
+					'status' => 400,
+					'type'   => 'https://w3id.org/fep/c180#unsupported-type',
+					'title'  => 'Unsupported type',
+				)
 			);
 		}
 
@@ -602,7 +607,7 @@ class Outbox_Controller extends \WP_REST_Controller {
 
 		// Return 201 Created with Location header.
 		$response = new \WP_REST_Response( $result, 201 );
-		$response->header( 'Location', $result['id'] ?? $outbox_item->guid );
+		$response->header( 'Location', $result['id'] ?? unescape_guid( $outbox_item->guid ) );
 		$response->header( 'Content-Type', 'application/activity+json; charset=' . \get_option( 'blog_charset' ) );
 
 		return $response;
@@ -657,12 +662,17 @@ class Outbox_Controller extends \WP_REST_Controller {
 
 		// Check activity actor if present.
 		if ( ! empty( $data['actor'] ) ) {
-			$actor_id = object_to_uri( $data['actor'] );
-			if ( $actor_id && $actor_id !== $user_actor_id ) {
+			// An actor that cannot be read would be federated as it is, so it has to match too.
+			$actor_id = object_to_id( $data['actor'] );
+			if ( $actor_id !== $user_actor_id ) {
 				return new \WP_Error(
 					'activitypub_actor_mismatch',
 					\__( 'Activity actor does not match authenticated user.', 'activitypub' ),
-					array( 'status' => 403 )
+					array(
+						'status' => 400,
+						'type'   => 'https://w3id.org/fep/c180#principal-actor-mismatch',
+						'title'  => 'Principal-actor mismatch',
+					)
 				);
 			}
 		}
@@ -670,12 +680,16 @@ class Outbox_Controller extends \WP_REST_Controller {
 		// Check object.attributedTo if present.
 		$object = $data['object'] ?? $data;
 		if ( \is_array( $object ) && ! empty( $object['attributedTo'] ) ) {
-			$attributed_to = object_to_uri( $object['attributedTo'] );
-			if ( $attributed_to && $attributed_to !== $user_actor_id ) {
+			$attributed_to = object_to_id( $object['attributedTo'] );
+			if ( $attributed_to !== $user_actor_id ) {
 				return new \WP_Error(
 					'activitypub_attribution_mismatch',
 					\__( 'Object attributedTo does not match authenticated user.', 'activitypub' ),
-					array( 'status' => 403 )
+					array(
+						'status' => 400,
+						'type'   => 'https://w3id.org/fep/c180#principal-actor-mismatch',
+						'title'  => 'Principal-actor mismatch',
+					)
 				);
 			}
 		}

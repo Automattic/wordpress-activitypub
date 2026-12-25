@@ -33,7 +33,10 @@ class Comment {
 		\add_filter( 'get_comment_link', array( self::class, 'remote_comment_link' ), 11, 2 );
 		\add_action( 'pre_get_comments', array( static::class, 'comment_query' ) );
 		\add_filter( 'get_page_of_comment_query_args', array( static::class, 'get_page_of_comment_query_args' ) );
+		// First, so it sees core's verdict and leaves approvals from other filters alone.
+		\add_filter( 'pre_comment_approved', array( static::class, 'check_previous_comment_approval' ), PHP_INT_MIN, 2 );
 		\add_filter( 'pre_comment_approved', array( static::class, 'pre_comment_approved' ), 11, 2 );
+		\add_filter( 'comments_open', array( static::class, 'comments_open' ), 10, 2 );
 		\add_filter( 'get_avatar_comment_types', array( static::class, 'get_avatar_comment_types' ), 99 );
 		\add_action( 'update_option_activitypub_allow_likes', array( self::class, 'maybe_update_comment_counts' ), 10, 2 );
 		\add_action( 'update_option_activitypub_allow_reposts', array( self::class, 'maybe_update_comment_counts' ), 10, 2 );
@@ -41,34 +44,77 @@ class Comment {
 		\add_filter( 'get_comment_author', array( static::class, 'render_emoji' ), 10, 2 );
 		\add_filter( 'comment_author', array( static::class, 'unescape_emoji' ), 20, 2 ); // After esc_html().
 		\add_filter( 'rest_comment_query', array( static::class, 'rest_comment_query' ) );
-		\add_filter( 'comment_text', array( static::class, 'render_blocks' ), 5 ); // Before other filters.
+		\add_filter( 'comment_text', array( static::class, 'render_blocks' ), 5, 2 ); // Before other filters.
 	}
 
 	/**
 	 * Render blocks in comment content.
 	 *
 	 * Comments don't automatically parse blocks like posts do.
-	 * This filter applies do_blocks() to render activitypub/emoji
-	 * and activitypub/image blocks in comment content.
+	 * This filter renders only leaf activitypub/emoji and activitypub/image blocks, and only
+	 * in comments received via ActivityPub.
 	 *
-	 * @param string $content The comment content.
+	 * @param string           $content The comment content.
+	 * @param \WP_Comment|null $comment Optional. The comment being rendered.
 	 *
 	 * @return string The content with blocks rendered.
 	 */
-	public static function render_blocks( $content ) {
+	public static function render_blocks( $content, $comment = null ) {
 		if ( empty( $content ) || ! \str_contains( $content, '<!-- wp:activitypub/' ) ) {
 			return $content;
 		}
 
-		$blocks = \parse_blocks( $content );
-		$output = '';
+		/*
+		 * Only the inbox writes this plugin's blocks into comments, so a comment that was not
+		 * received renders none and stays as it was stored. The render callbacks also check where
+		 * a block comes from, see Blocks::is_activitypub_content(). Without a comment (a
+		 * one-argument `comment_text` call), get_comment() returns the comment in scope.
+		 */
+		$comment = \get_comment( $comment );
+		if ( ! $comment || ! self::was_received( $comment ) ) {
+			return $content;
+		}
 
-		foreach ( $blocks as $block ) {
-			if ( ! empty( $block['blockName'] ) && \str_starts_with( $block['blockName'], 'activitypub/' ) ) {
-				$output .= \render_block( $block );
-			} else {
-				$output .= \serialize_block( $block );
+		/*
+		 * Only approved comments render their blocks, so showing a pending or spam comment, in the
+		 * moderation queue for example, downloads nothing. Emoji stay as their shortcode text.
+		 */
+		$blocks         = \parse_blocks( Emoji::remove_blocks_in_tags( $content ) );
+		$output         = '';
+		$allowed_blocks = array();
+		if ( 'approved' === \wp_get_comment_status( $comment ) ) {
+			$allowed_blocks[] = 'activitypub/emoji';
+
+			if ( \get_option( 'activitypub_allow_comment_images' ) ) {
+				$allowed_blocks[] = 'activitypub/image';
 			}
+		}
+
+		/*
+		 * The render callbacks only act on blocks of a received comment, see
+		 * Blocks::is_activitypub_content(), and images are cached per comment, so removing the
+		 * comment removes them.
+		 */
+		$context_filter = static function ( $context ) use ( $comment ) {
+			$context['activitypub/commentId'] = (int) $comment->comment_ID;
+			return $context;
+		};
+		\add_filter( 'render_block_context', $context_filter );
+
+		try {
+			foreach ( $blocks as $block ) {
+				// Rendering a parent also invokes its children's callbacks, so reject nested blocks.
+				if ( \in_array( $block['blockName'], $allowed_blocks, true ) && empty( $block['innerBlocks'] ) ) {
+					$output .= \render_block( $block );
+				} elseif ( 'activitypub/image' === $block['blockName'] ) {
+					// A hidden image is replaced by its description, so a stored img cannot show the remote image.
+					$output .= Blocks::render_image_description( $block['attrs'] );
+				} else {
+					$output .= \serialize_block( $block );
+				}
+			}
+		} finally {
+			\remove_filter( 'render_block_context', $context_filter );
 		}
 
 		return $output;
@@ -85,6 +131,12 @@ class Comment {
 	 * @return array Modified array of capabilities.
 	 */
 	public static function map_meta_cap( $caps, $cap, $user_id, $args ) {
+		// Nobody may edit a cached post, and core asks for that right to edit a reply to it. A moderator may edit the reply instead.
+		$comment = 'edit_comment' === $cap && isset( $args[0] ) ? \get_comment( $args[0] ) : null;
+		if ( $comment && (int) $comment->comment_post_ID && is_ap_post( (int) $comment->comment_post_ID ) ) {
+			$caps = array( 'moderate_comments' );
+		}
+
 		if ( 'edit_comment' === $cap && self::was_received( $args[0] ) ) {
 			if ( ! \is_admin() || ( isset( $GLOBALS['current_screen'] ) && 'comment' === $GLOBALS['current_screen']->id ) ) {
 				$caps[] = 'do_not_allow';
@@ -337,6 +389,11 @@ class Comment {
 	 * @return \WP_Comment|false Comment object, or false on failure.
 	 */
 	public static function object_id_to_comment( $id, $args = array() ) {
+		// Core ignores an empty meta value, so the query would match any comment with a source_id.
+		if ( ! $id ) {
+			return false;
+		}
+
 		$args = \wp_parse_args(
 			$args,
 			array(
@@ -350,6 +407,7 @@ class Comment {
 		$args['fields']     = 'all';
 		$args['meta_key']   = 'source_id'; // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
 		$args['meta_value'] = $id;         // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+		$args['meta_type']  = 'BINARY';
 
 		$comment_query = new \WP_Comment_Query( $args );
 
@@ -393,14 +451,11 @@ class Comment {
 		$args = array(
 			// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 			'meta_query' => array(
-				'relation' => 'OR',
-				array(
-					'key'   => 'source_url',
-					'value' => $url,
-				),
+				// Only the ID identifies a comment; the link (`source_url`) is whatever the remote server sent along.
 				array(
 					'key'   => 'source_id',
 					'value' => $url,
+					'type'  => 'BINARY',
 				),
 			),
 		);
@@ -476,7 +531,7 @@ class Comment {
 	/**
 	 * Keeps replies to remote posts out of the Recent Comments widget and the Latest Comments block.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param array $args The comment query arguments.
 	 *
@@ -796,6 +851,25 @@ class Comment {
 				'count_plural'   => \_x( '%d quotes', 'number of quotes', 'activitypub' ),
 			)
 		);
+
+		register_comment_type(
+			'dislike',
+			array(
+				'label'          => \__( 'Dislikes', 'activitypub' ),
+				'singular'       => \__( 'Dislike', 'activitypub' ),
+				'description'    => 'A dislike is a small negative vote, sent by platforms like Lemmy or PieFed.',
+				'icon'           => $icon( 'dislike', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><g transform="matrix(1 0 0 -1 0 24)"><path d="m3 12 1 8h1.5l-1-8H3Zm15.8-2h-4.4l.8-3.6c.3-1.3-.7-2.4-1.9-2.4h-.2c-.6 0-1.2.3-1.6.8l-5 6.6c-.3.4-.4.8-.4 1.2v.2l.7 5.4v.2c.2.9 1 1.5 1.9 1.5h8.2c.9 0 1.7-.6 1.9-1.4l1.8-6c.4-1.3-.6-2.6-1.9-2.6Zm.5 2.1-1.8 6c0 .2-.3.4-.5.4H8.8c-.3 0-.5-.2-.5-.4l-.7-5.4v-.4l5-6.6c0-.1.2-.2.4-.2h.2c.3 0 .6.3.5.6l-.8 3.6c-.1.4 0 .9.3 1.3s.7.6 1.2.6h4.4c.3 0 .6.3.5.6Z"/></g></svg>' ),
+				'class'          => 'p-dislike',
+				'type'           => 'dislike',
+				'collection'     => 'dislikes',
+				'activity_types' => array( 'dislike' ),
+				'excerpt'        => \html_entity_decode( \__( '&hellip; disliked this!', 'activitypub' ) ),
+				/* translators: %d: Number of dislikes */
+				'count_single'   => \_x( '%d dislike', 'number of dislikes', 'activitypub' ),
+				/* translators: %d: Number of dislikes */
+				'count_plural'   => \_x( '%d dislikes', 'number of dislikes', 'activitypub' ),
+			)
+		);
 	}
 
 	/**
@@ -810,6 +884,36 @@ class Comment {
 		$types         = \array_merge( $types, $comment_types );
 
 		return \array_unique( $types );
+	}
+
+	/**
+	 * Whether the comment list leaves out the replies to a comment.
+	 *
+	 * The comment list leaves out the registered types, see comment_query(), and with threaded
+	 * comments a reply is only shown below its parent, so a reply to such a comment is counted
+	 * but never shown. Code that shows one of the types as a comment takes it off that list on
+	 * `pre_get_comments`, so the same list is asked here. The hook runs without the query, which
+	 * also leaves out the post types that hide their comments in the admin.
+	 *
+	 * @since 9.5.0
+	 *
+	 * @param int|\WP_Comment $comment The comment or its ID.
+	 *
+	 * @return bool True if the replies to the comment are not shown.
+	 */
+	public static function hides_replies( $comment ) {
+		// Without one, get_comment() would return the comment in scope.
+		$comment = $comment ? \get_comment( $comment ) : null;
+
+		if ( ! $comment || ! \get_option( 'thread_comments' ) || ! self::is_registered_comment_type( $comment->comment_type ) ) {
+			return false;
+		}
+
+		$query = new \WP_Comment_Query();
+		$query->parse_query( array( 'type__not_in' => self::get_comment_type_slugs() ) );
+		\do_action_ref_array( 'pre_get_comments', array( &$query ) );
+
+		return \in_array( $comment->comment_type, (array) $query->query_vars['type__not_in'], true );
 	}
 
 	/**
@@ -840,6 +944,22 @@ class Comment {
 
 		// Filter post types for admin requests.
 		if ( \is_admin() ) {
+			/*
+			 * A query for named posts is only restricted when one of them has a hidden post type.
+			 * Other posts keep their comments, also objects that are not posts at all, like
+			 * WooCommerce orders stored in their own tables, whose notes are comments.
+			 */
+			$named = \array_filter(
+				\array_merge(
+					array( \absint( $query->query_vars['post_id'] ?? 0 ) ),
+					\wp_parse_id_list( $query->query_vars['post__in'] ?? array() )
+				)
+			);
+
+			if ( $named && ! \array_intersect( \array_map( 'get_post_type', $named ), self::hide_for() ) ) {
+				return;
+			}
+
 			$query->query_vars['post_type'] = self::get_allowed_comment_post_types();
 			return;
 		}
@@ -955,20 +1075,102 @@ class Comment {
 	}
 
 	/**
-	 * Filter the comment status before it is set.
+	 * Whether comment data that is about to be saved comes from the inbox.
+	 *
+	 * The data form of was_received(), for filters that run before the comment exists.
+	 *
+	 * @param array $comment_data The comment data.
+	 *
+	 * @return bool True if the inbox is saving the comment.
+	 */
+	private static function is_from_inbox( $comment_data ) {
+		return 'activitypub' === ( $comment_data['comment_meta']['protocol'] ?? '' );
+	}
+
+	/**
+	 * Restrict the history used for core's previous-author approval.
+	 *
+	 * @since 9.4.1
 	 *
 	 * @param int|string|\WP_Error $approved     The approved comment status.
 	 * @param array                $comment_data The comment data.
 	 *
 	 * @return int|string|\WP_Error The approval status. 1, 0, 'spam', 'trash', or WP_Error.
 	 */
-	public static function pre_comment_approved( $approved, $comment_data ) {
+	public static function check_previous_comment_approval( $approved, $comment_data ) {
 		/*
-		 * Only return early for already-approved comments, trash, or errors.
-		 * Don't short-circuit on 'spam' - we may want to override Akismet.
-		 * Respect 'trash' since it comes from the WordPress disallowed list.
+		 * Core approves an author with a previously approved comment of the same name and email. The email of a
+		 * Fediverse comment is its public handle, not a secret, so core's approval only holds under two more rules.
+		 * Both can only hold a comment, never approve one. Core decides everything else. The rules query directly,
+		 * not with get_comments(): `pre_get_comments` filters (this plugin's included) change comment queries by context.
 		 */
-		if ( 1 === $approved || '1' === $approved || 'trash' === $approved || \is_wp_error( $approved ) ) {
+		if (
+			( 1 !== $approved && '1' !== $approved ) ||
+			! empty( $comment_data['user_id'] ) ||
+			empty( $comment_data['comment_author_email'] ) ||
+			'1' !== \get_option( 'comment_previously_approved' )
+		) {
+			return $approved;
+		}
+
+		global $wpdb;
+
+		// Not from the Fediverse (comment form, reviews, Webmentions, any plugin): an email that is a Fediverse handle proves nothing.
+		if ( ! self::is_from_inbox( $comment_data ) ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			return $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM $wpdb->comments c INNER JOIN $wpdb->commentmeta m ON m.comment_id = c.comment_ID AND m.meta_key = 'protocol' AND m.meta_value = 'activitypub' WHERE c.comment_author_email = %s AND c.comment_approved = '1' LIMIT 1", \wp_unslash( $comment_data['comment_author_email'] ) ) ) ? 0 : $approved;
+		}
+
+		// Likes, reposts and quotes are left to core. A reply has the type `comment`, or `''` where core does not set that default (WordPress.com).
+		if ( ! \in_array( $comment_data['comment_type'], array( 'comment', '' ), true ) ) {
+			return $approved;
+		}
+
+		/*
+		 * A Fediverse reply: a handle can move to another account, so only an approved reply of the same actor counts.
+		 *
+		 * @todo The remote actor post ID stands in for the actor. Compare the actor URI once remote actor posts are removed.
+		 */
+		$actor_id = (string) ( $comment_data['comment_meta']['_activitypub_remote_actor_id'] ?? '' );
+		if ( ! $actor_id ) {
+			return 0;
+		}
+
+		// Core's match, name and email (indexed), plus the actor.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM $wpdb->comments c INNER JOIN $wpdb->commentmeta m ON m.comment_id = c.comment_ID AND m.meta_key = '_activitypub_remote_actor_id' AND m.meta_value = %s WHERE c.comment_author = %s AND c.comment_author_email = %s AND c.comment_approved = '1' AND c.comment_type IN ( 'comment', '' ) LIMIT 1", $actor_id, \wp_unslash( $comment_data['comment_author'] ), \wp_unslash( $comment_data['comment_author_email'] ) ) ) ? $approved : 0;
+	}
+
+	/**
+	 * Filter the comment status before it is set.
+	 *
+	 * @param int|string|\WP_Error $approved     The approved comment status.
+	 * @param array                $comment_data The comment data.
+	 *
+	 * @return int|string|\WP_Error The approval status.
+	 */
+	public static function pre_comment_approved( $approved, $comment_data ) {
+		// Respect 'trash' since it comes from the WordPress disallowed list.
+		if ( 'trash' === $approved || \is_wp_error( $approved ) ) {
+			return $approved;
+		}
+
+		/*
+		 * Only the inbox writes the plugin's blocks into comments, so a comment from anywhere else
+		 * that contains one goes to spam, before an approval below can let it through. Other blocks
+		 * are fine: comment editors such as Verbum save core blocks.
+		 *
+		 * Checked with the namespace rather than has_blocks(), which needs exactly `<!-- wp:`.
+		 */
+		if ( ! self::is_from_inbox( $comment_data ) && \str_contains( (string) ( $comment_data['comment_content'] ?? '' ), 'wp:activitypub/' ) ) {
+			return 'spam';
+		}
+
+		/*
+		 * Only return early for already-approved comments.
+		 * Don't short-circuit on 'spam' - we may want to override Akismet.
+		 */
+		if ( 1 === $approved || '1' === $approved ) {
 			return $approved;
 		}
 
@@ -981,40 +1183,42 @@ class Comment {
 		}
 
 		/*
-		 * Always auto-approve comments on remote posts (ap_post) since
-		 * they are not visible in the WP admin comment moderation screen.
+		 * Auto-approve replies to remote posts (ap_post), which no moderation screen shows: the ones
+		 * the inbox receives and the ones local users send. Comments are closed on these posts for
+		 * every other route, see comments_open().
 		 */
 		$post_id = $comment_data['comment_post_ID'];
 		$post    = \get_post( $post_id );
 
-		if ( $post && \in_array( $post->post_type, self::hide_for(), true ) ) {
-			return 1;
-		}
-
-		if ( '1' !== \get_option( 'comment_previously_approved' ) ) {
-			return $approved;
-		}
-
 		if (
-			empty( $comment_data['comment_meta']['protocol'] ) ||
-			'activitypub' !== $comment_data['comment_meta']['protocol']
+			$post && \in_array( $post->post_type, self::hide_for(), true ) &&
+			( self::is_from_inbox( $comment_data ) || ! empty( $comment_data['user_id'] ) )
 		) {
-			return $approved;
-		}
-
-		global $wpdb;
-
-		$author     = $comment_data['comment_author'];
-		$author_url = $comment_data['comment_author_url'];
-		// Only previously approved normal comments count, not approved likes or reposts.
-		// phpcs:ignore
-		$ok_to_comment = $wpdb->get_var( $wpdb->prepare( "SELECT comment_approved FROM $wpdb->comments WHERE comment_author = %s AND comment_author_url = %s AND comment_approved = '1' AND comment_type = 'comment' LIMIT 1", $author, $author_url ) );
-
-		if ( 1 === (int) $ok_to_comment ) {
 			return 1;
 		}
 
 		return $approved;
+	}
+
+	/**
+	 * Close comments on remote posts for the comment form, the REST API and XML-RPC.
+	 *
+	 * Replies to remote posts only come from the inbox and from local users through the outbox,
+	 * which do not ask whether comments are open.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @param bool $open    Whether comments are open.
+	 * @param int  $post_id The post ID.
+	 *
+	 * @return bool Whether comments are open.
+	 */
+	public static function comments_open( $open, $post_id ) {
+		if ( \in_array( \get_post_type( $post_id ), self::hide_for(), true ) ) {
+			return false;
+		}
+
+		return $open;
 	}
 
 	/**
@@ -1091,10 +1295,11 @@ class Comment {
 	}
 
 	/**
-	 * Get post types to hide comments for in admin.
+	 * Get post types to hide comments for.
 	 *
 	 * These are non-public post types whose comments should not appear
-	 * in the main comments list in the WordPress admin.
+	 * in the main comments list in the WordPress admin, and that only
+	 * take replies from the Fediverse and from local users.
 	 *
 	 * @return string[] Array of post type names to hide comments for.
 	 */
@@ -1103,6 +1308,9 @@ class Comment {
 
 		/**
 		 * Filters the list of post types to hide comments for.
+		 *
+		 * Comments on these post types are also closed, except for replies the inbox receives
+		 * and replies local users send, which are approved without moderation.
 		 *
 		 * @param string[] $post_types Array of post type names to hide comments for.
 		 */
@@ -1168,14 +1376,12 @@ class Comment {
 			return $author;
 		}
 
-		if ( ! \get_comment_meta( $comment_id, '_activitypub_remote_actor_id', true ) ) {
+		$remote_actor_id = \get_comment_meta( $comment_id, '_activitypub_remote_actor_id', true );
+		if ( ! $remote_actor_id ) {
 			return $author;
 		}
 
-		// Decode entities so we can selectively restore emoji <img> tags.
-		$decoded = \html_entity_decode( $author, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-
-		// Use strict KSES validation to only allow valid emoji img tags.
-		return \wp_kses( $decoded, Emoji::get_kses_allowed_html() );
+		// Only the emoji of this actor, in the form render_emoji() writes them. The rest of the name stays escaped.
+		return Emoji::restore_img_tags( $author, \get_post_meta( $remote_actor_id, '_activitypub_emoji', true ) );
 	}
 }

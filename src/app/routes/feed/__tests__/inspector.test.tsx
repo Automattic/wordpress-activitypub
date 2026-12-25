@@ -126,13 +126,22 @@ const mockUseEntityRecord = jest.fn();
 const mockUseEntityRecords = jest.fn();
 
 jest.mock( '@wordpress/core-data', () => ( {
-	useEntityRecord: ( ...args: any[] ) => mockUseEntityRecord( ...args ),
+	store: 'core',
 	useEntityRecords: ( ...args: any[] ) => mockUseEntityRecords( ...args ),
 } ) );
 
-// Mock @wordpress/data
+// Mock @wordpress/data: the inspector reads the post with `useSelect()`, and the callback runs so its arguments can be checked.
+const mockGetEntityRecord = jest.fn();
+
 jest.mock( '@wordpress/data', () => ( {
-	useSelect: () => null,
+	useSelect: ( mapSelect: any ) =>
+		mapSelect( () => ( {
+			getEntityRecord: ( ...args: any[] ) => {
+				mockGetEntityRecord( ...args );
+				return mockUseEntityRecord().record;
+			},
+			isResolving: () => mockUseEntityRecord().isResolving,
+		} ) ),
 } ) );
 
 // Mock the store to avoid loading @wordpress/preferences
@@ -165,6 +174,29 @@ describe( 'FeedInspector', () => {
 			</SettingsProvider>
 		);
 	};
+
+	/*
+	 * Nobody may edit a cached post, and core answers the edit context, which core-data asks in
+	 * by default, only with what the user may edit. Without the view context nothing loads.
+	 */
+	it( 'should read the post, its comments and its tags in the view context', () => {
+		mockUseEntityRecord.mockReturnValue( { record: null, isResolving: true } );
+		mockUseEntityRecords.mockReturnValue( { records: [], isResolving: false } );
+
+		renderInspector( 1 );
+
+		expect( mockGetEntityRecord ).toHaveBeenCalledWith( 'postType', 'ap_post', 1, { context: 'view' } );
+		expect( mockUseEntityRecords ).toHaveBeenCalledWith(
+			'root',
+			'comment',
+			expect.objectContaining( { context: 'view', post: 1 } )
+		);
+		expect( mockUseEntityRecords ).toHaveBeenCalledWith(
+			'taxonomy',
+			'ap_tag',
+			expect.objectContaining( { context: 'view' } )
+		);
+	} );
 
 	describe( 'Loading States', () => {
 		it( 'should show spinner while loading post', () => {

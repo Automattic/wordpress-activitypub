@@ -68,7 +68,7 @@ class Stats_Command extends \WP_CLI_Command {
 		$current_year  = (int) \gmdate( 'Y' );
 		$current_month = (int) \gmdate( 'n' );
 
-		if ( $year < 2000 || $year > $current_year + 1 ) {
+		if ( $year < Statistics::FIRST_YEAR || $year > $current_year + 1 ) {
 			\WP_CLI::error( "Invalid year: {$year}." );
 		}
 

@@ -16,6 +16,20 @@ use Activitypub\Collection\Actors;
  */
 class Http {
 	/**
+	 * The response size limit for documents that are small by nature.
+	 *
+	 * Pass it as `limit_response_size` to `Http::get()` whenever the response is cached and the
+	 * document only takes a few kilobytes, for example a WebFinger document or the root of a
+	 * collection that is only read for its `totalItems`. With the default of 1 MiB the remote
+	 * server decides how large the cached entry gets.
+	 *
+	 * @since 9.5.0
+	 *
+	 * @var int
+	 */
+	const SMALL_RESPONSE_SIZE = 65536;
+
+	/**
 	 * Send a POST Request with the needed HTTP Headers
 	 *
 	 * @param string   $url     The URL endpoint.
@@ -181,8 +195,10 @@ class Http {
 		$args            = \wp_parse_args( $args, $defaults );
 		$args['headers'] = \wp_parse_args( $args['headers'], $defaults['headers'] );
 
+		\add_action( 'requests-requests.before_redirect', array( self::class, 'refuse_redirect_to_own_host' ), 10, 5 );
 		$response = \wp_safe_remote_get( $url, $args );
-		$code     = \wp_remote_retrieve_response_code( $response );
+		\remove_action( 'requests-requests.before_redirect', array( self::class, 'refuse_redirect_to_own_host' ), 10 );
+		$code = \wp_remote_retrieve_response_code( $response );
 
 		if ( \is_wp_error( $response ) || $code >= 400 ) {
 			// Capture the served-from URL before $response is replaced by the error below.
@@ -254,6 +270,32 @@ class Http {
 	}
 
 	/**
+	 * Refuse a redirect that leads a request for another host to this site.
+	 *
+	 * Hooked on `requests-requests.before_redirect` while a request of the plugin runs. A request
+	 * for another host is meant for that host: what the site has itself is read from the
+	 * database. A redirect within the site is followed. The exception becomes the request's
+	 * error, the way core refuses an unsafe redirect.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @param string                   $location The URL the redirect leads to.
+	 * @param array                    $headers  The request headers.
+	 * @param array|null               $data     The request data.
+	 * @param array                    $options  The request options.
+	 * @param \WpOrg\Requests\Response $response The response that redirects.
+	 *
+	 * @throws \WpOrg\Requests\Exception When the redirect leads to this site.
+	 *
+	 * @return void
+	 */
+	public static function refuse_redirect_to_own_host( $location, $headers, $data, $options, $response ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- The redirect response is the fifth Requests argument.
+		if ( ! is_local_url( $response->url ) && is_local_url( $location ) ) {
+			throw new \WpOrg\Requests\Exception( \esc_html__( 'A redirect to this site is not followed.', 'activitypub' ), 'activitypub_redirect_to_own_host' );
+		}
+	}
+
+	/**
 	 * Check for URL for Tombstone.
 	 *
 	 * @param string $url The URL to check.
@@ -280,7 +322,7 @@ class Http {
 	/**
 	 * Get a remote object.
 	 *
-	 * @deprecated unreleased Use {@see Proxy::get()}, which owns the cache and the checks that
+	 * @deprecated 9.4.0 Use {@see Proxy::get()}, which owns the cache and the checks that
 	 *                        an object is served under its own id.
 	 *
 	 * @param array|string $url_or_object The Object or the Object URL.
@@ -289,7 +331,7 @@ class Http {
 	 * @return array|\WP_Error The Object data as array or WP_Error on failure.
 	 */
 	public static function get_remote_object( $url_or_object, $cached = true ) {
-		\_deprecated_function( __METHOD__, 'unreleased', 'Activitypub\Proxy::get' );
+		\_deprecated_function( __METHOD__, '9.4.0', 'Activitypub\Proxy::get' );
 
 		$args = array( 'cached' => (bool) $cached );
 
@@ -305,7 +347,7 @@ class Http {
 	 *
 	 * Short for errors worth retrying and for connection failures, longer for the rest.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param int $code The HTTP status code, 0 for a connection failure.
 	 *

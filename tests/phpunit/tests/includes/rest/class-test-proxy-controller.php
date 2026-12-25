@@ -626,6 +626,44 @@ class Test_Proxy_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A remote document cannot set the links of the response.
+	 *
+	 * Core dispatches the links of a response on `_embed`, so they must come from the plugin.
+	 *
+	 * @covers ::create_item
+	 */
+	public function test_remote_links_are_not_passed_on() {
+		$this->stub_remote_requests();
+		$this->mock_oauth_auth();
+		$id                     = 'https://example.com/notes/links';
+		$this->responses[ $id ] = array(
+			'id'        => $id,
+			'type'      => 'Note',
+			'content'   => 'Content.',
+			'_links'    => array(
+				'author' => array(
+					array(
+						'href'       => \rest_url( 'wp/v2/users' ),
+						'embeddable' => true,
+					),
+				),
+			),
+			'_embedded' => array( 'author' => array() ),
+		);
+		$request                = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/proxy' );
+		$request->set_body_params( array( 'id' => $id ) );
+
+		$response = $this->server->dispatch( $request );
+		$this->unstub_remote_requests();
+		$this->unmock_oauth_auth();
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'Content.', $response->get_data()['content'] );
+		$this->assertArrayNotHasKey( '_links', $response->get_data() );
+		$this->assertArrayNotHasKey( '_embedded', $response->get_data() );
+	}
+
+	/**
 	 * Test that the remote status reaches the client.
 	 *
 	 * A missing object and an unreachable host used to be indistinguishable, so a client could
@@ -690,6 +728,9 @@ class Test_Proxy_Controller extends \WP_UnitTestCase {
 	 * remote object. Requiring `write` would mean a read-only client could not use it, and would
 	 * make a client that only wants to read ask for permission to post.
 	 *
+	 * A bearer token logs its user in, so the token's user is the current user here too: the
+	 * user's own capability must not stand in for the scope the token lacks.
+	 *
 	 * @covers ::register_routes
 	 */
 	public function test_proxy_requires_the_read_scope() {
@@ -705,6 +746,8 @@ class Test_Proxy_Controller extends \WP_UnitTestCase {
 		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/proxy' );
 		$request->set_body_params( array( 'id' => 'https://example.com/gone-forever' ) );
 
+		\wp_set_current_user( self::$user_id );
+
 		// A read-scoped token reaches the handler, which forwards the remote 404.
 		$this->set_oauth_current_token( $this->mock_oauth_token( array( Scope::READ ), self::$user_id ) );
 		$this->assertEquals( 404, $this->server->dispatch( $request )->get_status(), 'A read token may use the proxy.' );
@@ -713,6 +756,11 @@ class Test_Proxy_Controller extends \WP_UnitTestCase {
 		$this->set_oauth_current_token( $this->mock_oauth_token( array( Scope::WRITE ), self::$user_id ) );
 		$this->assertEquals( 403, $this->server->dispatch( $request )->get_status(), 'Write is not the authority to read a remote object.' );
 
+		// Nor does a token that may only receive live updates.
+		$this->set_oauth_current_token( $this->mock_oauth_token( array( Scope::PUSH ), self::$user_id ) );
+		$this->assertEquals( 403, $this->server->dispatch( $request )->get_status(), 'Push is not the authority to read a remote object.' );
+
+		\wp_set_current_user( 0 );
 		\remove_filter( 'pre_http_request', $respond );
 	}
 

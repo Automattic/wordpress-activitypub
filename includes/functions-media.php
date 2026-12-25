@@ -43,6 +43,34 @@ function is_remote_url( $url ) {
 }
 
 /**
+ * Whether an image is too large to decode.
+ *
+ * An image editor decodes the whole bitmap before it can resize it, so a small file that
+ * declares huge dimensions (a flat-color PNG of 30000×30000) takes gigabytes of memory.
+ * Only the header is read here. The limit is `ACTIVITYPUB_MAX_IMAGE_PIXELS`, and for a GIF,
+ * which may be animated, the lower `ACTIVITYPUB_MAX_GIF_PIXELS`.
+ * An image whose dimensions cannot be read counts as too large.
+ *
+ * @since 9.5.0
+ *
+ * @param string $file_path The path to the image file.
+ *
+ * @return bool True when the image must not be decoded.
+ */
+function image_exceeds_pixel_limit( $file_path ) {
+	// A file that is not there has no size to read, and reading it would only raise a warning.
+	$size = \is_file( $file_path ) ? \wp_getimagesize( $file_path ) : false;
+
+	if ( empty( $size[0] ) || empty( $size[1] ) ) {
+		return true;
+	}
+
+	$limit = 'image/gif' === $size['mime'] ? ACTIVITYPUB_MAX_GIF_PIXELS : ACTIVITYPUB_MAX_IMAGE_PIXELS;
+
+	return $size[0] * $size[1] > $limit;
+}
+
+/**
  * Generate an image block wrapper for a remote image.
  *
  * @param string $url      The remote image URL.
@@ -51,9 +79,17 @@ function is_remote_url( $url ) {
  * @return string The wrapped image block.
  */
 function generate_image_block( $url, $img_html ) {
-	return \sprintf(
-		'<!-- wp:activitypub/image %s -->%s<!-- /wp:activitypub/image -->',
-		\wp_json_encode( array( 'url' => $url ) ),
+	$processor = new \WP_HTML_Tag_Processor( $img_html );
+	$processor->next_tag( array( 'tag_name' => 'IMG' ) );
+
+	return \get_comment_delimited_block_content(
+		'activitypub/image',
+		array(
+			// Core runs block attribute strings through KSES when saving comments.
+			'url'        => \htmlspecialchars( $url, ENT_QUOTES, 'UTF-8', true ),
+			'urlEncoded' => true,
+			'alt'        => \htmlspecialchars( $processor->get_attribute( 'alt' ) ?? '', ENT_QUOTES, 'UTF-8', true ),
+		),
 		$img_html
 	);
 }
@@ -66,10 +102,11 @@ function generate_image_block( $url, $img_html ) {
  * @return string The audio block markup.
  */
 function generate_audio_block( $url ) {
-	return \sprintf(
-		'<!-- wp:activitypub/audio %s --><figure class="wp-block-audio"><audio controls src="%s"></audio></figure><!-- /wp:activitypub/audio -->',
-		\wp_json_encode( array( 'url' => $url ) ),
-		\esc_url( $url )
+	// Core escapes the attributes, so a URL cannot end the block comment and start another block.
+	return \get_comment_delimited_block_content(
+		'activitypub/audio',
+		array( 'url' => $url ),
+		\sprintf( '<figure class="wp-block-audio"><audio controls src="%s"></audio></figure>', \esc_url( $url ) )
 	);
 }
 
@@ -81,10 +118,11 @@ function generate_audio_block( $url ) {
  * @return string The video block markup.
  */
 function generate_video_block( $url ) {
-	return \sprintf(
-		'<!-- wp:activitypub/video %s --><figure class="wp-block-video"><video controls src="%s"></video></figure><!-- /wp:activitypub/video -->',
-		\wp_json_encode( array( 'url' => $url ) ),
-		\esc_url( $url )
+	// Core escapes the attributes, so a URL cannot end the block comment and start another block.
+	return \get_comment_delimited_block_content(
+		'activitypub/video',
+		array( 'url' => $url ),
+		\sprintf( '<figure class="wp-block-video"><video controls src="%s"></video></figure>', \esc_url( $url ) )
 	);
 }
 
@@ -134,9 +172,12 @@ function process_remote_images( $content, $attachments = array() ) {
 				// Reconstruct img tag without the marker attribute.
 				$img_html = '<img ' . \trim( $matches[1] . $matches[2] ) . '>';
 
-				// Extract src URL from the img tag.
-				if ( \preg_match( '/src=["\']([^"\']+)["\']/', $img_html, $src_match ) ) {
-					return generate_image_block( $src_match[1], $img_html );
+				$processor = new \WP_HTML_Tag_Processor( $img_html );
+				if ( $processor->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
+					$src = $processor->get_attribute( 'src' );
+					if ( \is_string( $src ) && $src ) {
+						return generate_image_block( $src, $img_html );
+					}
 				}
 
 				return $matches[0];
@@ -162,10 +203,10 @@ function process_remote_images( $content, $attachments = array() ) {
 				continue;
 			}
 
-			$alt     = ! empty( $attachment['alt'] ) ? \esc_attr( $attachment['alt'] ) : '';
+			$alt     = ! empty( $attachment['alt'] ) ? \esc_attr( \htmlspecialchars( $attachment['alt'], ENT_QUOTES, 'UTF-8', true ) ) : '';
 			$img_tag = $alt
-				? \sprintf( '<img src="%s" alt="%s" />', \esc_url( $url ), $alt )
-				: \sprintf( '<img src="%s" />', \esc_url( $url ) );
+				? \sprintf( '<img src="%s" alt="%s" />', \esc_url( \htmlspecialchars( $url, ENT_QUOTES, 'UTF-8', true ) ), $alt )
+				: \sprintf( '<img src="%s" />', \esc_url( \htmlspecialchars( $url, ENT_QUOTES, 'UTF-8', true ) ) );
 
 			$content          .= "\n\n" . generate_image_block( $url, $img_tag );
 			$seen_urls[ $url ] = true;

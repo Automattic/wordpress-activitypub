@@ -119,6 +119,26 @@ class Test_Attachments extends \WP_UnitTestCase {
 	 * @return mixed The mocked response or original response.
 	 */
 	public function mock_download_url( $response, $parsed_args, $url ) {
+		// A file that claims to be a WebP but the image editor cannot read.
+		if ( 'https://example.com/unreadable.webp' === $url && isset( $parsed_args['filename'] ) ) {
+			\file_put_contents( $parsed_args['filename'], "RIFF\x16\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+			return array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array( 'content-type' => 'image/webp' ),
+			);
+		}
+
+		// Only the header of a GIF that declares 30000×30000 pixels.
+		if ( 'https://example.com/bomb.gif' === $url && isset( $parsed_args['filename'] ) ) {
+			\file_put_contents( $parsed_args['filename'], 'GIF89a' . \pack( 'vv', 30000, 30000 ) . "\x00\x00\x00;" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+			return array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array( 'content-type' => 'image/gif' ),
+			);
+		}
+
 		// Accept any URL that matches the example.com domain pattern (except missing.jpg).
 		if ( preg_match( '#^https://example\.com/(?!missing\.jpg).+#', $url ) && isset( $parsed_args['filename'] ) ) {
 			copy( AP_TESTS_DIR . '/data/assets/test.jpg', $parsed_args['filename'] );
@@ -253,6 +273,81 @@ class Test_Attachments extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test normalize_attachment with a url and media type that are not text.
+	 *
+	 * @covers ::normalize_attachment
+	 */
+	public function test_normalize_attachment_values_of_wrong_type() {
+		$reflection = new \ReflectionClass( Attachments::class );
+		$method     = $reflection->getMethod( 'normalize_attachment' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		$result = $method->invoke(
+			null,
+			array(
+				'url'       => array( 'https://example.com/image.jpg' ),
+				'mediaType' => array( 'image/jpeg' ),
+			)
+		);
+
+		$this->assertSame( '', $result['url'] );
+		$this->assertSame( '', $result['mediaType'] );
+	}
+
+	/**
+	 * A download the image editor cannot read is not imported, so nothing is sideloaded.
+	 *
+	 * @covers ::import
+	 * @covers ::save_attachment
+	 * @covers ::optimize_image
+	 */
+	public function test_import_skips_an_image_the_editor_cannot_read() {
+		$before = \wp_count_posts( 'attachment' )->inherit;
+
+		$result = Attachments::import(
+			array(
+				array(
+					'url'       => 'https://example.com/unreadable.webp',
+					'mediaType' => 'image/webp',
+					'type'      => 'Image',
+				),
+			),
+			self::$post_id,
+			self::$author_id
+		);
+
+		$this->assertSame( array(), $result );
+		$this->assertEquals( $before, \wp_count_posts( 'attachment' )->inherit );
+	}
+
+	/**
+	 * A GIF that declares more pixels than the limit is not imported, although GIFs are not converted.
+	 *
+	 * @covers ::import
+	 * @covers ::optimize_image
+	 */
+	public function test_import_skips_a_gif_above_the_pixel_limit() {
+		$before = \wp_count_posts( 'attachment' )->inherit;
+
+		$result = Attachments::import(
+			array(
+				array(
+					'url'       => 'https://example.com/bomb.gif',
+					'mediaType' => 'image/gif',
+					'type'      => 'Image',
+				),
+			),
+			self::$post_id,
+			self::$author_id
+		);
+
+		$this->assertSame( array(), $result );
+		$this->assertEquals( $before, \wp_count_posts( 'attachment' )->inherit );
+	}
+
+	/**
 	 * Test processing local file attachment (like Mastodon import).
 	 *
 	 * @covers ::import
@@ -292,6 +387,36 @@ class Test_Attachments extends \WP_UnitTestCase {
 		$post = get_post( self::$post_id );
 		$this->assertStringContainsString( 'Original content', $post->post_content );
 		$this->assertStringContainsString( 'wp-image-' . $result[0], $post->post_content );
+	}
+
+	/**
+	 * Test that a local file is only imported from inside an allowed directory.
+	 *
+	 * A directory whose name only starts like the allowed one is outside of it.
+	 *
+	 * @covers ::import
+	 */
+	public function test_process_local_file_only_inside_allowed_directory() {
+		$base = \trailingslashit( \get_temp_dir() ) . 'activitypub-test-' . \uniqid();
+		\wp_mkdir_p( $base . '/archive' );
+		\wp_mkdir_p( $base . '/archive-other' );
+		\copy( AP_TESTS_DIR . '/data/assets/test.jpg', $base . '/archive/inside.jpg' );
+		\copy( AP_TESTS_DIR . '/data/assets/test.jpg', $base . '/archive-other/outside.jpg' );
+
+		$only_archive = static function () use ( $base ) {
+			return array( \realpath( $base . '/archive' ) );
+		};
+		\add_filter( 'activitypub_allowed_import_directories', $only_archive, 20 );
+
+		$outside = Attachments::import( array( array( 'url' => $base . '/archive-other/outside.jpg' ) ), self::$post_id, self::$author_id );
+		$inside  = Attachments::import( array( array( 'url' => $base . '/archive/inside.jpg' ) ), self::$post_id, self::$author_id );
+
+		\remove_filter( 'activitypub_allowed_import_directories', $only_archive, 20 );
+		\WP_Filesystem();
+		$GLOBALS['wp_filesystem']->delete( $base, true );
+
+		$this->assertSame( array(), $outside, 'A file outside the allowed directory is not imported.' );
+		$this->assertCount( 1, $inside, 'A file inside the allowed directory is imported.' );
 	}
 
 	/**
@@ -566,7 +691,7 @@ class Test_Attachments extends \WP_UnitTestCase {
 		// Verify images were replaced with local URLs.
 		$this->assertStringNotContainsString( 'https://example.com/image1.jpg', $post->post_content );
 		$this->assertStringNotContainsString( 'https://example.com/image2.png', $post->post_content );
-		$this->assertStringContainsString( 'wp-content/uploads', $post->post_content );
+		$this->assertStringContainsString( \wp_upload_dir()['baseurl'], $post->post_content );
 
 		// Verify attachments were created.
 		$attachments = \get_attached_media( '', $post_id );
@@ -614,7 +739,7 @@ class Test_Attachments extends \WP_UnitTestCase {
 		// Verify inline images were replaced.
 		$this->assertStringNotContainsString( 'https://example.com/shared.jpg', $post->post_content );
 		$this->assertStringNotContainsString( 'https://example.com/inline-only.jpg', $post->post_content );
-		$this->assertStringContainsString( 'wp-content/uploads', $post->post_content );
+		$this->assertStringContainsString( \wp_upload_dir()['baseurl'], $post->post_content );
 
 		// Verify correct number of attachments (no duplicates).
 		$attachments = \get_attached_media( '', $post_id );
@@ -945,11 +1070,11 @@ class Test_Attachments extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Test optimize_image returns original for non-existent file.
+	 * Test optimize_image rejects a file that claims to be an image but the editor cannot read.
 	 *
 	 * @covers ::optimize_image
 	 */
-	public function test_optimize_image_handles_nonexistent_file() {
+	public function test_optimize_image_rejects_unreadable_image() {
 		$method = new \ReflectionMethod( Attachments::class, 'optimize_image' );
 		if ( \PHP_VERSION_ID < 80100 ) {
 			$method->setAccessible( true );
@@ -958,8 +1083,8 @@ class Test_Attachments extends \WP_UnitTestCase {
 		$fake_path = '/tmp/nonexistent-image-12345.jpg';
 		$result    = $method->invoke( null, $fake_path, 1200 );
 
-		// Should return original path when file doesn't exist or can't be processed.
-		$this->assertEquals( $fake_path, $result );
+		// A claimed image the editor cannot read is rejected, so it is never sideloaded.
+		$this->assertFalse( $result );
 	}
 
 	/**

@@ -9,6 +9,7 @@ namespace Activitypub\Tests;
 
 use function Activitypub\get_post_id;
 use function Activitypub\get_post_url;
+use function Activitypub\get_target_post_id;
 
 /**
  * Test class for Post Functions.
@@ -711,6 +712,30 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A membership plugin can replace the excerpt using a block anywhere in the saved post.
+	 *
+	 * @covers \Activitypub\generate_post_summary
+	 */
+	public function test_generate_post_summary_respects_excerpt_visibility_filter() {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content' => '<!-- wp:paragraph --><p>Intro.</p><!-- /wp:paragraph -->'
+					. '<!-- wp:more --><!--more--><!-- /wp:more -->'
+					. '<!-- wp:example/premium /-->',
+				'post_excerpt' => '',
+			)
+		);
+		$hide    = static function ( $excerpt, $post ) {
+			return \has_block( 'example/premium', $post ) ? 'Subscribers only.' : $excerpt;
+		};
+		\add_filter( 'get_the_excerpt', $hide, 20, 2 );
+		$summary = \Activitypub\generate_post_summary( $post_id );
+		\remove_filter( 'get_the_excerpt', $hide, 20 );
+
+		$this->assertSame( 'Subscribers only.', $summary );
+	}
+
+	/**
 	 * The summary stops at the more tag also on the post's own permalink, where core ignores the tag.
 	 *
 	 * @covers \Activitypub\generate_post_summary
@@ -731,6 +756,80 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Excerpt callbacks reading content from the loop see the same cutoff on the permalink.
+	 *
+	 * @covers \Activitypub\generate_post_summary
+	 */
+	public function test_generate_post_summary_loop_content_respects_more() {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content' => 'Intro<!--more-->After More',
+				'post_excerpt' => '',
+			)
+		);
+		$this->go_to( \get_permalink( $post_id ) );
+
+		$from_loop = static function () {
+			return \get_the_content();
+		};
+		\add_filter( 'get_the_excerpt', $from_loop, 20 );
+		$summary = \Activitypub\generate_post_summary( $post_id );
+		\remove_filter( 'get_the_excerpt', $from_loop, 20 );
+
+		$this->assertSame( 'Intro', $summary );
+	}
+
+	/**
+	 * The summary stops at the first More, off the permalink, on it and on its second page.
+	 *
+	 * @dataProvider more_block_data
+	 * @covers \Activitypub\generate_post_summary
+	 *
+	 * @param string $content  Post markup.
+	 * @param string $expected The summary.
+	 */
+	public function test_generate_post_summary_more_block( $content, $expected ) {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content' => $content,
+				'post_excerpt' => '',
+			)
+		);
+
+		$this->assertSame( $expected, \Activitypub\generate_post_summary( $post_id ) );
+		$this->go_to( \get_permalink( $post_id ) );
+		$this->assertSame( $expected, \Activitypub\generate_post_summary( $post_id ) );
+		$this->go_to( \add_query_arg( 'page', 2, \get_permalink( $post_id ) ) );
+		$this->assertSame( $expected, \Activitypub\generate_post_summary( $post_id ) );
+	}
+
+	/**
+	 * More markers in saved block content.
+	 *
+	 * @return array[]
+	 */
+	public function more_block_data() {
+		$first   = '<!-- wp:paragraph --><p>First</p><!-- /wp:paragraph -->';
+		$rest    = '<!-- wp:paragraph --><p>Rest</p><!-- /wp:paragraph -->';
+		$more    = '<!-- wp:more {"customText":"Read on"} --><!--more Read on--><!-- /wp:more -->';
+		$columns = '<!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column">'
+			. $first . $more . $rest . '</div><!-- /wp:column --></div><!-- /wp:columns -->';
+
+		return array(
+			'top level'      => array( $first . $more . $rest, 'First' ),
+			'columns'        => array( $columns, 'First Rest' ),
+			'second marker'  => array( $columns . $more . $rest, 'First Rest Rest' ),
+			'details'        => array(
+				'<!-- wp:details --><details class="wp-block-details"><summary>Title</summary>' . $first . $more . $rest . '</details><!-- /wp:details -->',
+				'Title First',
+			),
+			'inside HTML'    => array( $first . '<!-- wp:html --><p>Code</p><!--more--><p>More</p><!-- /wp:html -->' . $rest, 'First Code' ),
+			'first in group' => array( '<!-- wp:group --><div class="wp-block-group">' . $more . $rest . '</div><!-- /wp:group -->', '' ),
+			'paginated'      => array( 'Page one<!--nextpage-->Intro<!--more-->Rest', 'Page one' ),
+		);
+	}
+
+	/**
 	 * Building the summary puts the global post back the way it was.
 	 *
 	 * @covers \Activitypub\generate_post_summary
@@ -745,6 +844,41 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 		\Activitypub\generate_post_summary( $current );
 
 		$this->assertSame( $current->ID, $GLOBALS['post']->ID );
+	}
+
+	/**
+	 * The summary keeps a mention as the full handle in plain text, for the object to link.
+	 *
+	 * @covers \Activitypub\generate_post_summary
+	 */
+	public function test_generate_post_summary_keeps_full_handle() {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_excerpt' => '',
+				'post_content' => '<!-- wp:paragraph --><p>Hello @username@example.org how are you</p><!-- /wp:paragraph -->',
+			)
+		);
+
+		$this->assertSame( 'Hello @username@example.org how are you', \Activitypub\generate_post_summary( $post_id ) );
+	}
+
+	/**
+	 * Building the summary puts the mention filter of excerpts back, and leaves it out if it was removed.
+	 *
+	 * @covers \Activitypub\generate_post_summary
+	 */
+	public function test_generate_post_summary_restores_mention_filter() {
+		$post_id  = self::factory()->post->create( array( 'post_excerpt' => '' ) );
+		$callback = array( \Activitypub\Mention::class, 'the_excerpt' );
+
+		\Activitypub\generate_post_summary( $post_id );
+		$this->assertSame( 99, \has_filter( 'get_the_excerpt', $callback ) );
+
+		\remove_filter( 'get_the_excerpt', $callback, 99 );
+		\Activitypub\generate_post_summary( $post_id );
+		$this->assertFalse( \has_filter( 'get_the_excerpt', $callback ) );
+
+		\add_filter( 'get_the_excerpt', $callback, 99 );
 	}
 
 	/**
@@ -1058,6 +1192,28 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test is_ap_actor with a remote actor, a regular post and invalid input.
+	 *
+	 * @covers \Activitypub\is_ap_actor
+	 */
+	public function test_is_ap_actor() {
+		$actor_id = self::factory()->post->create( array( 'post_type' => 'ap_actor' ) );
+		$post_id  = self::factory()->post->create();
+
+		$this->assertTrue( \Activitypub\is_ap_actor( $actor_id ), 'A remote actor by ID.' );
+		$this->assertTrue( \Activitypub\is_ap_actor( \get_post( $actor_id ) ), 'A remote actor as WP_Post.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( $post_id ), 'A regular post.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( 999999 ), 'A post ID that does not exist.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( null ), 'No post.' );
+
+		// An empty value does not fall back to the global post.
+		$GLOBALS['post'] = \get_post( $actor_id ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$this->assertFalse( \Activitypub\is_ap_actor( null ), 'No post, with a remote actor as the global post.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( 0 ), 'Zero, with a remote actor as the global post.' );
+		unset( $GLOBALS['post'] );
+	}
+
+	/**
 	 * Test is_ap_post function with different post types.
 	 *
 	 * @covers \Activitypub\is_ap_post
@@ -1085,5 +1241,47 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 			)
 		);
 		$this->assertFalse( \Activitypub\is_ap_post( $custom_id ), 'Should return false for custom post type' );
+	}
+
+	/**
+	 * A comment or actor URL does not resolve to the static front page.
+	 *
+	 * Core's url_to_postid() drops the query string, so `/?c=5` and `/?author=5` read as the home
+	 * URL, which it maps to the front page.
+	 *
+	 * @covers \Activitypub\get_target_post_id
+	 */
+	public function test_get_target_post_id_ignores_front_page() {
+		$front   = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		$post_id = self::factory()->post->create();
+		$comment = self::factory()->comment->create( array( 'comment_post_ID' => $post_id ) );
+		\update_option( 'show_on_front', 'page' );
+		\update_option( 'page_on_front', $front );
+
+		$comment_url = \add_query_arg( 'c', $comment, \home_url( '/' ) );
+
+		$this->assertSame( $post_id, get_target_post_id( $comment_url, $comment ), 'A comment URL leads to the comment\'s post.' );
+		$this->assertSame( 0, get_target_post_id( \add_query_arg( 'author', 1, \home_url( '/' ) ) ), 'An actor URL is not a post.' );
+		$this->assertSame( $post_id, get_target_post_id( \add_query_arg( 'p', $post_id, \home_url( '/' ) ) ), 'A post id URL still resolves.' );
+		$this->assertSame( $front, get_target_post_id( \add_query_arg( 'page_id', $front, \home_url( '/' ) ) ), 'The front page itself still resolves.' );
+		$this->assertSame(
+			$post_id,
+			get_target_post_id(
+				\add_query_arg(
+					array(
+						'p'    => $post_id,
+						'lang' => 'de',
+					),
+					\home_url( '/' )
+				)
+			),
+			'Other query arguments on a post URL are fine.'
+		);
+
+		$attachment = self::factory()->attachment->create( array( 'post_parent' => $post_id ) );
+		$this->assertSame( $attachment, get_target_post_id( \add_query_arg( 'attachment_id', $attachment, \home_url( '/' ) ) ), 'An attachment URL still resolves.' );
+
+		\delete_option( 'show_on_front' );
+		\delete_option( 'page_on_front' );
 	}
 }

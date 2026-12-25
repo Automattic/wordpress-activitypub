@@ -23,7 +23,8 @@ class Mention {
 	 */
 	public static function init() {
 		\add_filter( 'the_content', array( self::class, 'the_content' ), 99 );
-		\add_filter( 'comment_text', array( self::class, 'the_content' ) );
+		\add_filter( 'get_the_excerpt', array( self::class, 'the_excerpt' ), 99, 2 );
+		\add_filter( 'comment_text', array( self::class, 'comment_text' ), 10, 2 );
 		\add_filter( 'activitypub_extra_field_content', array( self::class, 'the_content' ) );
 		\add_filter( 'activitypub_extract_mentions', array( self::class, 'extract_mentions' ), 99, 2 );
 		\add_filter( 'activitypub_activity_object_array', array( self::class, 'filter_activity_object' ), 99 );
@@ -46,6 +47,15 @@ class Mention {
 			$object_array['content'] = self::the_content( $object_array['content'] );
 		}
 
+		// The maps hold the same text in other languages, so they get the same links.
+		if ( ! empty( $object_array['summaryMap'] ) && \is_array( $object_array['summaryMap'] ) ) {
+			$object_array['summaryMap'] = \array_map( array( self::class, 'the_content' ), $object_array['summaryMap'] );
+		}
+
+		if ( ! empty( $object_array['contentMap'] ) && \is_array( $object_array['contentMap'] ) ) {
+			$object_array['contentMap'] = \array_map( array( self::class, 'the_content' ), $object_array['contentMap'] );
+		}
+
 		return $object_array;
 	}
 
@@ -59,13 +69,62 @@ class Mention {
 	public static function the_content( $the_content ) {
 		/*
 		 * An excerpt is stripped of its tags, which would leave only the `@user` of the link. Without
-		 * the link it keeps `@user@host`, so the summary can still be linked by `filter_activity_object()`.
+		 * the link it keeps `@user@host`, which `the_excerpt()` links once the excerpt is built.
 		 */
-		if ( \doing_filter( 'get_the_excerpt' ) ) {
+		if ( \doing_filter( 'get_the_excerpt' ) || ! \is_string( $the_content ) ) {
+			return $the_content;
+		}
+
+		// A received post has its mentions as links already.
+		if ( \doing_filter( 'the_content' ) && is_ap_post( \get_post() ) ) {
 			return $the_content;
 		}
 
 		return enrich_content_data( $the_content, self::get_pattern( $the_content ), array( self::class, 'replace_with_links' ) );
+	}
+
+	/**
+	 * Filter to replace the mentions in a comment with links.
+	 *
+	 * In a comment, a handle is only a mention when the comment is sent to the Fediverse. A received
+	 * reply has its mentions as links already, and a comment that stays on this site mentions nobody.
+	 *
+	 * @since 9.5.0
+	 *
+	 * @param string           $comment_text The comment text.
+	 * @param \WP_Comment|null $comment      Optional. The comment. Core passes none when it counts the links of a new comment. Default null.
+	 *
+	 * @return string The filtered comment text.
+	 */
+	public static function comment_text( $comment_text, $comment = null ) {
+		if ( ! $comment || ! Comment::should_be_federated( $comment ) ) {
+			return $comment_text;
+		}
+
+		return self::the_content( $comment_text );
+	}
+
+	/**
+	 * Filter to replace the mentions in an excerpt with links.
+	 *
+	 * Runs after core and themes built the excerpt, so the links are not stripped with the
+	 * rest of the content's HTML.
+	 *
+	 * @since 9.4.1
+	 * @since 9.5.0 Added the `$post` parameter.
+	 *
+	 * @param string            $excerpt The post excerpt.
+	 * @param \WP_Post|int|null $post    Optional. The post of the excerpt. Default null, the current post.
+	 *
+	 * @return string The filtered excerpt.
+	 */
+	public static function the_excerpt( $excerpt, $post = null ) {
+		// A received post has its mentions as links already.
+		if ( is_ap_post( $post ) ) {
+			return $excerpt;
+		}
+
+		return enrich_content_data( $excerpt, self::get_pattern( $excerpt ), array( self::class, 'replace_with_links' ) );
 	}
 
 	/**
@@ -207,7 +266,7 @@ class Mention {
 	 * A mention link marks itself with the `mention` class, the microformats convention Mastodon
 	 * and the plugin share, or with `rel="mention"`.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param string $content The content.
 	 *

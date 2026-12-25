@@ -13,6 +13,7 @@ use Activitypub\Collection\Remote_Actors;
 
 use function Activitypub\get_masked_wp_version;
 use function Activitypub\get_rest_url_by_path;
+use function Activitypub\unescape_guid;
 
 /**
  * Following_Controller class.
@@ -131,7 +132,7 @@ class Following_Controller extends Actors_Controller {
 							}
 							return $actor->to_array( false );
 						}
-						return $item->guid;
+						return unescape_guid( $item->guid );
 					},
 					$data['following']
 				)
@@ -152,7 +153,7 @@ class Following_Controller extends Actors_Controller {
 	/**
 	 * Get the position of a followed actor in the collection, under the collection's own query rules.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param string           $item    The ActivityPub actor ID of the followed actor.
 	 * @param \WP_REST_Request $request Full details about the request.

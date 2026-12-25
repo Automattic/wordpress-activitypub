@@ -246,6 +246,33 @@ class Test_Dispatcher extends ActivityPub_Outbox_TestCase {
 	}
 
 	/**
+	 * A retry runs through the delivery filter too, so an Activity stopped there is not sent.
+	 *
+	 * @covers ::retry_send_to_followers
+	 */
+	public function test_retry_respects_delivery_inboxes_filter() {
+		$post_id       = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$outbox_item   = $this->get_latest_outbox_item( \add_query_arg( 'p', $post_id, \home_url( '/' ) ) );
+		$transient_key = 'activitypub_retry_' . \wp_generate_password( 12, false );
+		\set_transient( $transient_key, array( 'https://example.com/inbox' ), WEEK_IN_SECONDS );
+
+		$requests      = 0;
+		$count_request = function () use ( &$requests ) {
+			++$requests;
+			return new \WP_Error( 'test', 'test' );
+		};
+		\add_filter( 'pre_http_request', $count_request );
+		\add_filter( 'activitypub_delivery_inboxes', '__return_empty_array' );
+
+		Dispatcher::retry_send_to_followers( $transient_key, $outbox_item->ID );
+
+		\remove_filter( 'activitypub_delivery_inboxes', '__return_empty_array' );
+		\remove_filter( 'pre_http_request', $count_request );
+
+		$this->assertSame( 0, $requests );
+	}
+
+	/**
 	 * Test send_to_additional_inboxes.
 	 *
 	 * @covers ::send_to_additional_inboxes
@@ -781,6 +808,106 @@ class Test_Dispatcher extends ActivityPub_Outbox_TestCase {
 	}
 
 	/**
+	 * A local inbox only gets an activity in the name of the actor the outbox row is sent as.
+	 *
+	 * The local inbox skips the signature check, so a row whose activity names another actor
+	 * must not reach it.
+	 *
+	 * @covers ::send_to_inboxes
+	 */
+	public function test_local_inbox_only_takes_the_rows_own_actor() {
+		$post_id     = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$outbox_item = $this->get_latest_outbox_item( \add_query_arg( 'p', $post_id, \home_url( '/' ) ) );
+		$local_inbox = \rest_url( sprintf( '/%s/users/%d/inbox', ACTIVITYPUB_REST_NAMESPACE, self::$user_id ) );
+
+		$results  = array();
+		$callback = static function ( $result ) use ( &$results ) {
+			$results[] = $result;
+		};
+		\add_action( 'activitypub_sent_to_inbox', $callback );
+
+		$send_to_inboxes = new \ReflectionMethod( Dispatcher::class, 'send_to_inboxes' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$send_to_inboxes->setAccessible( true );
+		}
+
+		// The row as the plugin wrote it reaches the local inbox.
+		$send_to_inboxes->invoke( null, array( $local_inbox ), $outbox_item->ID );
+
+		// The same row in another actor's name does not.
+		$activity          = \json_decode( $outbox_item->post_content, true );
+		$activity['actor'] = 'https://remote.example/users/someone';
+		\wp_update_post(
+			array(
+				'ID'           => $outbox_item->ID,
+				'post_content' => \wp_slash( \wp_json_encode( $activity ) ),
+			)
+		);
+		$send_to_inboxes->invoke( null, array( $local_inbox ), $outbox_item->ID );
+
+		// An actor is identified by its id, not by a url that names the sender.
+		$sender            = \json_decode( $outbox_item->post_content, true )['actor'];
+		$activity['actor'] = array(
+			'type' => 'Image',
+			'id'   => 'https://remote.example/users/someone',
+			'url'  => $sender,
+		);
+		\wp_update_post(
+			array(
+				'ID'           => $outbox_item->ID,
+				'post_content' => \wp_slash( \wp_json_encode( $activity ) ),
+			)
+		);
+		$send_to_inboxes->invoke( null, array( $local_inbox ), $outbox_item->ID );
+
+		\remove_action( 'activitypub_sent_to_inbox', $callback );
+
+		$this->assertCount( 3, $results );
+		// The inbox may still refuse it for its own reasons, but not for the actor.
+		$this->assertFalse( \is_wp_error( $results[0] ) && 'activitypub_actor_mismatch' === $results[0]->get_error_code(), 'The row in its own actor\'s name has to be delivered.' );
+		$this->assertWPError( $results[1] );
+		$this->assertSame( 'activitypub_actor_mismatch', $results[1]->get_error_code() );
+		$this->assertWPError( $results[2] );
+		$this->assertSame( 'activitypub_actor_mismatch', $results[2]->get_error_code() );
+	}
+
+	/**
+	 * A row reaches a local inbox even when its user no longer resolves, as for a deleted user.
+	 *
+	 * The actor is recorded when the row is queued, so the check does not depend on whether
+	 * the user can still use ActivityPub when the row is sent.
+	 *
+	 * @covers ::send_to_inboxes
+	 * @covers \Activitypub\Collection\Outbox::add
+	 */
+	public function test_local_inbox_takes_a_row_whose_user_no_longer_resolves() {
+		$post_id     = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$outbox_item = $this->get_latest_outbox_item( \add_query_arg( 'p', $post_id, \home_url( '/' ) ) );
+		$local_inbox = \rest_url( sprintf( '/%s/users/%d/inbox', ACTIVITYPUB_REST_NAMESPACE, self::$user_id ) );
+
+		$this->assertNotEmpty( \get_post_meta( $outbox_item->ID, '_activitypub_activity_actor_id', true ) );
+
+		$results  = array();
+		$callback = static function ( $result ) use ( &$results ) {
+			$results[] = $result;
+		};
+		\add_action( 'activitypub_sent_to_inbox', $callback );
+		\get_user_by( 'id', self::$user_id )->remove_cap( 'activitypub' );
+
+		$send_to_inboxes = new \ReflectionMethod( Dispatcher::class, 'send_to_inboxes' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$send_to_inboxes->setAccessible( true );
+		}
+		$send_to_inboxes->invoke( null, array( $local_inbox ), $outbox_item->ID );
+
+		\get_user_by( 'id', self::$user_id )->add_cap( 'activitypub' );
+		\remove_action( 'activitypub_sent_to_inbox', $callback );
+
+		$this->assertCount( 1, $results );
+		$this->assertFalse( \is_wp_error( $results[0] ) && 'activitypub_actor_mismatch' === $results[0]->get_error_code() );
+	}
+
+	/**
 	 * Test that local inboxes do not trigger HTTP requests.
 	 *
 	 * @covers ::send_to_inboxes
@@ -823,6 +950,86 @@ class Test_Dispatcher extends ActivityPub_Outbox_TestCase {
 
 		// Clean up.
 		\remove_filter( 'pre_http_request', $http_callback );
+	}
+
+	/**
+	 * Test that a local delivery only reaches the shared inbox and actor inboxes.
+	 *
+	 * The inbox URL comes from a remote actor document, and signature verification is deferred
+	 * for local deliveries, so any other route on this site must not be dispatched.
+	 *
+	 * @dataProvider data_local_inbox_installs
+	 * @covers ::send_to_inboxes
+	 * @covers ::send_to_local_inbox
+	 *
+	 * @param string $structure The permalink structure.
+	 * @param string $home_path The path WordPress is installed under.
+	 */
+	public function test_local_delivery_only_reaches_inbox_routes( $structure, $home_path ) {
+		$this->set_permalink_structure( $structure );
+		// The test config sets WP_HOME, which core applies on `option_home`, so filter after it.
+		$home = static function ( $url ) use ( $home_path ) {
+			return $url . $home_path;
+		};
+		\add_filter( 'option_home', $home, 11 );
+
+		$post_id     = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$outbox_item = $this->get_latest_outbox_item( \add_query_arg( 'p', $post_id, \home_url( '/' ) ) );
+
+		$inboxes = array(
+			\rest_url( \sprintf( '/%s/inbox', ACTIVITYPUB_REST_NAMESPACE ) ),
+			\rest_url( \sprintf( '/%s/actors/%d/inbox', ACTIVITYPUB_REST_NAMESPACE, self::$user_id ) ),
+		);
+		$others  = array(
+			\rest_url( \sprintf( '/%s/outbox', ACTIVITYPUB_REST_NAMESPACE ) ),
+			\rest_url( \sprintf( '/%s/actors/%d/collections/inbox', ACTIVITYPUB_REST_NAMESPACE, self::$user_id ) ),
+			\rest_url( '/wp/v2/posts' ),
+		);
+
+		$dispatched = array();
+		$record     = function ( $result, $server, $request ) use ( &$dispatched ) {
+			$dispatched[] = $request->get_route();
+
+			return $result;
+		};
+		\add_filter( 'rest_pre_dispatch', $record, 10, 3 );
+
+		$results = array();
+		$collect = function ( $result, $inbox ) use ( &$results ) {
+			$results[ $inbox ] = $result;
+		};
+		\add_action( 'activitypub_sent_to_inbox', $collect, 10, 2 );
+
+		$send_to_inboxes = new \ReflectionMethod( Dispatcher::class, 'send_to_inboxes' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$send_to_inboxes->setAccessible( true );
+		}
+		$send_to_inboxes->invoke( null, \array_merge( $inboxes, $others ), $outbox_item->ID );
+
+		\remove_filter( 'rest_pre_dispatch', $record );
+		\remove_action( 'activitypub_sent_to_inbox', $collect );
+		\remove_filter( 'option_home', $home, 11 );
+
+		$this->assertCount( 2, $dispatched, 'Only the two inboxes should be dispatched.' );
+
+		foreach ( $others as $other ) {
+			$this->assertWPError( $results[ $other ], $other . ' must not be reached.' );
+			$this->assertSame( 'activitypub_invalid_inbox', $results[ $other ]->get_error_code() );
+		}
+	}
+
+	/**
+	 * Permalink settings and install paths that change the shape of a REST URL.
+	 *
+	 * @return array[] Permalink structure and install path.
+	 */
+	public function data_local_inbox_installs() {
+		return array(
+			'pretty permalinks' => array( '/%postname%/', '' ),
+			'plain permalinks'  => array( '', '' ),
+			'index.php'         => array( '/index.php/%postname%/', '' ),
+			'subdirectory'      => array( '/%postname%/', '/blog' ),
+		);
 	}
 
 	/**

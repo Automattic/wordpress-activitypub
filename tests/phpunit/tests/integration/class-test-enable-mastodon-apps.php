@@ -7,11 +7,14 @@
 
 namespace Activitypub\Tests\Integration;
 
+use Activitypub\Activity\Actor;
+use Activitypub\Collection\Extra_Fields;
 use Activitypub\Collection\Followers;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Integration\Enable_Mastodon_Apps;
 use Activitypub\Transformer\Comment;
 use Activitypub\Transformer\Post;
+use Enable_Mastodon_Apps\Entity\Account;
 use Enable_Mastodon_Apps\Entity\Status;
 
 /**
@@ -84,6 +87,122 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 			'preferredUsername' => 'error',
 		),
 	);
+
+	/**
+	 * Non-media attachments must not prevent a remote status from loading.
+	 */
+	public function test_activity_to_status_skips_non_media_attachments() {
+		$method = new \ReflectionMethod( Enable_Mastodon_Apps::class, 'activity_to_status' );
+		$method->setAccessible( true );
+		$status = $method->invoke(
+			null,
+			array(
+				'id'         => 'https://example.org/posts/1',
+				'type'       => 'Note',
+				'published'  => '2026-01-01T12:00:00Z',
+				'content'    => 'A post with mixed attachments.',
+				'attachment' => array(
+					array(
+						'type'  => 'PropertyValue',
+						'name'  => 'Website',
+						'value' => 'https://example.org/',
+					),
+					array(
+						'type'      => 'Document',
+						'url'       => 'https://example.org/file.pdf',
+						'mediaType' => 'application/pdf',
+					),
+					array(
+						'type'      => 'Document',
+						'mediaType' => 'image/jpeg',
+					),
+					array(
+						'type'      => 'Document',
+						'url'       => 'https://example.org/image.jpg',
+						'mediaType' => 'image/jpeg',
+						'name'      => 'An image',
+					),
+				),
+			),
+			new Account()
+		);
+
+		$this->assertInstanceOf( Status::class, $status );
+		$this->assertSame( array( 0 ), array_keys( $status->media_attachments ) );
+		$this->assertSame( 'https://example.org/image.jpg', $status->media_attachments[0]->url );
+		$this->assertSame( 'image', $status->media_attachments[0]->type );
+		$this->assertSame( 'An image', $status->media_attachments[0]->description );
+	}
+
+	/**
+	 * A remote status with an id, date, media type or size of an unexpected type still loads.
+	 *
+	 * @covers ::activity_to_status
+	 */
+	public function test_activity_to_status_ignores_values_of_wrong_type() {
+		$method = new \ReflectionMethod( Enable_Mastodon_Apps::class, 'activity_to_status' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		$status = $method->invoke(
+			null,
+			array(
+				'id'         => 'https://example.org/posts/1',
+				'type'       => 'Note',
+				'published'  => array( '2026-01-01T12:00:00Z' ),
+				'content'    => 'Hello.',
+				'attachment' => array(
+					array(
+						'url'       => 'https://example.org/a.jpg',
+						'mediaType' => array( 'image/jpeg' ),
+					),
+					array(
+						'url'       => 'https://example.org/b.jpg',
+						'mediaType' => 'image/jpeg',
+						'width'     => array( 640 ),
+						'height'    => array( 480 ),
+					),
+				),
+			),
+			new Account()
+		);
+
+		$this->assertInstanceOf( Status::class, $status );
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, $status->created_at->getTimestamp() );
+		$this->assertCount( 1, $status->media_attachments );
+		$this->assertSame( 'https://example.org/b.jpg', $status->media_attachments[0]->url );
+
+		$status = $method->invoke(
+			null,
+			array(
+				'id'         => 'https://example.org/posts/2',
+				'type'       => 'Note',
+				'published'  => '2026-01-01T12:00:00Z',
+				'content'    => 'Hello.',
+				'attachment' => 'https://example.org/c.jpg',
+			),
+			new Account()
+		);
+
+		$this->assertInstanceOf( Status::class, $status );
+		$this->assertSame( \strtotime( '2026-01-01T12:00:00Z' ), $status->created_at->getTimestamp() );
+		$this->assertEmpty( $status->media_attachments );
+
+		$status = $method->invoke(
+			null,
+			array(
+				'id'      => array( 'https://example.org/posts/3' ),
+				'type'    => 'Note',
+				'content' => 'Hello.',
+			),
+			new Account()
+		);
+
+		$this->assertInstanceOf( Status::class, $status );
+		$this->assertNull( $status->id );
+		$this->assertSame( '', $status->uri );
+	}
 
 	/**
 	 * Set up.
@@ -171,6 +290,55 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 
 		$account = apply_filters( 'mastodon_api_account', $account, 1 );
 		$this->assertEquals( 3, $account->followers_count );
+	}
+
+	/**
+	 * Only a user of the site is mapped to the blog profile.
+	 *
+	 * On a network, core answers a capability check for an unknown user with the capabilities
+	 * of the current user, when that is a super admin. The filter stands in for that.
+	 *
+	 * @covers ::maybe_map_user_to_blog
+	 * @covers ::api_account_internal
+	 *
+	 * @dataProvider unknown_user_provider
+	 *
+	 * @param mixed $user_id An ID that belongs to no user of the site.
+	 */
+	public function test_only_users_are_mapped_to_the_blog( $user_id ) {
+		$grant = static function ( $allcaps ) {
+			$allcaps['activitypub'] = true;
+
+			return $allcaps;
+		};
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_BLOG_MODE );
+		\add_filter( 'user_has_cap', $grant );
+
+		$mapped       = Enable_Mastodon_Apps::maybe_map_user_to_blog( $user_id );
+		$account      = Enable_Mastodon_Apps::api_account_internal( null, $user_id );
+		$mapped_admin = Enable_Mastodon_Apps::maybe_map_user_to_blog( $admin );
+
+		\remove_filter( 'user_has_cap', $grant );
+		\delete_option( 'activitypub_actor_mode' );
+
+		$this->assertSame( $user_id, $mapped );
+		$this->assertNull( $account );
+		$this->assertSame( 0, $mapped_admin );
+	}
+
+	/**
+	 * Data provider for test_only_users_are_mapped_to_the_blog().
+	 *
+	 * @return array[]
+	 */
+	public function unknown_user_provider() {
+		return array(
+			'empty string'    => array( '' ),
+			'URL'             => array( 'https://remote.example/users/alice' ),
+			'handle'          => array( 'alice@remote.example' ),
+			'unknown user ID' => array( 999999 ),
+		);
 	}
 
 	/**
@@ -400,6 +568,45 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 			array( 'user@example.com', 'user' ),
 			array( 'https://example.com', 'https://example.com' ),
 		);
+	}
+
+	/**
+	 * A Mastodon client edits only the fields it sees, the published ones.
+	 *
+	 * Fields are matched by position, so a draft in the list would take the edit meant for a published field.
+	 *
+	 * @covers ::set_extra_fields
+	 */
+	public function test_set_extra_fields_leaves_unpublished_fields_alone() {
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$fields  = array();
+		foreach ( array( 'draft', 'publish' ) as $order => $status ) {
+			$fields[ $status ] = self::factory()->post->create(
+				array(
+					'post_type'   => Extra_Fields::USER_POST_TYPE,
+					'post_author' => $user_id,
+					'post_status' => $status,
+					'post_title'  => $status,
+					'menu_order'  => $order,
+				)
+			);
+		}
+
+		$method = new \ReflectionMethod( Enable_Mastodon_Apps::class, 'set_extra_fields' );
+		$method->setAccessible( true );
+		$method->invoke(
+			null,
+			$user_id,
+			array(
+				array(
+					'name'  => 'edited',
+					'value' => 'Edited',
+				),
+			)
+		);
+
+		$this->assertSame( 'edited', \get_post( $fields['publish'] )->post_title, 'The published field takes the edit.' );
+		$this->assertSame( 'draft', \get_post( $fields['draft'] )->post_title, 'A draft is neither edited nor removed.' );
 	}
 
 	/**
@@ -733,6 +940,152 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 
 		$this->assertCount( 1, $followers );
 		$this->assertEquals( 'https://remote.example.com/follower-avatar.png', $followers[0]->avatar );
+	}
+
+	/**
+	 * In blog-only mode, only a user who may act as the blog changes the blog profile.
+	 *
+	 * @covers ::api_update_credentials
+	 */
+	public function test_update_credentials_in_blog_mode_needs_the_blog_owner() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_BLOG_MODE );
+		\update_option( 'blogdescription', 'Original tagline' );
+
+		$author = self::factory()->user->create( array( 'role' => 'author' ) );
+		\get_user_by( 'id', $author )->add_cap( 'activitypub' );
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+
+		\wp_set_current_user( $author );
+		$data = \apply_filters( 'mastodon_api_update_credentials', array( 'note' => 'Tagline from an author' ), $author );
+
+		$this->assertSame( 'Original tagline', \get_option( 'blogdescription' ), 'An author does not change the blog profile.' );
+		$this->assertArrayHasKey( 'note', $data, 'The data is left for other handlers.' );
+
+		\wp_set_current_user( $admin );
+		\apply_filters( 'mastodon_api_update_credentials', array( 'note' => 'Tagline from an admin' ), $admin );
+
+		$this->assertSame( 'Tagline from an admin', \get_option( 'blogdescription' ), 'An administrator still changes it.' );
+
+		\wp_set_current_user( 0 );
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
+	 * A hidden social graph is only listed for the owner of the actor.
+	 *
+	 * @covers ::api_account_followers
+	 */
+	public function test_hidden_followers_are_only_listed_for_the_owner() {
+		$owner = self::factory()->user->create( array( 'role' => 'author' ) );
+		\get_user_by( 'id', $owner )->add_cap( 'activitypub' );
+		$other = self::factory()->user->create();
+
+		$actor_data = array(
+			'id'                => 'https://remote.example.com/actor/hidden-follower',
+			'type'              => 'Person',
+			'url'               => 'https://remote.example.com/actor/hidden-follower',
+			'inbox'             => 'https://remote.example.com/actor/hidden-follower/inbox',
+			'name'              => 'Hidden Follower',
+			'preferredUsername' => 'hiddenfollower',
+		);
+		$metadata   = static function () use ( $actor_data ) {
+			return $actor_data;
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+
+		$this->assertNotInstanceOf( 'WP_Error', Followers::add( $owner, $actor_data['id'] ) );
+		\update_user_option( $owner, 'activitypub_hide_social_graph', '1' );
+
+		\wp_set_current_user( $other );
+		$for_other       = \apply_filters( 'mastodon_api_account_followers', array(), $owner );
+		$count_for_other = Enable_Mastodon_Apps::api_account_internal( null, $owner )->followers_count;
+
+		\wp_set_current_user( $owner );
+		$for_owner       = \apply_filters( 'mastodon_api_account_followers', array(), $owner );
+		$count_for_owner = Enable_Mastodon_Apps::api_account_internal( null, $owner )->followers_count;
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+		\wp_set_current_user( 0 );
+
+		$this->assertSame( array(), $for_other, 'Another user does not get the hidden followers.' );
+		$this->assertSame( 0, $count_for_other, 'Another user does not get their number either.' );
+		$this->assertCount( 1, $for_owner, 'The owner still gets them.' );
+		$this->assertSame( 1, $count_for_owner, 'The owner still gets the number.' );
+	}
+
+	/**
+	 * Remote values are cleaned before they reach a client.
+	 *
+	 * @covers ::activity_to_status
+	 * @covers ::actor_to_account
+	 */
+	public function test_remote_values_are_cleaned_for_clients() {
+		$to_status = new \ReflectionMethod( Enable_Mastodon_Apps::class, 'activity_to_status' );
+		$to_status->setAccessible( true );
+		$status = $to_status->invoke(
+			null,
+			array(
+				'id'         => 'https://example.org/posts/clean',
+				'type'       => 'Note',
+				'published'  => '2026-01-01T12:00:00Z',
+				'url'        => 'javascript:void(0)',
+				'content'    => '<p>Text<img src="x" onerror="void(0)"></p>',
+				'attachment' => array(
+					array(
+						'type'      => 'Image',
+						'url'       => 'https://example.org/image.jpg',
+						'mediaType' => 'image/jpeg',
+						'name'      => '<b>An image</b>',
+					),
+				),
+			),
+			new Account()
+		);
+
+		$this->assertStringContainsString( 'Text', $status->content );
+		$this->assertStringNotContainsString( 'onerror', $status->content );
+		$this->assertSame( 'https://example.org/posts/clean', $status->uri, 'A URL that is not http(s) is not used.' );
+		$this->assertSame( 'An image', $status->media_attachments[0]->description );
+
+		// A local post comes with its post ID and keeps the content the transformer built.
+		$local = $to_status->invoke(
+			null,
+			array(
+				'id'        => 'https://example.org/?p=1',
+				'type'      => 'Note',
+				'published' => '2026-01-01T12:00:00Z',
+				'content'   => '<div class="local">Local [text]</div>',
+			),
+			new Account(),
+			1
+		);
+		$this->assertSame( '<div class="local">Local [text]</div>', $local->content );
+
+		$to_account = new \ReflectionMethod( Enable_Mastodon_Apps::class, 'actor_to_account' );
+		$to_account->setAccessible( true );
+		$account = $to_account->invoke(
+			null,
+			Actor::init_from_array(
+				array(
+					'id'      => 'https://example.org/users/clean',
+					'type'    => 'Person',
+					'name'    => '<b>Name</b>',
+					'url'     => 'javascript:void(0)',
+					'summary' => '<p>Bio<img src="x" onerror="void(0)"></p>',
+					'icon'    => array(
+						'type' => 'Image',
+						'url'  => 'javascript:void(0)',
+					),
+				)
+			),
+			1
+		);
+
+		$this->assertSame( 'Name', $account->display_name );
+		$this->assertSame( '', $account->url );
+		$this->assertStringContainsString( 'Bio', $account->note );
+		$this->assertStringNotContainsString( 'onerror', $account->note );
+		$this->assertNotSame( 'javascript:void(0)', $account->avatar );
 	}
 
 	/**

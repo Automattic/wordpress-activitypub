@@ -11,8 +11,12 @@ use Activitypub\Activity\Activity;
 use Activitypub\Activity\Base_Object;
 use Activitypub\Comment;
 
+use function Activitypub\get_id_hash;
+use function Activitypub\get_stored_id_forms;
 use function Activitypub\is_activity_public;
-use function Activitypub\object_to_uri;
+use function Activitypub\is_same_host;
+use function Activitypub\object_to_id;
+use function Activitypub\unescape_guid;
 
 /**
  * ActivityPub Inbox Collection
@@ -110,9 +114,9 @@ class Inbox {
 		 * For all other activities, we store the object URL as before.
 		 */
 		if ( 'QuoteRequest' === $activity->get_type() && $activity->get_instrument() ) {
-			$object_id = object_to_uri( $activity->get_instrument() ?? '' );
+			$object_id = object_to_id( $activity->get_instrument() ?? '' );
 		} else {
-			$object_id = object_to_uri( $activity->get_object() ?? '' );
+			$object_id = object_to_id( $activity->get_object() ?? '' );
 		}
 
 		$inbox_item = array(
@@ -128,10 +132,11 @@ class Inbox {
 			'post_author'  => 0, // No specific author, recipients stored in meta.
 			'post_status'  => 'publish',
 			'guid'         => \esc_url_raw( $activity->get_id() ),
+			'post_name'    => get_id_hash( $activity->get_id() ),
 			'meta_input'   => array(
 				'_activitypub_object_id'             => $object_id,
 				'_activitypub_activity_type'         => $activity->get_type(),
-				'_activitypub_activity_remote_actor' => object_to_uri( $activity->get_actor() ),
+				'_activitypub_activity_remote_actor' => object_to_id( $activity->get_actor() ),
 				'activitypub_content_visibility'     => $visibility,
 			),
 		);
@@ -205,13 +210,15 @@ class Inbox {
 	 */
 	public static function get_by_guid( $guid ) {
 		global $wpdb;
+		list( $inserted, $updated, $raw, $updated_in_admin ) = get_stored_id_forms( $guid );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$post_id = $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT ID FROM $wpdb->posts WHERE guid IN (%s, %s) AND post_type=%s ORDER BY ID ASC",
-				// What `pre_post_guid` stores on this WordPress version, and the `esc_url()` form older releases saved.
-				\wp_unslash( \sanitize_post_field( 'guid', \esc_url_raw( $guid ), 0, 'db' ) ),
-				\esc_url( $guid ),
+				"SELECT ID FROM $wpdb->posts WHERE CAST(guid AS BINARY) IN (%s, %s, %s, %s) AND post_type=%s ORDER BY ID ASC",
+				$inserted,
+				$updated,
+				$raw,
+				$updated_in_admin,
 				self::POST_TYPE
 			)
 		);
@@ -251,10 +258,11 @@ class Inbox {
 		 * comment behind) any activity whose public id it knows but does not own.
 		 *
 		 * Items stored before this meta existed have no actor recorded; those are let
-		 * through for backward compatibility rather than becoming permanently un-undoable.
+		 * through for backward compatibility rather than becoming permanently un-undoable,
+		 * but only from the host of the activity's id.
 		 */
 		$stored_actor = \get_post_meta( $inbox_item->ID, '_activitypub_activity_remote_actor', true );
-		if ( null !== $actor && $stored_actor && object_to_uri( $actor ) !== $stored_actor ) {
+		if ( null !== $actor && ( $stored_actor ? object_to_id( $actor ) !== $stored_actor : ! is_same_host( $actor, $id ) ) ) {
 			return new \WP_Error(
 				'activitypub_inbox_undo_forbidden',
 				\__( 'Undo is not possible because the actor does not own the activity.', 'activitypub' ),
@@ -278,6 +286,7 @@ class Inbox {
 				return Followers::remove( $remote_actor, $user_id );
 
 			case 'Like':
+			case 'Dislike':
 			case 'Create':
 			case 'Announce':
 				if ( ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS ) {
@@ -288,17 +297,11 @@ class Inbox {
 					);
 				}
 
-				/*
-				 * The comment stores the activity ID as it arrived, so undo the escaping applied
-				 * to the GUID before comparing the two. Only the sequences that escaping can
-				 * produce are reversed, plus the `&amp;` that rows written before it carry:
-				 * decoding the full entity set would also rewrite a `&lt;` or `&quot;` that an ID
-				 * happens to contain as literal text, which escaping never put there.
-				 */
-				$decoded = \str_replace( array( '&#038;', '&amp;', '&#039;' ), array( '&', '&', "'" ), $inbox_item->guid );
-				$result  = Comment::object_id_to_comment( \esc_url_raw( $decoded ) );
+				// The comment stores the activity ID as it arrived, so undo the escaping applied to the GUID first.
+				$result = Comment::object_id_to_comment( \esc_url_raw( unescape_guid( $inbox_item->guid ) ) );
 
-				if ( empty( $result ) ) {
+				// A comment that was not received over ActivityPub, such as an imported one, belongs to this site.
+				if ( empty( $result ) || ! Comment::was_received( $result ) ) {
 					return new \WP_Error(
 						'activitypub_inbox_undo_comment_not_found',
 						\__( 'Undo is not possible because the comment was not found.', 'activitypub' ),
@@ -463,6 +466,7 @@ class Inbox {
 					array(
 						'key'   => '_activitypub_object_id',
 						'value' => $object_id,
+						'type'  => 'BINARY',
 					),
 				),
 			)
@@ -491,14 +495,16 @@ class Inbox {
 	 */
 	public static function deduplicate( $guid ) {
 		global $wpdb;
+		list( $inserted, $updated, $raw, $updated_in_admin ) = get_stored_id_forms( $guid );
 
 		// Query for all posts with this GUID directly (get_posts doesn't supports guid parameter).
 		$post_ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"SELECT ID FROM {$wpdb->posts} WHERE guid IN (%s, %s) AND post_type=%s ORDER BY ID ASC",
-				// What `pre_post_guid` stores on this WordPress version, and the `esc_url()` form older releases saved.
-				\wp_unslash( \sanitize_post_field( 'guid', \esc_url_raw( $guid ), 0, 'db' ) ),
-				\esc_url( $guid ),
+				"SELECT ID FROM {$wpdb->posts} WHERE CAST(guid AS BINARY) IN (%s, %s, %s, %s) AND post_type=%s ORDER BY ID ASC",
+				$inserted,
+				$updated,
+				$raw,
+				$updated_in_admin,
 				self::POST_TYPE
 			)
 		);
@@ -516,6 +522,14 @@ class Inbox {
 			$recipients = \get_post_meta( $duplicate_id, '_activitypub_user_id', false );
 			self::add_recipients( $primary_id, $recipients );
 			\wp_delete_post( $duplicate_id, true );
+		}
+
+		// A duplicate's hash gets a suffix from wp_unique_post_slug(), so the primary keeps the plain hash.
+		$hash = get_id_hash( $guid );
+		if ( $primary && $hash && $hash !== $primary->post_name ) {
+			$wpdb->update( $wpdb->posts, array( 'post_name' => $hash ), array( 'ID' => $primary_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			\clean_post_cache( $primary_id );
+			$primary = \get_post( $primary_id );
 		}
 
 		return $primary;

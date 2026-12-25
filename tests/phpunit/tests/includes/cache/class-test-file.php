@@ -8,7 +8,13 @@
 namespace Activitypub\Tests\Cache;
 
 use Activitypub\Cache\Avatar;
+use Activitypub\Cache\Comment_Media;
+use Activitypub\Cache\Emoji;
+use Activitypub\Cache\File;
+use Activitypub\Cache\Media;
 use Activitypub\Tests\Cache_Directory_Stream;
+use Activitypub\Tests\Image_Download_Stub;
+use Activitypub\Tests\Remote_Request_Stub;
 use WP_UnitTestCase;
 
 /**
@@ -18,6 +24,709 @@ use WP_UnitTestCase;
  * since the File class is abstract.
  */
 class Test_File extends WP_UnitTestCase {
+	use Image_Download_Stub;
+	use Remote_Request_Stub;
+
+	/**
+	 * Start every test with the full download time of a request.
+	 */
+	public function set_up() {
+		parent::set_up();
+
+		$this->set_download_time( 0.0 );
+	}
+
+	/**
+	 * Leave the full download time to the tests that follow.
+	 */
+	public function tear_down() {
+		$this->set_download_time( 0.0 );
+
+		parent::tear_down();
+	}
+
+	/**
+	 * Set the time the downloads of this request have taken.
+	 *
+	 * @param float $seconds The seconds.
+	 */
+	private function set_download_time( $seconds ) {
+		$property = new \ReflectionProperty( File::class, 'download_time' );
+		$property->setAccessible( true );
+		$property->setValue( null, $seconds );
+	}
+
+	/**
+	 * The downloads of a request share one time limit, for every cache type a URL is rendered with.
+	 * A download gets only the time that is left. Files past the limit keep their remote URL without
+	 * being remembered as failed, so a later request downloads them. So does a file whose download
+	 * ran out of the time that was left.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 * @covers \Activitypub\Cache\File::download_and_validate
+	 */
+	public function test_downloads_share_a_time_limit() {
+		$entities = array(
+			Avatar::class        => 'https://remote.example/users/alice',
+			Media::class         => self::factory()->post->create(),
+			Comment_Media::class => self::factory()->comment->create(),
+			Emoji::class         => null,
+		);
+
+		$timeouts = array();
+		$delay    = 0;
+		$slow     = static function ( $pre, $args ) use ( &$timeouts, &$delay ) {
+			$timeouts[] = $args['timeout'];
+			\usleep( $delay );
+
+			return new \WP_Error( 'http_request_failed', 'The remote host timed out.' );
+		};
+
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'pre_http_request', $slow, 10, 2 );
+
+		foreach ( $entities as $cache => $entity_id ) {
+			$timeouts = array();
+			$urls     = array();
+			for ( $i = 0; $i < 20; $i++ ) {
+				$urls[] = \sprintf( 'https://slow.example/%s/%d.png', $cache::get_type(), $i );
+			}
+
+			// Enough time is left for one download, which takes it.
+			$delay = 100000;
+			$this->set_download_time( File::DOWNLOAD_TIME_LIMIT - File::MIN_DOWNLOAD_TIME - 0.05 );
+			foreach ( $urls as $url ) {
+				$this->assertSame( $url, \apply_filters( 'activitypub_remote_media_url', $url, $cache::get_context(), $entity_id, array() ), $cache );
+			}
+
+			$this->assertCount( 1, $timeouts, $cache );
+			$this->assertEqualsWithDelta( File::MIN_DOWNLOAD_TIME + 0.05, $timeouts[0], 0.001, $cache );
+
+			// The download that ran out of the time left is not remembered as failed either.
+			$delay = 0;
+			$this->set_download_time( 0.0 );
+			$timeouts = array();
+			foreach ( $urls as $url ) {
+				\apply_filters( 'activitypub_remote_media_url', $url, $cache::get_context(), $entity_id, array() );
+			}
+			$this->assertCount( 20, $timeouts, $cache );
+		}
+
+		\remove_filter( 'pre_http_request', $slow );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+	}
+
+	/**
+	 * A download that times out after earlier downloads took only a moment has had its try, so it is
+	 * remembered as failed. Only a download that got clearly less time is tried again.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_a_timeout_after_a_short_download_is_remembered() {
+		$url       = 'https://example.com/slow.jpg';
+		$actor     = 'https://remote.example/users/alice';
+		$transport = function () {
+			// The request times out and uses up the time of the request.
+			$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+
+			return new \WP_Error( 'http_request_failed', 'The remote host timed out.' );
+		};
+
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'pre_http_request', $transport );
+
+		// An earlier download took a moment.
+		$this->set_download_time( 0.05 );
+		Avatar::get_or_cache( $url, $actor );
+
+		\remove_filter( 'pre_http_request', $transport );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertNotFalse( \get_transient( 'activitypub_failed_download_' . Avatar::get_type() . '_' . \md5( $url ) ) );
+	}
+
+	/**
+	 * A request with time left caches its files, and the first download gets the whole limit.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_downloads_within_the_time_limit_are_cached() {
+		$post_id = self::factory()->post->create();
+		$url     = 'https://example.com/within-limit.jpg';
+		$timeout = null;
+		$respond = static function ( $pre, $args ) use ( &$timeout ) {
+			$timeout = $args['timeout'];
+			\copy( AP_TESTS_DIR . '/data/assets/test.jpg', $args['filename'] );
+
+			return array(
+				'response' => array(
+					'code'    => 200,
+					'message' => 'OK',
+				),
+				'headers'  => array(),
+				'body'     => '',
+			);
+		};
+
+		// Post IDs repeat between runs, so a copy left by an earlier run must not answer for the download.
+		Media::invalidate_entity( $post_id );
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'pre_http_request', $respond, 10, 2 );
+		$cached = Media::get_or_cache( $url, $post_id );
+		\remove_filter( 'pre_http_request', $respond );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		$stored = Media::get( $url, $post_id );
+		Media::invalidate_entity( $post_id );
+
+		$this->assertIsString( $cached );
+		$this->assertSame( $cached, $stored );
+		$this->assertGreaterThan( File::DOWNLOAD_TIME_LIMIT - File::MIN_DOWNLOAD_TIME, $timeout );
+		$this->assertLessThanOrEqual( File::DOWNLOAD_TIME_LIMIT, $timeout );
+	}
+
+	/**
+	 * A redirect gets only the time that is left of its download, not the full timeout again.
+	 *
+	 * @covers \Activitypub\Cache\File::download_and_validate
+	 */
+	public function test_redirects_share_the_time_of_their_download() {
+		$timeouts  = array();
+		$transport = static function ( $pre, $args, $url ) use ( &$timeouts ) {
+			// Follow two redirects the way Requests does: it fires its hook, then requests again with the options.
+			$location = $url;
+			$headers  = array();
+			$data     = array();
+			$options  = array( 'timeout' => $args['timeout'] );
+			for ( $i = 0; $i < 2; $i++ ) {
+				\usleep( 100000 );
+				\do_action_ref_array( 'requests-requests.before_redirect', array( &$location, &$headers, &$data, &$options, null ) ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- The core hook for Requests.
+				$timeouts[] = $options['timeout'];
+			}
+
+			return new \WP_Error( 'http_request_failed', 'Stopped by the test.' );
+		};
+
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'pre_http_request', $transport, 10, 3 );
+		Avatar::cache( 'https://redirect.example/avatar.jpg', 'https://remote.example/users/alice' );
+		\remove_filter( 'pre_http_request', $transport );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertCount( 2, $timeouts );
+		$this->assertLessThanOrEqual( File::DOWNLOAD_TIME_LIMIT - 0.1, $timeouts[0] );
+		$this->assertLessThanOrEqual( $timeouts[0] - 0.1, $timeouts[1] );
+		$this->assertFalse( \has_action( 'requests-requests.before_redirect' ) );
+	}
+
+	/**
+	 * A stale copy is still served when the time of the request is used up.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_stale_copy_is_kept_past_the_time_limit() {
+		$post_id  = self::factory()->post->create();
+		$url      = 'https://example.com/stale.jpg';
+		$download = static function () {
+			return self::image_download();
+		};
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$cached = Avatar::get_or_cache( $url, $post_id );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		$file = Avatar::get_storage_paths( $post_id )['basedir'] . '/' . \basename( $cached );
+		\touch( $file, \time() - HOUR_IN_SECONDS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
+		\clearstatcache();
+
+		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+		$this->stub_remote_requests();
+		$result = Avatar::get_or_cache( $url, $post_id, array( 'updated' => \gmdate( 'c', \time() - MINUTE_IN_SECONDS ) ) );
+		$this->unstub_remote_requests();
+
+		Avatar::invalidate_entity( $post_id );
+
+		$this->assertSame( $cached, $result );
+		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * A file cached directly is not downloaded once the time of the request is used up.
+	 *
+	 * @covers \Activitypub\Cache\File::download_and_validate
+	 */
+	public function test_direct_cache_respects_the_time_limit() {
+		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		$this->stub_remote_requests();
+
+		$cached = Avatar::cache( 'https://example.com/late.jpg', 'https://remote.example/users/alice' );
+
+		$this->unstub_remote_requests();
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertFalse( $cached );
+		$this->assertSame( 0, $this->requests );
+	}
+
+	/**
+	 * A cron run renders many pages in one process, so its downloads do not share the time of one page.
+	 *
+	 * @covers \Activitypub\Cache\File::download_and_validate
+	 */
+	public function test_cron_downloads_are_not_limited_by_earlier_ones() {
+		$requests = 0;
+		$count    = static function () use ( &$requests ) {
+			++$requests;
+
+			return new \WP_Error( 'http_request_failed', 'Stopped by the test.' );
+		};
+
+		$this->set_download_time( File::DOWNLOAD_TIME_LIMIT );
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'wp_doing_cron', '__return_true' );
+		\add_filter( 'pre_http_request', $count );
+
+		Avatar::cache( 'https://example.com/cron.jpg', 'https://remote.example/users/alice' );
+
+		\remove_filter( 'pre_http_request', $count );
+		\remove_filter( 'wp_doing_cron', '__return_true' );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertSame( 1, $requests );
+	}
+
+	/**
+	 * A failed download is not tried again for a while, so page views do not wait for it again.
+	 * Caching a file directly still downloads it.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_failed_download_is_remembered() {
+		$url = 'https://slow.example.com/photo.jpg';
+
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		$this->stub_remote_requests();
+		$this->responses[ $url ] = new \WP_Error( 'http_request_failed', 'The remote host timed out.' );
+
+		Avatar::get_or_cache( $url, 1 );
+		$remembered = Avatar::get_or_cache( $url, 1 );
+		$requests   = $this->requests;
+		Avatar::cache( $url, 1 );
+
+		$this->unstub_remote_requests();
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertFalse( $remembered );
+		$this->assertSame( 1, $requests );
+		$this->assertSame( 2, $this->requests );
+	}
+
+	/**
+	 * The stored file is the image editor's output, not the download.
+	 *
+	 * @covers \Activitypub\Cache\File::cache
+	 * @covers \Activitypub\Cache\File::optimize_image
+	 */
+	public function test_cache_stores_only_what_the_editor_wrote() {
+		$post_id  = self::factory()->post->create();
+		$url      = 'https://example.com/photo.jpg';
+		$download = static function () {
+			$download = self::image_download();
+			\file_put_contents( $download['file'], 'extra-bytes-after-the-image', FILE_APPEND ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+			return $download;
+		};
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$cached = Avatar::cache( $url, $post_id );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		$this->assertNotFalse( $cached );
+		$file = Avatar::get_storage_paths( $post_id )['basedir'] . '/' . \basename( $cached );
+		$this->assertStringNotContainsString( 'extra-bytes-after-the-image', (string) \file_get_contents( $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertSame( \md5( $url ) . '.jpg', \basename( $file ) );
+
+		Avatar::invalidate_entity( $post_id );
+	}
+
+	/**
+	 * An image that declares more pixels than the limit is not cached, so nothing decodes it.
+	 *
+	 * @covers \Activitypub\Cache\File::cache
+	 * @covers \Activitypub\Cache\File::optimize_image
+	 */
+	public function test_cache_skips_an_image_above_the_pixel_limit() {
+		$download = static function () {
+			$file = \get_temp_dir() . \wp_unique_filename( \get_temp_dir(), 'bomb.gif' );
+			\file_put_contents( $file, 'GIF89a' . \pack( 'vv', 30000, 30000 ) . "\x00\x00\x00;" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+			return array(
+				'file'      => $file,
+				'mime_type' => 'image/gif',
+			);
+		};
+		$post_id  = self::factory()->post->create();
+
+		// WordPress picks an image editor before it decodes, so nothing may ask for one.
+		$asked_for_editor = false;
+		$editors          = static function ( $editors ) use ( &$asked_for_editor ) {
+			$asked_for_editor = true;
+
+			return $editors;
+		};
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		\add_filter( 'wp_image_editors', $editors );
+		$cached = Avatar::cache( 'https://example.com/bomb.gif', $post_id );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+		\remove_filter( 'wp_image_editors', $editors );
+
+		$this->assertFalse( $cached );
+		$this->assertFalse( $asked_for_editor );
+
+		Avatar::invalidate_entity( $post_id );
+	}
+
+	/**
+	 * A file made in a private temporary directory is readable like an upload once it is cached.
+	 *
+	 * The image editor gives its output the permissions of the directory it writes to, so a
+	 * temporary directory that only its owner can read would leave the cached file unreadable
+	 * for the web server.
+	 *
+	 * @covers \Activitypub\Cache\File::cache
+	 * @covers \Activitypub\Cache\File::move_to_cache
+	 */
+	public function test_cache_gives_the_file_the_permissions_of_its_directory() {
+		$private = \get_temp_dir() . \wp_unique_filename( \get_temp_dir(), 'activitypub-private' );
+		\mkdir( $private, 0700 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir
+		\chmod( $private, 0700 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+
+		$download = static function () use ( $private ) {
+			$file = $private . '/test.jpg';
+			\copy( AP_TESTS_DIR . '/data/assets/test.jpg', $file );
+			\chmod( $file, 0600 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+
+			return array(
+				'file'      => $file,
+				'mime_type' => 'image/jpeg',
+			);
+		};
+		$post_id  = self::factory()->post->create();
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$cached = Avatar::cache( 'https://example.com/photo.jpg', $post_id );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		$basedir = Avatar::get_storage_paths( $post_id )['basedir'];
+		$file    = $basedir . '/' . \basename( (string) $cached );
+		\clearstatcache();
+
+		$this->assertNotFalse( $cached );
+		$this->assertSame( \fileperms( $basedir ) & 0666, \fileperms( $file ) & 0777 );
+
+		Avatar::invalidate_entity( $post_id );
+		Avatar::delete_directory( $private );
+	}
+
+	/**
+	 * A JPEG is cached as a JPEG and every other image as a PNG, named after the URL.
+	 *
+	 * @dataProvider data_cache_output_formats
+	 *
+	 * @covers \Activitypub\Cache\File::cache
+	 * @covers \Activitypub\Cache\File::optimize_image
+	 *
+	 * @param string $format   The GD function suffix that writes the source image.
+	 * @param string $expected The extension of the cached file.
+	 */
+	public function test_cache_writes_jpeg_or_png( $format, $expected ) {
+		if ( ! \function_exists( 'image' . $format ) ) {
+			$this->markTestSkipped( "GD cannot write {$format}." );
+		}
+
+		$download = static function () use ( $format ) {
+			$file  = \get_temp_dir() . \wp_unique_filename( \get_temp_dir(), 'source.' . $format );
+			$image = \imagecreatetruecolor( 10, 10 );
+			\call_user_func( 'image' . $format, $image, $file );
+
+			return array(
+				'file'      => $file,
+				'mime_type' => \wp_check_filetype( $file )['type'],
+			);
+		};
+		$post_id  = self::factory()->post->create();
+		$url      = 'https://example.com/source.' . $format;
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$cached = Avatar::cache( $url, $post_id );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		if ( false === $cached && 'webp' === $format ) {
+			$this->markTestSkipped( 'The image editor cannot read WebP.' );
+		}
+
+		$this->assertStringEndsWith( '/' . \md5( $url ) . '.' . $expected, (string) $cached );
+		$this->assertSame( array( \md5( $url ) . '.' . $expected ), \array_map( 'basename', (array) \glob( Avatar::get_storage_paths( $post_id )['basedir'] . '/*' ) ) );
+
+		Avatar::invalidate_entity( $post_id );
+	}
+
+	/**
+	 * Source formats and the extension they are cached under.
+	 *
+	 * @return array[]
+	 */
+	public function data_cache_output_formats() {
+		return array(
+			'jpeg' => array( 'jpeg', 'jpg' ),
+			'png'  => array( 'png', 'png' ),
+			'gif'  => array( 'gif', 'png' ),
+			'webp' => array( 'webp', 'png' ),
+		);
+	}
+
+	/**
+	 * A newer copy in the other format replaces the old one, so it is found and not downloaded again.
+	 *
+	 * @covers \Activitypub\Cache\File::cache
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_cache_replaces_a_copy_in_the_other_format() {
+		$post_id   = self::factory()->post->create();
+		$url       = 'https://example.com/emoji';
+		$format    = 'jpeg';
+		$downloads = 0;
+		$download  = static function () use ( &$format, &$downloads ) {
+			++$downloads;
+			$file  = \get_temp_dir() . \wp_unique_filename( \get_temp_dir(), 'source.' . $format );
+			$image = \imagecreatetruecolor( 10, 10 );
+			\call_user_func( 'image' . $format, $image, $file );
+
+			return array(
+				'file'      => $file,
+				'mime_type' => \wp_check_filetype( $file )['type'],
+			);
+		};
+		$basedir   = Avatar::get_storage_paths( $post_id )['basedir'];
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$first = Avatar::get_or_cache( $url, $post_id );
+		\touch( $basedir . '/' . \basename( $first ), \time() - HOUR_IN_SECONDS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
+		\clearstatcache();
+
+		// The source is now a PNG, updated after the first copy was made.
+		$format  = 'png';
+		$options = array( 'updated' => \gmdate( 'c', \time() - MINUTE_IN_SECONDS ) );
+		$second  = Avatar::get_or_cache( $url, $post_id, $options );
+		$third   = Avatar::get_or_cache( $url, $post_id, $options );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		$this->assertStringEndsWith( '.jpg', (string) $first );
+		$this->assertStringEndsWith( '.png', (string) $second );
+		$this->assertSame( $second, $third );
+		$this->assertSame( 2, $downloads );
+		$this->assertSame( array( \md5( $url ) . '.png' ), \array_map( 'basename', (array) \glob( $basedir . '/*' ) ) );
+
+		Avatar::invalidate_entity( $post_id );
+	}
+
+	/**
+	 * A site that maps the editor's output to another format still gets the format the cache picks.
+	 *
+	 * @covers \Activitypub\Cache\File::cache
+	 * @covers \Activitypub\Cache\File::optimize_image
+	 */
+	public function test_cache_ignores_the_site_output_format() {
+		$editor = \wp_get_image_editor( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		if ( \is_wp_error( $editor ) || ! $editor->supports_mime_type( 'image/webp' ) ) {
+			$this->markTestSkipped( 'The image editor cannot write WebP.' );
+		}
+
+		$output_format = static function () {
+			return array( 'image/jpeg' => 'image/webp' );
+		};
+		$download      = static function () {
+			return self::image_download();
+		};
+		$post_id       = self::factory()->post->create();
+		$url           = 'https://example.com/photo.jpg';
+
+		\add_filter( 'image_editor_output_format', $output_format );
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$cached = Avatar::cache( $url, $post_id );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+		\remove_filter( 'image_editor_output_format', $output_format );
+
+		$this->assertStringEndsWith( '/' . \md5( $url ) . '.jpg', (string) $cached );
+		$file = Avatar::get_storage_paths( $post_id )['basedir'] . '/' . \basename( (string) $cached );
+		$this->assertSame( 'image/jpeg', ( new \finfo( FILEINFO_MIME_TYPE ) )->file( $file ) );
+
+		Avatar::invalidate_entity( $post_id );
+	}
+
+	/**
+	 * A file with a valid image header that the editor cannot decode is not cached.
+	 *
+	 * @covers \Activitypub\Cache\File::cache
+	 * @covers \Activitypub\Cache\File::optimize_image
+	 */
+	public function test_cache_rejects_an_image_the_editor_cannot_decode() {
+		$header   = 'IHDR' . \pack( 'NN', 16, 16 ) . "\x08\x06\x00\x00\x00";
+		$tmp_file = \get_temp_dir() . \wp_unique_filename( \get_temp_dir(), 'header-only.png' );
+		\file_put_contents( $tmp_file, "\x89PNG\r\n\x1a\n" . \pack( 'N', 13 ) . $header . \pack( 'N', \crc32( $header ) ) . 'not-image-data' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		$download = static function () use ( $tmp_file ) {
+			return array(
+				'file'      => $tmp_file,
+				'mime_type' => 'image/png',
+			);
+		};
+		$post_id  = self::factory()->post->create();
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$cached = Avatar::cache( 'https://example.com/header-only.png', $post_id );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		$this->assertFalse( $cached );
+		$this->assertFileDoesNotExist( $tmp_file );
+		$this->assertSame( array(), (array) \glob( Avatar::get_storage_paths( $post_id )['basedir'] . '/*' ) );
+	}
+
+	/**
+	 * A file the image editor cannot read is not cached and leaves nothing behind.
+	 *
+	 * @covers \Activitypub\Cache\File::cache
+	 * @covers \Activitypub\Cache\File::optimize_image
+	 */
+	public function test_cache_rejects_what_the_editor_cannot_read() {
+		$post_id  = self::factory()->post->create();
+		$fake     = self::image_download();
+		$tmp_file = $fake['file'];
+		\file_put_contents( $tmp_file, 'not an image' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		$download = static function () use ( $fake ) {
+			return $fake;
+		};
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$cached = Avatar::cache( 'https://example.com/fake.png', $post_id );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		$this->assertFalse( $cached );
+		$this->assertFileDoesNotExist( $tmp_file );
+		$this->assertSame( array(), (array) \glob( Avatar::get_storage_paths( $post_id )['basedir'] . '/*' ) );
+	}
+
+	/**
+	 * A file whose extension does not match its content gets a name of its own, with the extension of its content.
+	 *
+	 * @covers \Activitypub\Cache\File::validate_mime_type
+	 */
+	public function test_validate_mime_type_gives_the_file_its_own_name() {
+		$download = self::image_download();
+		$file     = \preg_replace( '/\.jpg$/', '.txt', $download['file'] );
+		\rename( $download['file'], $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
+
+		$method = new \ReflectionMethod( Avatar::class, 'validate_mime_type' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+		$result = $method->invoke( null, $file );
+
+		$this->assertIsString( $result );
+		$this->assertSame( 'jpg', \pathinfo( $result, PATHINFO_EXTENSION ) );
+		$this->assertStringNotContainsString( \pathinfo( $file, PATHINFO_FILENAME ), \basename( $result ) );
+		$this->assertFileExists( $result );
+		$this->assertFileDoesNotExist( $file );
+
+		\wp_delete_file( $result );
+	}
+
+	/**
+	 * Only the names the cache gives its files are served.
+	 *
+	 * @covers \Activitypub\Cache\File::get
+	 */
+	public function test_get_serves_only_the_names_the_cache_gives() {
+		$url  = 'https://example.com/image';
+		$dir  = Avatar::get_storage_paths( 'get-images' )['basedir'];
+		$hash = \md5( $url );
+		\wp_mkdir_p( $dir );
+		foreach ( array( 'txt', 'webp', 'gif', 'bmp' ) as $extension ) {
+			\file_put_contents( "{$dir}/{$hash}.{$extension}", 'file' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		}
+
+		$this->assertFalse( Avatar::get( $url, 'get-images' ) );
+
+		\file_put_contents( "{$dir}/{$hash}.png", 'file' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		$this->assertStringEndsWith( "/{$hash}.png", (string) Avatar::get( $url, 'get-images' ) );
+
+		Avatar::delete_directory( $dir );
+	}
+
+	/**
+	 * The download goes to a temporary file of the plugin's own, and stops one byte over the size limit.
+	 *
+	 * @covers \Activitypub\Cache\File::cache
+	 */
+	public function test_download_is_streamed_with_a_size_limit() {
+		$url     = 'https://example.com/image.jpg';
+		$request = array();
+		$respond = static function ( $pre, $args, $request_url ) use ( $url, &$request ) {
+			if ( $request_url !== $url ) {
+				return $pre;
+			}
+			$request = $args;
+
+			return new \WP_Error( 'http_request_failed', 'Stopped by the test.' );
+		};
+
+		\add_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+		\add_filter( 'pre_http_request', $respond, 10, 3 );
+		$cached = Avatar::cache( $url, self::factory()->post->create() );
+		\remove_filter( 'pre_http_request', $respond );
+		\remove_filter( 'activitypub_cache_is_safe_url', '__return_true' );
+
+		$this->assertFalse( $cached );
+		$this->assertTrue( $request['stream'] );
+		$this->assertSame( Avatar::MAX_FILE_SIZE + 1, $request['limit_response_size'] );
+		$this->assertTrue( $request['reject_unsafe_urls'] );
+		$this->assertStringStartsWith( 'activitypub-cache', \basename( $request['filename'] ) );
+		$this->assertFileDoesNotExist( $request['filename'] );
+	}
+
+	/**
+	 * Only a valid `updated` newer than the cached file downloads it again, not one in the future or an invalid one.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_updated_in_the_future_does_not_download_again() {
+		$post_id   = self::factory()->post->create();
+		$url       = 'https://example.com/avatar.jpg';
+		$downloads = 0;
+		$download  = static function () use ( &$downloads ) {
+			++$downloads;
+
+			return self::image_download();
+		};
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$cached = Avatar::get_or_cache( $url, $post_id );
+		foreach ( array( '2099-01-01T00:00:00Z', 'not a date' ) as $updated ) {
+			$this->assertSame( $cached, Avatar::get_or_cache( $url, $post_id, array( 'updated' => $updated ) ), $updated );
+		}
+		$this->assertSame( 1, $downloads );
+
+		// A real update downloads again.
+		$file = Avatar::get_storage_paths( $post_id )['basedir'] . '/' . \basename( $cached );
+		\touch( $file, \time() - HOUR_IN_SECONDS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
+		\clearstatcache();
+		Avatar::get_or_cache( $url, $post_id, array( 'updated' => \gmdate( 'c', \time() - MINUTE_IN_SECONDS ) ) );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		$this->assertSame( 2, $downloads );
+
+		Avatar::invalidate_entity( $post_id );
+	}
 
 	/**
 	 * Test that is_enabled returns true by default.
@@ -39,9 +748,11 @@ class Test_File extends WP_UnitTestCase {
 
 	/**
 	 * Test get_storage_paths returns correct structure.
+	 *
+	 * Uses Media, because Avatar names its folders after a hash of the actor id.
 	 */
 	public function test_get_storage_paths() {
-		$paths = Avatar::get_storage_paths( 123 );
+		$paths = Media::get_storage_paths( 123 );
 
 		$this->assertIsArray( $paths );
 		$this->assertArrayHasKey( 'basedir', $paths );
@@ -163,7 +874,7 @@ class Test_File extends WP_UnitTestCase {
 	/**
 	 * A converted file keeps the name the cache looks it up under.
 	 *
-	 * A WebP source is already named after its hash, and sidestepping that name leaves a copy
+	 * A WebP source can already be named after its hash, and sidestepping that name leaves a copy
 	 * behind on every request, because the lookup only finds the hash.
 	 *
 	 * @covers \Activitypub\Cache\File::optimize_image
@@ -179,7 +890,7 @@ class Test_File extends WP_UnitTestCase {
 		$url       = 'https://example.com/avatar.webp';
 		$downloads = 0;
 
-		// The remote file is a WebP, so the cached file is named `<hash>.webp` before it is optimized.
+		// The remote file is a WebP, named like the file the cache will look for.
 		$mock_download = function ( $result, $download_url ) use ( $url, $editor, &$downloads ) {
 			if ( $download_url !== $url ) {
 				return $result;
@@ -207,7 +918,7 @@ class Test_File extends WP_UnitTestCase {
 		$paths = Avatar::get_storage_paths( $post_id );
 		$files = \glob( $paths['basedir'] . '/*' );
 
-		$this->assertStringEndsWith( \md5( $url ) . '.webp', $cached, 'The cached file is named after the URL.' );
+		$this->assertStringEndsWith( \md5( $url ) . '.png', $cached, 'The cached file is named after the URL.' );
 		$this->assertSame( $cached, $again, 'The second request finds the cached file.' );
 		$this->assertSame( 1, $downloads, 'The file is downloaded once.' );
 		$this->assertCount( 1, $files, 'Only one copy of the file is kept.' );
@@ -479,5 +1190,34 @@ class Test_File extends WP_UnitTestCase {
 		} finally {
 			Avatar::delete_directory( $dir );
 		}
+	}
+
+	/**
+	 * A cached file is still found when `updated` is not a string.
+	 *
+	 * @covers \Activitypub\Cache\File::get_or_cache
+	 */
+	public function test_get_or_cache_ignores_updated_of_wrong_type() {
+		$post_id  = self::factory()->post->create();
+		$url      = 'https://example.com/emoji-updated';
+		$download = static function () {
+			$file = \get_temp_dir() . \wp_unique_filename( \get_temp_dir(), 'source.png' );
+			\imagepng( \imagecreatetruecolor( 10, 10 ), $file );
+
+			return array(
+				'file'      => $file,
+				'mime_type' => 'image/png',
+			);
+		};
+
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$first  = Avatar::get_or_cache( $url, $post_id );
+		$second = Avatar::get_or_cache( $url, $post_id, array( 'updated' => array( 'x' ) ) );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		$this->assertNotEmpty( $first );
+		$this->assertSame( $first, $second );
+
+		Avatar::invalidate_entity( $post_id );
 	}
 }

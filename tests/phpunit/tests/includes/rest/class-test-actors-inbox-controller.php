@@ -9,12 +9,15 @@ namespace Activitypub\Tests\Rest;
 
 use Activitypub\Application;
 use Activitypub\Collection\Actors;
+use Activitypub\Collection\Followers;
 use Activitypub\Collection\Inbox as Inbox_Collection;
 use Activitypub\Collection\Outbox;
 use Activitypub\Handler\Feature_Request;
 use Activitypub\OAuth\Scope;
 use Activitypub\Rest\Server;
 use Activitypub\Tests\OAuth_Token_Stub;
+
+use function Activitypub\get_authority;
 
 /**
  * Test class for Actors_Inbox_Controller.
@@ -132,6 +135,91 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 	}
 
 	/**
+	 * Test that activity types that are not text are rejected.
+	 *
+	 * @covers ::register_routes
+	 */
+	public function test_create_item_rejects_activity_type_that_is_not_text() {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+
+		foreach ( array( array( 'Create' ), array( 'name' => 'Create' ), 1 ) as $type ) {
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/users/1/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body(
+				\wp_json_encode(
+					array(
+						'id'     => 'https://remote.example/@id',
+						'type'   => $type,
+						'actor'  => 'https://remote.example/@test',
+						'object' => array(
+							'id'      => 'https://remote.example/post/test',
+							'type'    => 'Note',
+							'content' => 'Hi.',
+						),
+					)
+				)
+			);
+
+			$response = \rest_do_request( $request );
+
+			$this->assertSame( 400, $response->get_status() );
+			$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		}
+
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+	}
+
+	/**
+	 * Data provider for actors that cannot be read.
+	 *
+	 * @return array[] Test cases: [ actor ].
+	 */
+	public function data_unreadable_actor() {
+		return array(
+			'object without id' => array( array( 'type' => 'Person' ) ),
+			'empty object'      => array( new \stdClass() ),
+			'empty list'        => array( array() ),
+			'empty string'      => array( '' ),
+			'list without ids'  => array( array( array( 'type' => 'Person' ) ) ),
+		);
+	}
+
+	/**
+	 * A delivery whose actor cannot be read is rejected, whatever its type.
+	 *
+	 * @dataProvider data_unreadable_actor
+	 * @covers ::register_routes
+	 *
+	 * @param mixed $actor The actor value.
+	 */
+	public function test_unreadable_actor_is_rejected( $actor ) {
+		$types = array( 'Create', 'Update', 'Delete', 'Undo', 'Follow', 'Like', 'Announce', 'Accept', 'Reject', 'Move', 'QuoteRequest', 'FeatureRequest' );
+
+		foreach ( $types as $type ) {
+			$json = array(
+				'id'     => 'https://remote.example/activities/1',
+				'type'   => $type,
+				'actor'  => $actor,
+				'object' => array(
+					'id'      => 'https://other.example/notes/1',
+					'type'    => 'Note',
+					'content' => 'Hello',
+				),
+			);
+
+			$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/users/1/inbox' );
+			$request->set_header( 'Content-Type', 'application/activity+json' );
+			$request->set_body( \wp_json_encode( $json ) );
+
+			$response = \rest_do_request( $request );
+
+			// Some types check their object first, before the sender is checked.
+			$this->assertSame( 400, $response->get_status(), $type );
+			$this->assertContains( $response->get_data()['code'], array( 'activitypub_actor_without_id', 'rest_invalid_param' ), $type );
+		}
+	}
+
+	/**
 	 * An inbox activity that omits `actor` but is signed (e.g. Mastodon's FeatureRequest,
 	 * FEP-7aa9) must be accepted: the actor is backfilled from the signature keyId, the
 	 * activity is stored, and the handler can respond.
@@ -231,6 +319,45 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 		$this->assertEquals( 202, $response->get_status() );
 
 		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+	}
+
+	/**
+	 * A Follow of another server's actor, delivered to a local inbox, adds no follower.
+	 *
+	 * @covers ::create_item
+	 */
+	public function test_follow_of_other_actor_adds_no_follower() {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+
+		$actor_url              = 'https://example.com/users/alice';
+		$mock_metadata_callback = function () use ( $actor_url ) {
+			return array(
+				'id'                => $actor_url,
+				'type'              => 'Person',
+				'preferredUsername' => 'alice',
+				'inbox'             => 'https://example.com/inbox',
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $mock_metadata_callback );
+
+		$json = array(
+			'id'     => 'https://example.com/activities/follow-bob',
+			'type'   => 'Follow',
+			'actor'  => $actor_url,
+			'object' => 'https://remote.example/actors/1',
+		);
+
+		$request = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/actors/' . self::$user_id . '/inbox' );
+		$request->set_header( 'Content-Type', 'application/activity+json' );
+		$request->set_body( \wp_json_encode( $json ) );
+
+		$response = \rest_do_request( $request );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $mock_metadata_callback );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+
+		$this->assertEquals( 202, $response->get_status() );
+		$this->assertCount( 0, Followers::get_many( self::$user_id ), 'A Follow of another actor should not add a follower.' );
 	}
 
 	/**
@@ -335,6 +462,35 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 		$response = \rest_do_request( $request );
 		$this->assertEquals( 202, $response->get_status() );
 
+		// Image-only replies must pass the same REST validation as text replies.
+		\update_option( 'activitypub_allow_comment_images', '1' );
+		unset( $json['object']['content'] );
+		$json['id']                  .= '/image';
+		$json['object']['id']        .= '/image';
+		$json['object']['attachment'] = array(
+			'type' => 'Image',
+			'url'  => 'https://example.com/photo.jpg',
+		);
+		$request                      = new \WP_REST_Request( 'POST', '/' . ACTIVITYPUB_REST_NAMESPACE . '/users/1/inbox' );
+		$request->set_header( 'Content-Type', 'application/activity+json' );
+		$request->set_body( \wp_json_encode( $json ) );
+		$this->assertSame( 202, \rest_do_request( $request )->get_status() );
+		foreach ( array(
+			42,
+			true,
+			array(
+				'type' => 'Image',
+				'url'  => 42,
+			),
+			'/photo.jpg',
+			'//remote.example/photo.jpg',
+		) as $url ) {
+			$json['object']['attachment']['url'] = $url;
+			$request->set_body( \wp_json_encode( $json ) );
+			$this->assertSame( 400, \rest_do_request( $request )->get_status() );
+		}
+		\delete_option( 'activitypub_allow_comment_images' );
+
 		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
 	}
 
@@ -422,8 +578,14 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 	 * @covers ::create_item
 	 */
 	public function test_user_inbox_post_verification() {
+		// The test sends the request to the inbox path, which needs pretty permalinks.
+		$this->set_permalink_structure( '/%postname%/' );
+
 		$remote_object_filter = function ( $json, $actor ) {
 			$public_key = Actors::get_public_key( self::$user_id );
+
+			// The key is fetched by its keyId; like a real server, answer with the actor's id without the fragment.
+			$actor = \strip_fragment_from_url( $actor );
 
 			// Return ActivityPub Profile with signature.
 			return array(
@@ -467,7 +629,7 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 				'headers'     => array(
 					'Content-Type' => 'application/activity+json',
 					'Date'         => \gmdate( 'D, d M Y H:i:s T' ),
-					'Host'         => \wp_parse_url( $actor->get_inbox(), PHP_URL_HOST ),
+					'Host'         => get_authority( $actor->get_inbox() ),
 				),
 			),
 			$actor->get_inbox()
@@ -485,7 +647,11 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 		$request->set_body( $args['body'] );
 		$request->set_headers( $args['headers'] );
 
-		$response = \rest_do_request( $request );
+		// Signature verification reads the query string from the actual HTTP request URI.
+		$server                 = $_SERVER;
+		$_SERVER['REQUEST_URI'] = $route;
+		$response               = \rest_do_request( $request );
+		$_SERVER                = $server;
 		$this->assertEquals( 202, $response->get_status() );
 
 		\remove_filter( 'activitypub_pre_http_get_remote_object', $remote_object_filter );

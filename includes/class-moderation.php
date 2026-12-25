@@ -40,12 +40,68 @@ class Moderation {
 	);
 
 	/**
+	 * Activities that only take back what their sender sent, so no block stops them.
+	 *
+	 * A block keeps an actor's content out. Stopping its Delete or Undo would keep that content in
+	 * instead, and stopping its Reject would leave our Follow pending; whether the sender owns what
+	 * it takes back is for the handler to check. Update is not one: it changes what is shown.
+	 */
+	const RETRACTION_TYPES = array( 'Delete', 'Undo', 'Reject' );
+
+	/**
 	 * Option key for site-wide blocked keywords.
 	 */
 	const OPTION_KEYS = array(
 		self::TYPE_DOMAIN  => 'activitypub_site_blocked_domains',
 		self::TYPE_KEYWORD => 'activitypub_site_blocked_keywords',
 	);
+
+	/**
+	 * Check if an owner of the local content an activity targets has blocked it.
+	 *
+	 * The inbox checks recipient blocks per recipient, but a reply, a reaction or a quote lands on
+	 * someone's post or comment, and that owner is not always among the recipients (the actor's local
+	 * followers, a mention, or nobody at all). So the owner decides for the whole activity, before
+	 * any handler sees it: the author of a post whose type the site publishes, and the author of a
+	 * local comment it targets. A cached remote object has no owner, whoever its `post_author` is,
+	 * because it sits in several users' streams; a received comment is stored without a user.
+	 *
+	 * @since 9.4.0
+	 *
+	 * @param Activity $activity The activity.
+	 * @return bool True if an owner blocked it, false otherwise.
+	 */
+	public static function activity_is_blocked_by_content_owner( $activity ) {
+		$data    = $activity->to_array( false );
+		$object  = $data['object'] ?? null;
+		$targets = array( object_to_id( $object ), object_to_id( $object['inReplyTo'] ?? null ), get_quote_url( $data ) );
+
+		$owners = array();
+		foreach ( \array_unique( \array_filter( $targets, 'is_string' ) ) as $url ) {
+			// Resolved the way the interaction is stored, so a reply to a received comment finds its post.
+			$comment_id = url_to_commentid( $url );
+			$post_id    = get_target_post_id( $url, $comment_id );
+			$post       = $post_id ? \get_post( $post_id ) : null;
+
+			if ( $post && $post->post_author && \post_type_supports( $post->post_type, 'activitypub' ) ) {
+				$owners[] = (int) $post->post_author;
+			}
+
+			$comment = $comment_id ? \get_comment( $comment_id ) : null;
+			$user_id = $comment ? (int) $comment->user_id : 0;
+			if ( $user_id ) {
+				$owners[] = $user_id;
+			}
+		}
+
+		foreach ( \array_unique( $owners ) as $owner ) {
+			if ( self::activity_is_blocked_for_user( $activity, $owner ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
 
 	/**
 	 * Check if an activity should be blocked for a specific user.
@@ -55,7 +111,7 @@ class Moderation {
 	 * @return bool True if blocked, false otherwise.
 	 */
 	public static function activity_is_blocked( $activity, $user_id = null ) {
-		if ( ! $activity instanceof Activity ) {
+		if ( ! $activity instanceof Activity || \in_array( $activity->get_type(), self::RETRACTION_TYPES, true ) ) {
 			return false;
 		}
 
@@ -69,11 +125,51 @@ class Moderation {
 			return true;
 		}
 
+		// Then the blocks of whoever owns the local content the activity targets.
+		if ( self::activity_is_blocked_by_content_owner( $activity ) ) {
+			return true;
+		}
+
 		$remote_addr = \sanitize_text_field( \wp_unslash( $_SERVER['REMOTE_ADDR'] ?? '' ) );
 		$user_agent  = \sanitize_text_field( \wp_unslash( $_SERVER['HTTP_USER_AGENT'] ?? '' ) );
 
 		// Fall back to WordPress comment disallowed list.
-		return \wp_check_comment_disallowed_list( $activity->to_json( false ), '', '', $activity->get_content(), $remote_addr, $user_agent );
+		// An activity without content (Follow, Like, Delete) has none, and core matches strings only.
+		return \wp_check_comment_disallowed_list( $activity->to_json( false ), '', '', (string) $activity->get_content(), $remote_addr, $user_agent );
+	}
+
+	/**
+	 * Check if an object that was fetched, not received, should be blocked.
+	 *
+	 * Such an object never passes an inbox, so it is checked here as the `Create` of its author:
+	 * against the blocks of the site and those of whoever owns the local content it targets.
+	 * The request that fetches it belongs to whoever asked for it, not to the author, so its
+	 * address and user agent are left out of the disallowed list.
+	 *
+	 * @since unreleased
+	 *
+	 * @param array $activity_object The fetched object.
+	 *
+	 * @return bool True if blocked, false otherwise.
+	 */
+	public static function object_is_blocked( $activity_object ) {
+		$activity = Activity::init_from_array(
+			array(
+				// Without an id of its own the activity would build one from the object's dates.
+				'id'     => object_to_id( $activity_object ),
+				'type'   => 'Create',
+				'actor'  => object_to_id( $activity_object['attributedTo'] ?? null ),
+				'object' => $activity_object,
+			)
+		);
+
+		if ( ! $activity instanceof Activity ) {
+			return true;
+		}
+
+		return self::activity_is_blocked_site_wide( $activity ) ||
+			self::activity_is_blocked_by_content_owner( $activity ) ||
+			\wp_check_comment_disallowed_list( $activity->to_json( false ), '', '', (string) $activity->get_content(), '', '' );
 	}
 
 	/**
@@ -245,7 +341,7 @@ class Moderation {
 	 */
 	public static function get_user_blocks( $user_id ) {
 		return array(
-			'actors'   => \wp_list_pluck( Blocked_Actors::get_many( $user_id ), 'guid' ),
+			'actors'   => \array_map( '\Activitypub\unescape_guid', \wp_list_pluck( Blocked_Actors::get_many( $user_id ), 'guid' ) ),
 			'domains'  => \get_user_meta( $user_id, self::USER_META_KEYS[ self::TYPE_DOMAIN ], true ) ?: array(),
 			'keywords' => \get_user_meta( $user_id, self::USER_META_KEYS[ self::TYPE_KEYWORD ], true ) ?: array(),
 		);
@@ -363,7 +459,7 @@ class Moderation {
 	 */
 	public static function get_site_blocks() {
 		return array(
-			'actors'   => \wp_list_pluck( Blocked_Actors::get_many( Actors::BLOG_USER_ID ), 'guid' ),
+			'actors'   => \array_map( '\Activitypub\unescape_guid', \wp_list_pluck( Blocked_Actors::get_many( Actors::BLOG_USER_ID ), 'guid' ) ),
 			'domains'  => \get_option( self::OPTION_KEYS[ self::TYPE_DOMAIN ], array() ),
 			'keywords' => \get_option( self::OPTION_KEYS[ self::TYPE_KEYWORD ], array() ),
 		);
@@ -523,10 +619,9 @@ class Moderation {
 		 * whether resolving is worth a request, but the id it resolves to can be on another host
 		 * and still be blocked.
 		 */
-		return ! \is_wp_error( $object )
-			&& isset( $object['id'] )
-			&& \is_string( $object['id'] )
-			&& self::uri_matches_actors( $object['id'], $blocked_actors );
+		$id = \is_wp_error( $object ) ? null : object_to_id( $object );
+
+		return $id && self::uri_matches_actors( $id, $blocked_actors );
 	}
 
 	/**
@@ -537,8 +632,18 @@ class Moderation {
 	 * @return bool True if blocked, false otherwise.
 	 */
 	private static function check_activity_against_blocks( $activity, $blocks ) {
+		// Site-wide, recipient and owner blocks all end here.
+		if ( \in_array( $activity->get_type(), self::RETRACTION_TYPES, true ) ) {
+			return false;
+		}
+
 		// Extract actor information.
-		$actor_id = object_to_uri( $activity->get_actor() );
+		$actor_id = object_to_id( $activity->get_actor() );
+
+		// Without a readable actor, neither the blocked actors nor their domains can be checked.
+		if ( ! $actor_id ) {
+			return true;
+		}
 
 		/*
 		 * Domains are checked before anything that goes to the network: the webfinger lookup
@@ -549,7 +654,7 @@ class Moderation {
 			$hosts = array(
 				Webfinger::get_host( $actor_id ),
 				Webfinger::get_host( $activity->get_id() ),
-				Webfinger::get_host( object_to_uri( $activity->get_object() ) ),
+				Webfinger::get_host( object_to_id( $activity->get_object() ) ),
 			);
 
 			if ( self::hosts_are_blocked( $hosts, $blocks['domains'] ) ) {

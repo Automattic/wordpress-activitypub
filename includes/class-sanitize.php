@@ -131,7 +131,7 @@ class Sanitize {
 			if ( \is_wp_error( $actor ) ) {
 				$uris[] = $uri;
 			} else {
-				$uris[] = \sanitize_url( $actor->guid );
+				$uris[] = \sanitize_url( unescape_guid( $actor->guid ) );
 			}
 		}
 
@@ -274,7 +274,7 @@ class Sanitize {
 	/**
 	 * Sanitize an attachment ID that must point to an image. Returns 0 for anything else.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param int|string $value The value to sanitize.
 	 *
@@ -349,7 +349,7 @@ class Sanitize {
 		 * delimiter would reach the block parser. Encoding the opening bracket leaves the
 		 * text looking identical to a reader and unparseable to the shortcode regex.
 		 */
-		return \str_replace( '[', '&#91;', $content );
+		return encode_shortcode_brackets( $content );
 	}
 
 	/**

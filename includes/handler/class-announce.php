@@ -7,15 +7,18 @@
 
 namespace Activitypub\Handler;
 
+use Activitypub\Activity\Activity;
 use Activitypub\Collection\Actors;
 use Activitypub\Collection\Interactions;
 use Activitypub\Comment;
+use Activitypub\Moderation;
 use Activitypub\Proxy;
 
+use function Activitypub\camel_to_snake_case;
 use function Activitypub\is_activity;
 use function Activitypub\is_activity_public;
 use function Activitypub\is_same_host;
-use function Activitypub\object_to_uri;
+use function Activitypub\object_to_id;
 
 /**
  * Handle Create requests.
@@ -58,7 +61,7 @@ class Announce {
 
 		self::maybe_save_announce( $announcement, $user_ids );
 
-		$object_url = object_to_uri( $announcement['object'] );
+		$object_url = object_to_id( $announcement['object'] );
 
 		/*
 		 * The filter below recognizes the request by its URL, and `Proxy::get()` drops the
@@ -96,12 +99,32 @@ class Announce {
 		}
 
 		/*
+		 * Like the inbox, which accepts only a string id and reads the actor as its id:
+		 * the handlers store and compare both as strings.
+		 */
+		$actor = object_to_id( $object['actor'] ?? null );
+		if ( ! $actor || ( isset( $object['id'] ) && ! \is_string( $object['id'] ) ) ) {
+			return;
+		}
+		$object['actor'] = $actor;
+
+		/*
+		 * The fetch proves who wrote the activity, not that its actor sends it now. So only what
+		 * groups relay for their members (FEP-1b12) is handed on: posts, their edits and deletions,
+		 * and votes. Every other activity is only taken from its actor's own delivery. An announced
+		 * Announce is not handed on either, so a chain of them ends here.
+		 */
+		if ( ! \in_array( $object['type'], array( 'Create', 'Update', 'Delete', 'Like', 'Dislike' ), true ) ) {
+			return;
+		}
+
+		/*
 		 * Only an actor's own server may vouch for an activity attributed to it, so the
 		 * host it was fetched from must equal its actor's host — the same key-host ==
 		 * actor-host binding verify_key_id() enforces for signed requests, generalised
 		 * to every relayed activity type.
 		 */
-		if ( ! is_same_host( $object_url, $object['actor'] ?? '' ) ) {
+		if ( ! is_same_host( $object_url, $object['actor'] ) ) {
 			return;
 		}
 
@@ -116,13 +139,32 @@ class Announce {
 		 * already authoritative for those. Binding them here would drop relayed activities that
 		 * legitimately omit an id.
 		 */
-		$declared_id = isset( $object['id'] ) && \is_string( $object['id'] ) ? $object['id'] : '';
+		$declared_id = $object['id'] ?? '';
 
-		if ( '' !== $declared_id && ! is_same_host( $declared_id, $object['actor'] ?? '' ) ) {
+		if ( '' !== $declared_id && ! is_same_host( $declared_id, $object['actor'] ) ) {
 			return;
 		}
 
-		$type = \strtolower( $object['type'] );
+		// The inbox checked its blocks against the Announce, not against the activity it carries.
+		$inner = Activity::init_from_array( $object );
+		if ( Moderation::activity_is_blocked( $inner ) ) {
+			return;
+		}
+
+		$user_ids = \array_values(
+			\array_filter(
+				(array) $user_ids,
+				static function ( $user_id ) use ( $inner ) {
+					return ! Moderation::activity_is_blocked_for_user( $inner, $user_id );
+				}
+			)
+		);
+
+		if ( ! $user_ids ) {
+			return;
+		}
+
+		$type = camel_to_snake_case( $object['type'] );
 
 		/**
 		 * Fires after an Announce has been received.
@@ -153,7 +195,7 @@ class Announce {
 	 * @return void
 	 */
 	public static function maybe_save_announce( $activity, $user_ids ) {
-		$url = object_to_uri( $activity );
+		$url = object_to_id( $activity );
 
 		if ( empty( $url ) ) {
 			return;
@@ -167,7 +209,7 @@ class Announce {
 
 		// If the object is a Create activity, extract the actual object from it.
 		if ( isset( $activity['object']['type'] ) && 'Create' === $activity['object']['type'] ) {
-			$activity['object'] = object_to_uri( $activity['object']['object'] );
+			$activity['object'] = object_to_id( $activity['object']['object'] );
 		}
 
 		$success = false;

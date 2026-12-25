@@ -75,7 +75,7 @@ class Settings_Fields {
 		// Add settings fields.
 		\add_settings_field(
 			'activitypub_actor_mode',
-			\__( 'Enable profiles by type', 'activitypub' ),
+			\__( 'Profile Options', 'activitypub' ),
 			array( self::class, 'render_actor_mode_field' ),
 			'activitypub_settings',
 			'activitypub_profiles'
@@ -177,7 +177,8 @@ class Settings_Fields {
 			\esc_html__( 'Blocked Domains', 'activitypub' ),
 			array( self::class, 'render_site_blocked_domains_field' ),
 			'activitypub_settings',
-			'activitypub_moderation'
+			'activitypub_moderation',
+			array( 'label_for' => 'new_site_domain' )
 		);
 
 		\add_settings_field(
@@ -185,7 +186,8 @@ class Settings_Fields {
 			\esc_html__( 'Blocked Keywords', 'activitypub' ),
 			array( self::class, 'render_site_blocked_keywords_field' ),
 			'activitypub_settings',
-			'activitypub_moderation'
+			'activitypub_moderation',
+			array( 'label_for' => 'new_site_keyword' )
 		);
 
 		\add_settings_field(
@@ -193,7 +195,8 @@ class Settings_Fields {
 			\esc_html__( 'Blocklist Subscriptions', 'activitypub' ),
 			array( self::class, 'render_blocklist_subscriptions_field' ),
 			'activitypub_settings',
-			'activitypub_moderation'
+			'activitypub_moderation',
+			array( 'label_for' => 'new_blocklist_subscription_url' )
 		);
 	}
 
@@ -222,40 +225,45 @@ class Settings_Fields {
 			<div class="row">
 				<input type="radio" id="actor-mode" name="activitypub_actor_mode" value="<?php echo \esc_attr( ACTIVITYPUB_ACTOR_MODE ); ?>" <?php \checked( ACTIVITYPUB_ACTOR_MODE, $value ); ?> />
 				<div>
-					<label for="actor-mode"><strong><?php \esc_html_e( 'Author Profiles Only', 'activitypub' ); ?></strong></label>
+					<label for="actor-mode"><strong><?php \esc_html_e( 'Author only', 'activitypub' ); ?></strong></label>
 					<p class="description">
-						<?php echo \wp_kses( \__( 'Every author on this blog (with the <code>activitypub</code> capability) gets their own ActivityPub profile.', 'activitypub' ), array( 'code' => array() ) ); ?>
-						<strong>
-							<?php
-							echo \wp_kses(
-								\sprintf(
+						<?php
+						echo \wp_kses(
+							\sprintf(
 								// translators: %s is a URL.
-									\__( 'You can add/remove the capability in the <a href="%s">user settings.</a>', 'activitypub' ),
-									\admin_url( '/users.php' )
-								),
-								array( 'a' => array( 'href' => array() ) )
-							);
-							?>
-						</strong>
-						<?php echo \wp_kses( \__( 'Select all the users you want to update, choose the method from the drop-down list and click on the "Apply" button.', 'activitypub' ), array( 'code' => array() ) ); ?>
+								\__( 'Each author has their own profile. Posts come from the author who wrote them, not the blog. You can choose which users get one on the <a href="%s">Users screen</a>.', 'activitypub' ),
+								\esc_url( \admin_url( 'users.php' ) )
+							),
+							array( 'a' => array( 'href' => array() ) )
+						);
+						?>
 					</p>
 				</div>
 			</div>
 			<div class="row">
 				<input type="radio" id="blog-mode" name="activitypub_actor_mode" value="<?php echo \esc_attr( ACTIVITYPUB_BLOG_MODE ); ?>" <?php \checked( ACTIVITYPUB_BLOG_MODE, $value ); ?> />
 				<div>
-					<label for="blog-mode"><strong><?php \esc_html_e( 'Blog profile only', 'activitypub' ); ?></strong></label>
+					<label for="blog-mode"><strong><?php \esc_html_e( 'Blog only', 'activitypub' ); ?></strong></label>
 					<p class="description">
-						<?php \esc_html_e( 'Your blog becomes a single ActivityPub profile and every post will be published under this profile instead of the individual author profiles.', 'activitypub' ); ?>
+						<?php \esc_html_e( 'Your blog has one shared profile. All posts come from the blog, not individual authors.', 'activitypub' ); ?>
 					</p>
 				</div>
 			</div>
 			<div class="row">
 				<input type="radio" id="actor-blog-mode" name="activitypub_actor_mode" value="<?php echo \esc_attr( ACTIVITYPUB_ACTOR_AND_BLOG_MODE ); ?>" <?php \checked( ACTIVITYPUB_ACTOR_AND_BLOG_MODE, $value ); ?> />
 				<div>
-					<label for="actor-blog-mode"><strong><?php \esc_html_e( 'Both author and blog profiles', 'activitypub' ); ?></strong></label>
+					<label for="actor-blog-mode"><strong><?php \esc_html_e( 'Author and blog', 'activitypub' ); ?></strong></label>
 					<p class="description">
-						<?php \esc_html_e( "This combines both modes. Users can be followed individually, while following the blog will show boosts of individual user's posts.", 'activitypub' ); ?>
+						<?php
+						echo \wp_kses(
+							\sprintf(
+								// translators: %s is a URL.
+								\__( 'Each author has their own profile, and so does your blog. People can follow an author or the whole blog. You can choose which users get one on the <a href="%s">Users screen</a>.', 'activitypub' ),
+								\esc_url( \admin_url( 'users.php' ) )
+							),
+							array( 'a' => array( 'href' => array() ) )
+						);
+						?>
 					</p>
 			</div>
 		</div>
@@ -378,9 +386,11 @@ class Settings_Fields {
 			return;
 		}
 
-		$allow_likes   = \get_option( 'activitypub_allow_likes', '1' );
-		$allow_reposts = \get_option( 'activitypub_allow_reposts', '1' );
-		$auto_approve  = \get_option( 'activitypub_auto_approve_reactions', '0' );
+		$allow_likes    = \get_option( 'activitypub_allow_likes', '1' );
+		$allow_reposts  = \get_option( 'activitypub_allow_reposts', '1' );
+		$allow_dislikes = \get_option( 'activitypub_allow_dislikes', '0' );
+		$auto_approve   = \get_option( 'activitypub_auto_approve_reactions', '0' );
+		$images         = \get_option( 'activitypub_allow_comment_images', '0' );
 		?>
 		<fieldset>
 			<p>
@@ -395,6 +405,12 @@ class Settings_Fields {
 					<?php \esc_html_e( 'Receive reblogs (boosts)', 'activitypub' ); ?>
 				</label>
 			</p>
+			<p>
+				<label>
+					<input type="checkbox" name="activitypub_allow_dislikes" value="1" <?php \checked( '1', $allow_dislikes ); ?> />
+					<?php \esc_html_e( 'Receive dislikes (downvotes from platforms like Lemmy)', 'activitypub' ); ?>
+				</label>
+			</p>
 			<p class="interactions description"><?php \esc_html_e( 'Types of interactions from the Fediverse your blog should accept.', 'activitypub' ); ?></p>
 			<p>
 				<label>
@@ -402,6 +418,13 @@ class Settings_Fields {
 					<?php \esc_html_e( 'Auto approve reactions', 'activitypub' ); ?>
 				</label>
 			</p>
+			<p>
+				<label>
+					<input type="checkbox" name="activitypub_allow_comment_images" value="1" <?php \checked( '1', $images ); ?> />
+					<?php \esc_html_e( 'Show images attached to replies', 'activitypub' ); ?>
+				</label>
+			</p>
+			<p class="description"><?php \esc_html_e( 'WordPress does not show images in comments. With this option, images that people attach to their Fediverse replies are shown below the comment text. Images that are not cached, for example with remote caching turned off, are loaded from the server of the person who replied.', 'activitypub' ); ?></p>
 		</fieldset>
 		<?php
 	}
@@ -525,7 +548,7 @@ class Settings_Fields {
 				)
 			);
 			?>
-			<?php echo \wp_kses( \__( 'You can find a list of public relays on <a href="https://relaylist.com/" target="_blank">relaylist.com</a> or on <a href="https://fedidb.org/software/activity-relay" target="_blank">FediDB</a>.', 'activitypub' ), 'default' ); ?>
+			<?php echo \wp_kses( \__( 'You can find a list of public relays on <a href="https://fedidb.com/software/activity-relay" target="_blank">FediDB</a>.', 'activitypub' ), 'default' ); ?>
 		</p>
 		<?php
 	}

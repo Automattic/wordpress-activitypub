@@ -7,6 +7,7 @@
 
 namespace Activitypub\OAuth;
 
+use Activitypub\Http;
 use Activitypub\Sanitize;
 
 use function Activitypub\get_url_authority;
@@ -164,6 +165,15 @@ class Client {
 	 * @return Client|\WP_Error The client or error.
 	 */
 	public static function get( $client_id ) {
+		// Core ignores an empty meta value, so the query would match any client.
+		if ( ! $client_id ) {
+			return new \WP_Error(
+				'activitypub_client_not_found',
+				\__( 'OAuth client not found.', 'activitypub' ),
+				array( 'status' => 404 )
+			);
+		}
+
 		// phpcs:disable WordPress.DB.SlowDBQuery.slow_db_query_meta_key, WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- Client lookup by ID is necessary.
 		$posts = \get_posts(
 			array(
@@ -212,6 +222,10 @@ class Client {
 	 * attacker rewrite the metadata response and inject attacker-controlled
 	 * redirect URIs that preserve the same client_id.
 	 *
+	 * Only during a REST request, because the REST routes count the caller before
+	 * they get here. The consent form on wp-login.php is not counted, and it only
+	 * shows clients that the REST authorize route already discovered.
+	 *
 	 * @param string $client_id The client ID to check.
 	 * @return bool True if the client_id is an HTTPS URL eligible for discovery.
 	 */
@@ -220,7 +234,7 @@ class Client {
 			return false;
 		}
 
-		return 'https' === \strtolower( (string) \wp_parse_url( $client_id, PHP_URL_SCHEME ) );
+		return \wp_is_serving_rest_request() && 'https' === \strtolower( (string) \wp_parse_url( $client_id, PHP_URL_SCHEME ) );
 	}
 
 	/**
@@ -249,7 +263,8 @@ class Client {
 			);
 		}
 
-		if ( $metadata['client_id'] !== $client_id ) {
+		// The id is stored unslashed and through sanitize_text_field(), so it must survive both unchanged to be found again.
+		if ( $metadata['client_id'] !== $client_id || \sanitize_text_field( \wp_unslash( $client_id ) ) !== $client_id ) {
 			return new \WP_Error(
 				'activitypub_client_id_mismatch',
 				\__( 'Client ID in metadata does not match request.', 'activitypub' ),
@@ -329,11 +344,12 @@ class Client {
 		}
 
 		$args = array(
-			'timeout'     => 10,
-			'headers'     => array(
+			'timeout'             => 10,
+			'headers'             => array(
 				'Accept' => 'application/cimd+json, application/json, application/ld+json, application/activity+json',
 			),
-			'redirection' => 0, // CIMDs prohibit following redirects to prevent client impersonation.
+			'redirection'         => 0, // CIMDs prohibit following redirects to prevent client impersonation.
+			'limit_response_size' => Http::SMALL_RESPONSE_SIZE, // The name and the redirect URIs are stored, so the document must not get large.
 		);
 
 		/*
@@ -760,7 +776,7 @@ class Client {
 	 * host and without a user name. The check runs on read to also cover values stored before it existed.
 	 *
 	 * @since 8.1.0
-	 * @since unreleased Only returns http(s) URLs with a host and no user name.
+	 * @since 9.4.0 Only returns http(s) URLs with a host and no user name.
 	 *
 	 * @return string A URL for the client, or empty string if none available.
 	 */
@@ -923,6 +939,9 @@ class Client {
 	 * @return int The number of clients deleted.
 	 */
 	public static function delete_all() {
+		// Revoke the tokens first, the users are found through the client posts.
+		Token::revoke_all();
+
 		$post_ids = \get_posts(
 			array(
 				'post_type'   => self::POST_TYPE,
@@ -935,9 +954,6 @@ class Client {
 		foreach ( $post_ids as $post_id ) {
 			\wp_delete_post( $post_id, true );
 		}
-
-		// Also revoke all tokens stored in user meta.
-		Token::revoke_all();
 
 		return \count( $post_ids );
 	}

@@ -60,7 +60,7 @@ function normalize_host( $host ) {
  * `xn--caf-dma.example`), which is the form `acct:` URIs and DNS use. ASCII hosts, IPv6
  * literals included, are returned as they are.
  *
- * @since unreleased
+ * @since 9.4.0
  *
  * @param string $host The host.
  *
@@ -151,6 +151,147 @@ function fold_authority( $authority ) {
 	$host = \wp_parse_url( '//' . \ltrim( (string) $authority, '/' ), \PHP_URL_HOST );
 
 	return fold_host( (string) $host );
+}
+
+/**
+ * Check if an authority names a host a signature may be made out to.
+ *
+ * A signature is bound to the host it was made out to, and the verifiers read that host from the
+ * request. Only a host this site answers on may enter a signature base, or a signature made out
+ * to another server would verify here when it is replayed to the same path with that server's name.
+ *
+ * @since 9.4.0
+ *
+ * @param string $authority A host, optionally bracketed and optionally with a port.
+ *
+ * @return bool True if the authority names one of this site's hosts, false otherwise.
+ */
+function is_signature_host( $authority ) {
+	// The raw value enters the signature base, so it has to be a bare host and port, written exactly so.
+	if ( get_authority( \sprintf( '//%s', $authority ) ) !== (string) $authority ) {
+		return false;
+	}
+
+	$authority = fold_authority( $authority );
+
+	// A host of only dots or brackets folds to nothing and must not match an unparseable entry.
+	if ( '' === $authority ) {
+		return false;
+	}
+
+	/**
+	 * Filters the hosts a signature may legitimately have been made out to.
+	 *
+	 * Sites reached under a name other than `home_url()`, for example behind a proxy, add it
+	 * here. Write them the way they appear in a URL; they are folded before they are compared.
+	 *
+	 * @since 9.3.1
+	 *
+	 * @param string[] $hosts Hosts this site answers on.
+	 */
+	$hosts = \apply_filters( 'activitypub_signature_original_hosts', array( home_host() ) );
+
+	// Cast because a callback returning one host outside an array would otherwise be a fatal rather than a non-match.
+	foreach ( (array) $hosts as $host ) {
+		if ( fold_authority( $host ) === $authority ) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Get the authority of a URL the way an HTTP client sends it in `Host`.
+ *
+ * The host, plus the port whenever it is not the scheme's default, as RFC 9110 defines `Host`
+ * and as WordPress' HTTP transports send it. A signature over the host has to name this value,
+ * or a server on a non-default port cannot verify it.
+ *
+ * @since 9.4.0
+ *
+ * @param string $url The URL.
+ *
+ * @return string The authority, or an empty string when the URL has no host.
+ */
+function get_authority( $url ) {
+	$parts = \wp_parse_url( $url );
+
+	if ( empty( $parts['host'] ) ) {
+		return '';
+	}
+
+	static $default = array(
+		'http'  => 80,
+		'https' => 443,
+	);
+
+	$scheme = \strtolower( $parts['scheme'] ?? '' );
+
+	if ( isset( $parts['port'] ) && ( $default[ $scheme ] ?? null ) !== (int) $parts['port'] ) {
+		return $parts['host'] . ':' . (int) $parts['port'];
+	}
+
+	return $parts['host'];
+}
+
+/**
+ * Check if a host is this site's host or the host it moved from.
+ *
+ * Both sides are folded before they are compared: the host is whatever a caller sent, and the stored
+ * ones are whatever an admin entered. A host of `.` or `[]` folds away to nothing and is dropped, so
+ * it never matches an unset old host.
+ *
+ * @since 9.4.0
+ *
+ * @param string|null $host The host.
+ *
+ * @return bool True if the host is local, false otherwise.
+ */
+function is_local_host( $host ) {
+	$local = \array_filter(
+		\array_map(
+			function ( $local_host ) {
+				return normalize_host( fold_host( $local_host ) );
+			},
+			array( home_host(), \get_option( 'activitypub_old_host' ) )
+		)
+	);
+
+	return \in_array( normalize_host( fold_host( $host ) ), $local, true );
+}
+
+/**
+ * Check if a URL leads to this site.
+ *
+ * The host decides, see {@see is_local_host()}. Sites of a network can share a host and differ
+ * by path, so there a URL that core routes to another site is not local. A path that can
+ * reach the server in another form than written (dot segments, doubled slashes, encoded ASCII)
+ * is not looked up and stays local. Two separate installs on one host cannot be told apart.
+ *
+ * @since 9.6.0
+ *
+ * @param string $url The URL.
+ *
+ * @return bool True if the URL leads to this site, false otherwise.
+ */
+function is_local_url( $url ) {
+	$parts = \wp_parse_url( (string) $url );
+
+	if ( empty( $parts['host'] ) || ! is_local_host( $parts['host'] ) ) {
+		return false;
+	}
+
+	$path = $parts['path'] ?? '/';
+
+	if ( ! \is_multisite() || \preg_match( '#/\.\.?(/|$)|//|[\x00-\x20\\\\]|%[0-7][0-9a-f]#i', $path ) ) {
+		return true;
+	}
+
+	// The lookup core routes a request with. No site for the host means its domain is mapped elsewhere.
+	$site = \get_site_by_path( get_authority( \home_url() ), $path );
+
+	return ! $site || \get_current_blog_id() === (int) $site->id;
 }
 
 /**

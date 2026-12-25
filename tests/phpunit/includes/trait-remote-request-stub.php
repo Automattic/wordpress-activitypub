@@ -124,8 +124,43 @@ trait Remote_Request_Stub {
 				'body'     => \wp_json_encode( $answer ),
 			);
 
-		$response['headers'] = array();
+		// A document is served as ActivityPub, as by the stub above.
+		$response['headers'] = \is_int( $answer ) ? array() : array( 'content-type' => 'application/activity+json' );
 
 		return $this->served_from( $served_from, $response );
+	}
+
+	/**
+	 * Answer a URL with a redirect, the way WordPress follows one.
+	 *
+	 * The HTTP API reports the redirect to `requests-requests.before_redirect` and turns an
+	 * exception from a listener into a transport error; otherwise the target is requested,
+	 * which the stub counts as a second request.
+	 *
+	 * @param string $from The redirected URL.
+	 * @param string $to   The redirect target.
+	 *
+	 * @return callable The `pre_http_request` filter, added at priority 11 to answer after the stub.
+	 */
+	protected function redirect( $from, $to ) {
+		$filter = function ( $pre, $args, $url ) use ( $from, $to ) {
+			if ( $url !== $from ) {
+				return $pre;
+			}
+
+			$response      = new \WpOrg\Requests\Response();
+			$response->url = $from;
+
+			try {
+				\do_action( 'requests-requests.before_redirect', $to, array(), null, array(), $response ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- WordPress bridges this Requests hook verbatim.
+			} catch ( \WpOrg\Requests\Exception $e ) {
+				return new \WP_Error( 'http_request_failed', $e->getMessage() );
+			}
+
+			return $this->stub_remote_request( $pre, $args, $to );
+		};
+		\add_filter( 'pre_http_request', $filter, 11, 3 );
+
+		return $filter;
 	}
 }

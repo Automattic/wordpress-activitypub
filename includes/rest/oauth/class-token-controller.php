@@ -273,8 +273,8 @@ class Token_Controller extends \WP_REST_Controller {
 	public function revoke( \WP_REST_Request $request ) {
 		$token = $request->get_param( 'token' );
 
-		if ( \current_user_can( 'manage_options' ) ) {
-			// Site admins may revoke any token. Null-null disables the ownership check.
+		if ( \current_user_can( 'manage_options' ) && ! OAuth_Server::is_oauth_request() ) {
+			// Site admins may revoke any token, a client only its own. Null-null disables the ownership check.
 			Token::revoke( $token );
 		} else {
 			/*
@@ -313,13 +313,13 @@ class Token_Controller extends \WP_REST_Controller {
 		$response = Token::introspect( $token );
 
 		/*
-		 * Scope introspection for non-admins. An OAuth-authenticated caller may only
+		 * Scope introspection for non-admins and for every token caller, an admin's included. An OAuth-authenticated caller may only
 		 * introspect tokens issued to its own client; a cookie-authenticated caller may
 		 * only introspect its own tokens. Without the cookie branch, any logged-in user
 		 * could read metadata for any token string, because get_current_token() is null
 		 * for cookie sessions and the same-client check was skipped entirely.
 		 */
-		if ( $response['active'] && ! \current_user_can( 'manage_options' ) ) {
+		if ( $response['active'] && ( ! \current_user_can( 'manage_options' ) || OAuth_Server::is_oauth_request() ) ) {
 			$current_token = OAuth_Server::get_current_token();
 
 			if ( $current_token ) {
@@ -339,24 +339,15 @@ class Token_Controller extends \WP_REST_Controller {
 	 * Permission check for token revocation.
 	 *
 	 * Per RFC 7009, the revocation endpoint must be protected.
-	 * Requires either a logged-in user or a valid Bearer token.
+	 * Requires either a logged-in user or a valid Bearer token. A Bearer token is
+	 * checked by `OAuth_Server::authenticate_oauth()`, which sets the user together
+	 * with the token, so the callback can tell which client is asking.
 	 *
 	 * @return bool|\WP_Error True if allowed, error otherwise.
 	 */
 	public function revoke_permissions_check() {
 		if ( \is_user_logged_in() ) {
 			return true;
-		}
-
-		$token = OAuth_Server::get_bearer_token();
-
-		if ( $token ) {
-			$validated = Token::validate( $token );
-
-			if ( ! \is_wp_error( $validated ) ) {
-				\wp_set_current_user( $validated->get_user_id() );
-				return true;
-			}
 		}
 
 		return new \WP_Error(
@@ -369,32 +360,13 @@ class Token_Controller extends \WP_REST_Controller {
 	/**
 	 * Permission check for token introspection.
 	 *
-	 * Per RFC 7662, the introspection endpoint must be protected.
+	 * Per RFC 7662, the introspection endpoint must be protected. Public OAuth
+	 * clients use a Bearer token, see {@see self::revoke_permissions_check()}.
 	 *
 	 * @return bool|\WP_Error True if allowed, error otherwise.
 	 */
 	public function introspect_permissions_check() {
-		if ( \is_user_logged_in() ) {
-			return true;
-		}
-
-		// Support Bearer token auth for public OAuth clients.
-		$token = OAuth_Server::get_bearer_token();
-
-		if ( $token ) {
-			$validated = Token::validate( $token );
-
-			if ( ! \is_wp_error( $validated ) ) {
-				\wp_set_current_user( $validated->get_user_id() );
-				return true;
-			}
-		}
-
-		return new \WP_Error(
-			'activitypub_unauthorized',
-			\__( 'Authentication required.', 'activitypub' ),
-			array( 'status' => 401 )
-		);
+		return $this->revoke_permissions_check();
 	}
 
 	/**

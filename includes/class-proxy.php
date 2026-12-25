@@ -11,7 +11,9 @@ namespace Activitypub;
  * The one way to get a remote ActivityPub object.
  *
  * Resolves an acct through WebFinger, answers from the cache, and on a miss fetches the
- * object with a signed request, checks that it is served under its own id, and stores it.
+ * object with a signed request, checks that it is served as ActivityPub
+ * (`application/activity+json`, or `application/ld+json` with the ActivityStreams profile)
+ * and under its own id, and stores it.
  * The REST `proxyUrl` endpoint and the older fetch helpers go through here.
  *
  * Entries are transients, so the backing store is the site's persistent object cache where
@@ -28,13 +30,13 @@ namespace Activitypub;
  * A remote document is always an array and an error always an object, so a string can
  * never be mistaken for either.
  *
- * @since unreleased
+ * @since 9.4.0
  */
 class Proxy {
 	/**
 	 * Get a remote object.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * An identifier that is not a string, or that hides its authority behind `user@host`, is
 	 * refused; see the checks in the body.
@@ -71,7 +73,7 @@ class Proxy {
 			return $pre;
 		}
 
-		$url = object_to_uri( $id );
+		$url = object_to_id( $id );
 
 		if ( Webfinger::is_acct( $url ) ) {
 			$url = Webfinger::resolve( $url );
@@ -164,7 +166,7 @@ class Proxy {
 		 * id like `…#main-key` would otherwise be written under a name nothing asks for and left
 		 * behind when the actor is retired.
 		 */
-		$canonical = ! empty( $object['id'] ) && \is_string( $object['id'] ) ? \strip_fragment_from_url( $object['id'] ) : '';
+		$canonical = \strip_fragment_from_url( string_or_empty( $object['id'] ?? null ) );
 
 		if ( $origin_known && '' !== $canonical ) {
 			self::cache_set( $canonical, $object, $ttl );
@@ -190,7 +192,7 @@ class Proxy {
 	 *
 	 * For evictions the site decides on itself, see {@see Proxy::purge()}.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param string|array|null $id    The ActivityPub id, or an object with an id.
 	 * @param string|array      $actor The actor the activity came from.
@@ -213,7 +215,7 @@ class Proxy {
 	 * For a deletion the site has confirmed itself, or plain housekeeping. Everything an
 	 * activity asks for goes through {@see Proxy::delete()}, which requires an actor.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param string|array|null $id The ActivityPub id, or an object with an id.
 	 *
@@ -223,6 +225,24 @@ class Proxy {
 		$url = self::entry_url( $id );
 
 		return '' === $url ? false : self::cache_delete( $url );
+	}
+
+	/**
+	 * Whether the cache holds an entry for an id.
+	 *
+	 * Only reads the cache and never fetches. An alias and a remembered failure count as an
+	 * entry, because {@see Proxy::purge()} removes them just the same.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @param string|array|null $id The ActivityPub id, or an object with an id.
+	 *
+	 * @return bool Whether there is an entry.
+	 */
+	public static function has( $id ) {
+		$url = self::entry_url( $id );
+
+		return '' !== $url && false !== \get_transient( self::cache_key( $url ) );
 	}
 
 	/**
@@ -240,7 +260,7 @@ class Proxy {
 			$id = $id['id'] ?? null;
 		}
 
-		$url = object_to_uri( $id );
+		$url = object_to_id( $id );
 
 		return \is_string( $url ) && '' !== $url ? \strip_fragment_from_url( $url ) : '';
 	}
@@ -339,13 +359,14 @@ class Proxy {
 			return $object;
 		}
 
-		$declared_id = isset( $object['id'] ) && \is_string( $object['id'] ) ? $object['id'] : '';
+		$declared_id = string_or_empty( $object['id'] ?? null );
 
 		if ( '' === $declared_id ) {
 			return $object;
 		}
 
-		$object = self::fetch( $declared_id, $final_url );
+		// Objects of this site are not fetched from it on another host's word.
+		$object = is_local_url( $declared_id ) ? null : self::fetch( $declared_id, $final_url );
 
 		if ( \is_wp_error( $object ) ) {
 			$final_url = $first_url;
@@ -353,7 +374,7 @@ class Proxy {
 			return $object;
 		}
 
-		if ( ! id_matches_url( $object, '' !== $final_url ? $final_url : $declared_id ) ) {
+		if ( ! $object || ! id_matches_url( $object, '' !== $final_url ? $final_url : $declared_id ) ) {
 			$final_url = $first_url;
 
 			return new \WP_Error(
@@ -420,6 +441,18 @@ class Proxy {
 		$effective_url = Http::effective_url( $response );
 		if ( $effective_url ) {
 			$final_url = $effective_url;
+		}
+
+		// Only a document served as ActivityPub is one, as Mastodon requires.
+		if ( ! is_activitypub_content_type( \wp_remote_retrieve_header( $response, 'content-type' ) ) ) {
+			return new \WP_Error(
+				'activitypub_invalid_content_type',
+				\__( 'The response is not an ActivityPub document.', 'activitypub' ),
+				array(
+					'status' => 400,
+					'object' => $url,
+				)
+			);
 		}
 
 		$data = \json_decode( \wp_remote_retrieve_body( $response ), true );

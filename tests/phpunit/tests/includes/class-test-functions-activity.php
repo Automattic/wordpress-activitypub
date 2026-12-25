@@ -12,11 +12,15 @@ use Activitypub\Activity\Base_Object;
 use function Activitypub\extract_recipients_from_activity;
 use function Activitypub\extract_recipients_from_activity_property;
 use function Activitypub\get_activity_visibility;
+use function Activitypub\get_id_hash;
+use function Activitypub\get_stored_id_forms;
+use function Activitypub\unescape_guid;
 
 /**
  * Test class for Activity Functions.
  */
 class Test_Functions_Activity extends \WP_UnitTestCase {
+	use Uri_Test_Cases;
 
 	/**
 	 * Test object_to_uri.
@@ -47,6 +51,10 @@ class Test_Functions_Activity extends \WP_UnitTestCase {
 			array( array( $object ), 'https://example.com/note' ),
 			array( $image, 'https://example.com/photo.jpg' ),
 			array( 42, null ),
+			array( array( 'type' => 'Mention' ), null ),
+			array( array( 'type' => 'Audio' ), null ),
+			array( array( 'type' => 'Video' ), null ),
+			array( array( 'type' => 'Document' ), null ),
 			array( true, null ),
 			array( false, null ),
 			array( 0, null ),
@@ -192,6 +200,99 @@ class Test_Functions_Activity extends \WP_UnitTestCase {
 				null,
 			),
 		);
+	}
+
+	/**
+	 * Test object_to_id.
+	 *
+	 * @dataProvider object_to_id_provider
+	 * @covers \Activitypub\object_to_id
+	 *
+	 * @param mixed $input  The input to test.
+	 * @param mixed $output The expected output.
+	 */
+	public function test_object_to_id( $input, $output ) {
+		$this->assertSame( $output, \Activitypub\object_to_id( $input ) );
+	}
+
+	/**
+	 * Data provider for test_object_to_id.
+	 *
+	 * @return array[]
+	 */
+	public function object_to_id_provider() {
+		$object = new Base_Object();
+		$object->set_id( 'https://example.com/note' );
+		$image = new Base_Object();
+		$image->set_type( 'Image' );
+		$image->set_id( 'https://example.com/photo' );
+		$image->set_url( 'https://cdn.example/photo.jpg' );
+
+		return array(
+			'string'                => array( 'https://example.com/note', 'https://example.com/note' ),
+			'object'                => array( $object, 'https://example.com/note' ),
+			'list'                  => array( array( $object ), 'https://example.com/note' ),
+			'image object'          => array( $image, 'https://example.com/photo' ),
+			'image with id and url' => array(
+				array(
+					'id'   => 'https://example.com/photo',
+					'type' => 'Image',
+					'url'  => 'https://cdn.example/photo.jpg',
+				),
+				'https://example.com/photo',
+			),
+			'image without id'      => array(
+				array(
+					'type' => 'Image',
+					'url'  => 'https://cdn.example/photo.jpg',
+				),
+				null,
+			),
+			'note without id'       => array(
+				array(
+					'type' => 'Note',
+					'url'  => 'https://example.com/note',
+				),
+				null,
+			),
+			'link'                  => array(
+				array(
+					'type' => 'Link',
+					'href' => 'https://example.com/note',
+				),
+				'https://example.com/note',
+			),
+			'mention'               => array(
+				array(
+					'type' => 'Mention',
+					'href' => 'https://example.com/users/alice',
+				),
+				'https://example.com/users/alice',
+			),
+			'id is not a string'    => array( array( 'id' => 42 ), null ),
+			'empty array'           => array( array(), null ),
+			'integer'               => array( 42, null ),
+			'object without array'  => array( new \stdClass(), null ),
+		);
+	}
+
+	/**
+	 * Objects are compared by their id, not by the url a media object names.
+	 *
+	 * @covers \Activitypub\is_same_host
+	 * @covers \Activitypub\is_same_actor
+	 */
+	public function test_objects_are_compared_by_their_id() {
+		$image = array(
+			'id'   => 'https://remote.example/users/alice',
+			'type' => 'Image',
+			'url'  => 'https://cdn.example/users/alice',
+		);
+
+		$this->assertTrue( \Activitypub\is_same_host( $image, 'https://remote.example/notes/1' ) );
+		$this->assertFalse( \Activitypub\is_same_host( $image, 'https://cdn.example/notes/1' ) );
+		$this->assertTrue( \Activitypub\is_same_actor( $image, 'https://remote.example/users/alice' ) );
+		$this->assertFalse( \Activitypub\is_same_actor( $image, 'https://cdn.example/users/alice' ) );
 	}
 
 	/**
@@ -1249,5 +1350,188 @@ class Test_Functions_Activity extends \WP_UnitTestCase {
 			'unlisted scheme port'     => array( 'web3://example.com:0/x', 'web3://example.com:0/x' ),
 			'empty'                    => array( '', '' ),
 		);
+	}
+
+	/**
+	 * Test that an ID always gets the same hash.
+	 *
+	 * @covers \Activitypub\get_id_hash
+	 * @dataProvider uri_provider
+	 *
+	 * @param string $uri The ID.
+	 */
+	public function test_get_id_hash( $uri ) {
+		$this->assertMatchesRegularExpression( '/^[0-9a-f]{64}$/', get_id_hash( $uri ) );
+		$this->assertSame( get_id_hash( $uri ), get_id_hash( \esc_url_raw( $uri ) ), 'A sanitized ID must get the same hash.' );
+	}
+
+	/**
+	 * Test that IDs the database collation treats as equal get different hashes.
+	 *
+	 * @covers \Activitypub\get_id_hash
+	 * @dataProvider lookalike_uri_provider
+	 *
+	 * @param string $stored    The stored ID.
+	 * @param string $requested The requested ID.
+	 */
+	public function test_get_id_hash_differs_for_lookalikes( $stored, $requested ) {
+		$this->assertNotSame( get_id_hash( $stored ), get_id_hash( $requested ) );
+	}
+
+	/**
+	 * The guid forms are what WordPress stores on insert and what every update writes back.
+	 *
+	 * @covers \Activitypub\get_stored_id_forms
+	 */
+	public function test_get_stored_id_forms() {
+		$id      = 'https://example.com/uri-test/?a=1&b=2';
+		$post_id = self::factory()->post->create( array( 'guid' => \esc_url_raw( $id ) ) );
+		$forms   = get_stored_id_forms( $id );
+
+		$this->assertSame( \get_post_field( 'guid', $post_id, 'raw' ), $forms[0], 'The first form is the stored insert form.' );
+
+		\wp_update_post(
+			array(
+				'ID'         => $post_id,
+				'post_title' => 'Updated',
+			)
+		);
+		\clean_post_cache( $post_id );
+
+		$this->assertSame( \get_post_field( 'guid', $post_id, 'raw' ), $forms[1], 'The second form is what an update writes back.' );
+		$this->assertSame( $id, $forms[2], 'The third form is the raw ID, as meta values keep it.' );
+		$this->assertSame( 'https://example.com/uri-test/?a=1&#38;b=2', $forms[3], 'The fourth form is what an update in wp-admin writes back since WordPress 7.2.' );
+		$this->assertSame( \array_fill( 0, 4, 'https://example.com/plain' ), get_stored_id_forms( 'https://example.com/plain' ) );
+	}
+
+	/**
+	 * An update in wp-admin writes back one of the forms, and unescaping it gives the ID back.
+	 *
+	 * In wp-admin, core also runs `wp_kses_data()` on the guid of every update. Since WordPress 7.2,
+	 * whose `wp_kses()` parses with the HTML API, that writes `&#38;` and `&#39;`.
+	 *
+	 * @covers \Activitypub\get_stored_id_forms
+	 * @covers \Activitypub\unescape_guid
+	 * @dataProvider kses_parser_provider
+	 *
+	 * @param bool $legacy Whether `wp_kses()` uses its legacy parser rather than the HTML API (WordPress 7.2+).
+	 */
+	public function test_stored_id_forms_after_update_in_admin( $legacy ) {
+		$parser = $legacy ? '__return_true' : '__return_false';
+		\add_filter( 'wp_kses_force_legacy_parser', $parser, 20 );
+
+		try {
+			$id      = "https://example.com/uri-test/o'brien?a=1&b=2";
+			$post_id = self::factory()->post->create( array( 'guid' => \esc_url_raw( $id ) ) );
+
+			$this->with_admin_guid_filters(
+				static function () use ( $post_id ) {
+					\wp_update_post(
+						array(
+							'ID'         => $post_id,
+							'post_title' => 'Updated in wp-admin',
+						)
+					);
+				}
+			);
+		} finally {
+			\remove_filter( 'wp_kses_force_legacy_parser', $parser, 20 );
+		}
+
+		\clean_post_cache( $post_id );
+		$guid = \get_post_field( 'guid', $post_id, 'raw' );
+
+		$this->assertContains( $guid, get_stored_id_forms( $id ), 'An update in wp-admin must write back one of the forms.' );
+		$this->assertSame( $id, unescape_guid( $guid ), 'The form of an update in wp-admin must give the ID back.' );
+	}
+
+	/**
+	 * The parsers `wp_kses()` can use. Before WordPress 7.2, both cases use the legacy parser.
+	 *
+	 * @return array<string, bool[]> Test cases: whether to force the legacy parser.
+	 */
+	public function kses_parser_provider() {
+		return array(
+			'legacy parser'   => array( true ),
+			'HTML API parser' => array( false ),
+		);
+	}
+
+	/**
+	 * Test that an ID that is not a valid URL gets no hash.
+	 *
+	 * @covers \Activitypub\get_id_hash
+	 * @dataProvider invalid_id_provider
+	 *
+	 * @param string $id The ID.
+	 */
+	public function test_get_id_hash_of_invalid_id( $id ) {
+		$this->assertSame( '', get_id_hash( $id ) );
+	}
+
+	/**
+	 * IDs that `esc_url_raw()` empties.
+	 *
+	 * @return array<string, string[]> Test cases.
+	 */
+	public function invalid_id_provider() {
+		return array(
+			'empty'          => array( '' ),
+			'tag scheme'     => array( 'tag:example.com,2026:note-1' ),
+			'did scheme'     => array( 'did:plc:abc123' ),
+			'at scheme'      => array( 'at://did:plc:abc123/app.bsky.feed.post/1' ),
+			'javascript url' => array( 'javascript:alert(1)' ),
+		);
+	}
+
+	/**
+	 * Unescaping a stored guid gives the ID back, after an insert and after an update.
+	 *
+	 * @covers \Activitypub\unescape_guid
+	 */
+	public function test_unescape_guid() {
+		$id      = "https://example.com/uri-test/o'brien?a=1&b=2";
+		$post_id = self::factory()->post->create( array( 'guid' => \esc_url_raw( $id ) ) );
+
+		$this->assertSame( $id, unescape_guid( \get_post_field( 'guid', $post_id, 'raw' ) ), 'The insert form must give the ID back.' );
+
+		\wp_update_post(
+			array(
+				'ID'         => $post_id,
+				'post_title' => 'Updated',
+			)
+		);
+		\clean_post_cache( $post_id );
+
+		$this->assertSame( $id, unescape_guid( \get_post_field( 'guid', $post_id, 'raw' ) ), 'The update form must give the ID back.' );
+		$this->assertSame( 'https://example.com/a&lt;b', unescape_guid( 'https://example.com/a&lt;b' ), 'Only the escapes core adds are reversed.' );
+		$this->assertSame( 'https://example.com/a&#039;b', unescape_guid( 'https://example.com/a&amp;#039;b' ), 'Each escape is reversed once.' );
+	}
+
+	/**
+	 * Test that only a readable date string after 1970 gives a timestamp.
+	 *
+	 * @covers \Activitypub\date_to_timestamp
+	 */
+	public function test_date_to_timestamp() {
+		$this->assertSame( 1767225600, \Activitypub\date_to_timestamp( '2026-01-01T00:00:00Z' ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( 'not a date' ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( '0000-00-00T00:00:00Z' ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( '1969-12-31T23:59:59Z' ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( array( '2026-01-01T00:00:00Z' ) ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( 1767225600 ) );
+		$this->assertFalse( \Activitypub\date_to_timestamp( null ) );
+	}
+
+	/**
+	 * Test that only a string is read as text.
+	 *
+	 * @covers \Activitypub\string_or_empty
+	 */
+	public function test_string_or_empty() {
+		$this->assertSame( 'Text', \Activitypub\string_or_empty( 'Text' ) );
+		$this->assertSame( '', \Activitypub\string_or_empty( array( 'Text' ) ) );
+		$this->assertSame( '', \Activitypub\string_or_empty( 1 ) );
+		$this->assertSame( '', \Activitypub\string_or_empty( null ) );
 	}
 }

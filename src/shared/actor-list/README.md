@@ -102,9 +102,13 @@ Blocks::render_actor_list(
         'total'        => $total,
         'per_page'     => $per_page,
         'nav_label'    => __( 'Follower navigation', 'activitypub' ),
+        'items'        => $items,         // The items of the first page, as in the block context.
+        'namespace'    => $store_name,    // The store, e.g. `activitypub/followers`.
     )
 );
 ```
+
+With `items` and `namespace`, the first page is rendered on the server with `data-wp-each-child`, so core does not render the items from the context. Without a `namespace`, only the template is printed.
 
 ## Frontend (view.js)
 

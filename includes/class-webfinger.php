@@ -40,7 +40,7 @@ class Webfinger {
 			return false;
 		}
 
-		return (bool) \preg_match( '/^(?:acct:)?@?' . ACTIVITYPUB_USERNAME_REGEXP . '$/iu', $value );
+		return (bool) \preg_match( '/^(?:acct:)?@?' . ACTIVITYPUB_USERNAME_REGEXP . '\z/iu', $value );
 	}
 
 	/**
@@ -65,7 +65,7 @@ class Webfinger {
 	 * An internationalized handle gets the form RFC 7565 asks for: the userpart percent-encoded
 	 * and the host as A-label.
 	 *
-	 * @since unreleased
+	 * @since 9.4.0
 	 *
 	 * @param string $handle The handle, `user@host`.
 	 *
@@ -100,10 +100,7 @@ class Webfinger {
 			return new \WP_Error(
 				'webfinger_missing_links',
 				\__( 'No valid Link elements found.', 'activitypub' ),
-				array(
-					'status' => 400,
-					'data'   => $data,
-				)
+				array( 'status' => 400 )
 			);
 		}
 
@@ -124,10 +121,7 @@ class Webfinger {
 		return new \WP_Error(
 			'webfinger_url_no_activitypub',
 			\__( 'The Site supports WebFinger but not ActivityPub', 'activitypub' ),
-			array(
-				'status' => 400,
-				'data'   => $data,
-			)
+			array( 'status' => 400 )
 		);
 	}
 
@@ -168,10 +162,7 @@ class Webfinger {
 		return new \WP_Error(
 			'webfinger_url_no_acct',
 			\__( 'No acct URI found.', 'activitypub' ),
-			array(
-				'status' => 400,
-				'data'   => $data,
-			)
+			array( 'status' => 400 )
 		);
 	}
 
@@ -329,8 +320,11 @@ class Webfinger {
 		// Use Http::get() which handles all caching (success and errors).
 		$response = Http::get(
 			$webfinger_url,
-			array( 'headers' => array( 'Accept' => 'application/jrd+json' ) ),
-			WEEK_IN_SECONDS
+			array(
+				'headers'             => array( 'Accept' => 'application/jrd+json' ),
+				'limit_response_size' => Http::SMALL_RESPONSE_SIZE,
+			),
+			DAY_IN_SECONDS
 		);
 
 		if ( \is_wp_error( $response ) ) {
@@ -371,28 +365,40 @@ class Webfinger {
 	}
 
 	/**
-	 * Infer a shortname from the Actor ID or URL. Used only for fallbacks,
-	 * we will try to use what's supplied.
+	 * Guess a display handle from the preferred username and actor ID.
 	 *
-	 * @param Actor|string $actor_or_uri The Actor or URI.
+	 * @param Actor|array|\WP_Post|string $actor_or_uri Actor, actor data, cached actor post, or URI.
 	 *
-	 * @return string Hopefully the name of the Follower.
+	 * @return string The guessed handle, or an empty string without an actor host.
 	 */
 	public static function guess( $actor_or_uri ) {
-		if ( ! $actor_or_uri instanceof Actor ) {
-			$actor = Remote_Actors::fetch_by_uri( $actor_or_uri );
-			if ( \is_wp_error( $actor ) ) {
-				return extract_name_from_uri( $actor_or_uri ) . '@' . \wp_parse_url( $actor_or_uri, PHP_URL_HOST );
+		if ( \is_string( $actor_or_uri ) ) {
+			$post = Remote_Actors::fetch_by_uri( $actor_or_uri );
+			if ( $post instanceof \WP_Post ) {
+				$actor_or_uri = $post;
 			}
-
-			$actor_or_uri = $actor;
 		}
 
-		if ( $actor_or_uri->get_preferred_username() ) {
-			return $actor_or_uri->get_preferred_username() . '@' . \wp_parse_url( $actor_or_uri->get_id(), PHP_URL_HOST );
+		if ( $actor_or_uri instanceof \WP_Post ) {
+			$json         = $actor_or_uri->post_content ?: \get_post_meta( $actor_or_uri->ID, '_activitypub_actor_json', true );
+			$actor_or_uri = \json_decode( $json, true );
 		}
 
-		return extract_name_from_uri( $actor_or_uri->get_id() ) . '@' . \wp_parse_url( $actor_or_uri->get_id(), PHP_URL_HOST );
+		$id   = object_to_id( $actor_or_uri );
+		$host = \wp_parse_url( (string) $id, PHP_URL_HOST );
+		if ( ! $host ) {
+			return '';
+		}
+
+		$username = $actor_or_uri instanceof Actor ? $actor_or_uri->get_preferred_username() : ( $actor_or_uri['preferredUsername'] ?? null );
+		if ( ! is_valid_preferred_username( $username ) ) {
+			$username = \rawurldecode( extract_name_from_uri( $id ) );
+			if ( ! is_valid_preferred_username( $username ) ) {
+				$username = $host;
+			}
+		}
+
+		return $username . '@' . $host;
 	}
 
 	/**
@@ -412,17 +418,23 @@ class Webfinger {
 		$data = self::get_data( $uri );
 
 		if ( \is_wp_error( $data ) ) {
-			return $data;
+			// Visitors use this lookup, so they get the input check, not the details of the request to the other host.
+			if ( 'webfinger_invalid_identifier' === $data->get_error_code() ) {
+				return $data;
+			}
+
+			return new \WP_Error(
+				'webfinger_lookup_failed',
+				\__( 'The profile could not be found.', 'activitypub' ),
+				array( 'status' => 400 )
+			);
 		}
 
 		if ( empty( $data['links'] ) || ! \is_array( $data['links'] ) ) {
 			return new \WP_Error(
 				'webfinger_missing_links',
 				\__( 'No valid Link elements found.', 'activitypub' ),
-				array(
-					'status' => 400,
-					'data'   => $data,
-				)
+				array( 'status' => 400 )
 			);
 		}
 
@@ -472,10 +484,7 @@ class Webfinger {
 			return new \WP_Error(
 				'webfinger_missing_intent_endpoint',
 				\__( 'No valid Intent endpoint found.', 'activitypub' ),
-				array(
-					'status' => 400,
-					'data'   => $data,
-				)
+				array( 'status' => 400 )
 			);
 		}
 
@@ -506,10 +515,7 @@ class Webfinger {
 			return new \WP_Error(
 				'webfinger_missing_intent_endpoint',
 				\__( 'No valid Intent endpoint found.', 'activitypub' ),
-				array(
-					'status' => 400,
-					'data'   => $data,
-				)
+				array( 'status' => 400 )
 			);
 		}
 

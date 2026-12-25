@@ -10,13 +10,23 @@ namespace Activitypub\Tests;
 use Activitypub\Activity\Actor;
 use Activitypub\Application;
 use Activitypub\Cache\Avatar;
+use Activitypub\Cache\Comment_Media;
+use Activitypub\Cache\Emoji as Emoji_Cache;
+use Activitypub\Cache\File;
+use Activitypub\Cache\Media;
 use Activitypub\Collection\Followers;
 use Activitypub\Collection\Following;
 use Activitypub\Collection\Outbox;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Comment;
+use Activitypub\Handler\Feature_Request;
 use Activitypub\Migration;
+use Activitypub\OAuth\Client;
+use Activitypub\OAuth\Scope;
+use Activitypub\OAuth\Token;
+use Activitypub\Post_Types;
 use Activitypub\Scheduler;
+use Activitypub\Statistics;
 use Activitypub\Tombstone;
 
 /**
@@ -32,6 +42,13 @@ class Test_Migration extends \WP_UnitTestCase {
 	 * @var array
 	 */
 	public static $fixtures = array();
+
+	/**
+	 * The `upload_dir` filter of use_empty_uploads_dir().
+	 *
+	 * @var callable|null
+	 */
+	private $uploads_filter;
 
 	/**
 	 * Set up the test.
@@ -481,7 +498,7 @@ class Test_Migration extends \WP_UnitTestCase {
 	public function test_async_upgrade_multiple_args() {
 		// Test that multiple arguments are passed correctly.
 		Scheduler::async_batch( array( Migration::class, 'update_comment_counts' ), 50, 100 );
-		$scheduled = \wp_next_scheduled( 'activitypub_async_batch', array( array( Migration::class, 'update_comment_counts' ), 50, 150 ) );
+		$scheduled = \wp_next_scheduled( 'activitypub_update_comment_counts', array( 50, 150 ) );
 		$this->assertFalse( $scheduled, 'Should not schedule next batch when no comments found' );
 	}
 
@@ -514,12 +531,12 @@ class Test_Migration extends \WP_UnitTestCase {
 	 */
 	public function test_update_actor_json_slashing() {
 		$follower = array(
-			'id'                 => 'https://example.com/users/test',
-			'type'               => 'Person',
-			'name'               => 'Test Follower',
-			'preferred_username' => 'Follower',
-			'summary'            => '<p>unescaped backslash 04\2024</p>',
-			'endpoints'          => array(
+			'id'                => 'https://example.com/users/test',
+			'type'              => 'Person',
+			'name'              => 'Test Follower',
+			'preferredUsername' => 'Follower',
+			'summary'           => '<p>unescaped backslash 04\2024</p>',
+			'endpoints'         => array(
 				'sharedInbox' => 'https://example.com/inbox',
 			),
 		);
@@ -712,12 +729,12 @@ class Test_Migration extends \WP_UnitTestCase {
 	 */
 	public function test_update_actor_json_storage() {
 		$actor_array = array(
-			'id'                 => 'https://example.com/users/test',
-			'type'               => 'Person',
-			'name'               => 'Test Follower',
-			'preferred_username' => 'Follower',
-			'summary'            => '<p>HTML content</p>',
-			'endpoints'          => array(
+			'id'                => 'https://example.com/users/test',
+			'type'              => 'Person',
+			'name'              => 'Test Follower',
+			'preferredUsername' => 'Follower',
+			'summary'           => '<p>HTML content</p>',
+			'endpoints'         => array(
 				'sharedInbox' => 'https://example.com/inbox',
 			),
 		);
@@ -781,12 +798,12 @@ class Test_Migration extends \WP_UnitTestCase {
 	 */
 	public function test_update_actor_json_storage_broken_json() {
 		$actor_array = array(
-			'id'                 => 'https://example.com/users/test',
-			'type'               => 'Person',
-			'name'               => 'Test Follower',
-			'preferred_username' => 'Follower',
-			'summary'            => '<p>HTML content</p>',
-			'endpoints'          => array(
+			'id'                => 'https://example.com/users/test',
+			'type'              => 'Person',
+			'name'              => 'Test Follower',
+			'preferredUsername' => 'Follower',
+			'summary'           => '<p>HTML content</p>',
+			'endpoints'         => array(
 				'sharedInbox' => 'https://example.com/inbox',
 			),
 		);
@@ -970,6 +987,147 @@ class Test_Migration extends \WP_UnitTestCase {
 		$this->assertFileDoesNotExist( "{$dir}/{$hash}-2.webp" );
 
 		Avatar::delete_directory( $dir );
+	}
+
+	/**
+	 * The statistics of years before the plugin existed and of months without activity are deleted
+	 * in batches, everything else stays.
+	 *
+	 * @covers ::delete_unused_statistics
+	 */
+	public function test_delete_unused_statistics() {
+		$empty   = array(
+			'posts_count'     => 0,
+			'followers_count' => 0,
+			'followers_total' => 5,
+			'like_count'      => 0,
+		);
+		$active  = \array_merge( $empty, array( 'like_count' => 3 ) );
+		$deleted = array(
+			Statistics::get_monthly_option_name( 0, 1941, 5 ) => $active,
+			Statistics::get_monthly_option_name( 3, 2017, 12 ) => $empty,
+			Statistics::get_annual_option_name( 0, 1941 ) => $active,
+			Statistics::get_monthly_option_name( 0, 2024, 3 ) => $empty,
+		);
+		$kept    = array(
+			Statistics::get_monthly_option_name( 0, Statistics::FIRST_YEAR, 1 ) => $active,
+			// An annual summary stays, whatever it holds.
+			Statistics::get_annual_option_name( 0, Statistics::FIRST_YEAR ) => $empty,
+			// Another option with the same prefix.
+			'activitypub_stats_emailed_0_1941_5' => \time(),
+		);
+
+		foreach ( \array_merge( $deleted, $kept ) as $option_name => $value ) {
+			\update_option( $option_name, $value, false );
+		}
+
+		$next = Migration::delete_unused_statistics( 2 );
+		$runs = 1;
+
+		$this->assertSame( 2, $next[0], 'More than one batch is left.' );
+		$this->assertNotFalse( \get_option( Statistics::get_monthly_option_name( 0, 2024, 3 ) ), 'A run only checks one batch.' );
+
+		while ( $next ) {
+			$next = Migration::delete_unused_statistics( ...$next );
+			++$runs;
+		}
+
+		$this->assertSame( 4, $runs, 'Seven options in batches of two.' );
+
+		foreach ( \array_keys( $deleted ) as $option_name ) {
+			$this->assertFalse( \get_option( $option_name ), $option_name );
+		}
+
+		foreach ( \array_keys( $kept ) as $option_name ) {
+			$this->assertNotFalse( \get_option( $option_name ), $option_name );
+			\delete_option( $option_name );
+		}
+	}
+
+	/**
+	 * A site without a cache folder does no work: nothing is created.
+	 *
+	 * @covers ::clear_remote_media_caches
+	 */
+	public function test_clear_remote_media_caches_without_a_cache_folder() {
+		$uploads = $this->use_empty_uploads_dir();
+
+		Migration::clear_remote_media_caches();
+
+		$this->assertSame( array(), \array_diff( \scandir( $uploads ), array( '.', '..' ) ) );
+
+		\remove_filter( 'upload_dir', $this->uploads_filter );
+		File::delete_directory( $uploads );
+	}
+
+	/**
+	 * Every remote media cache is deleted right away, with caching off too, the legacy `ap_posts/`
+	 * directory included. The stats images stay, and the caches fill again when content is shown.
+	 *
+	 * @covers ::clear_remote_media_caches
+	 */
+	public function test_clear_remote_media_caches() {
+		$uploads = $this->use_empty_uploads_dir();
+		\add_filter( 'activitypub_remote_cache_enabled', '__return_false' );
+		$cleared = array(
+			Avatar::get_storage_paths( 'migration-clear' )['basedir'],
+			Emoji_Cache::get_storage_paths( 'migration.example' )['basedir'],
+			Comment_Media::get_storage_paths( 'migration-clear' )['basedir'],
+			Media::get_storage_paths( 'migration-clear' )['basedir'],
+			$uploads . '/activitypub/ap_posts/migration-clear',
+		);
+		$stats   = $uploads . '/activitypub/stats/migration-clear';
+		foreach ( \array_merge( $cleared, array( $stats ) ) as $dir ) {
+			\wp_mkdir_p( $dir );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			\file_put_contents( "{$dir}/file.txt", 'file' );
+		}
+
+		Migration::clear_remote_media_caches();
+		\remove_filter( 'activitypub_remote_cache_enabled', '__return_false' );
+
+		foreach ( $cleared as $dir ) {
+			$this->assertDirectoryDoesNotExist( $dir );
+		}
+		$this->assertFileExists( "{$stats}/file.txt" );
+
+		// The cache warms up again the next time the content is shown.
+		$download = static function () {
+			$file = \get_temp_dir() . \wp_unique_filename( \get_temp_dir(), 'emoji.jpg' );
+			\copy( AP_TESTS_DIR . '/data/assets/test.jpg', $file );
+
+			return array(
+				'file'      => $file,
+				'mime_type' => 'image/jpeg',
+			);
+		};
+		\add_filter( 'activitypub_pre_download_url', $download );
+		$cached = Emoji_Cache::get_or_cache( 'https://migration.example/emoji.png', 'migration.example' );
+		\remove_filter( 'activitypub_pre_download_url', $download );
+
+		$this->assertStringContainsString( '/activitypub/emoji/migration.example/', (string) $cached );
+
+		\remove_filter( 'upload_dir', $this->uploads_filter );
+		File::delete_directory( $uploads );
+	}
+
+	/**
+	 * Point uploads at a new, empty folder for one test.
+	 *
+	 * @return string The folder.
+	 */
+	private function use_empty_uploads_dir() {
+		$uploads = \get_temp_dir() . \wp_unique_filename( \get_temp_dir(), 'uploads' );
+		\wp_mkdir_p( $uploads );
+		$this->uploads_filter = static function ( $dir ) use ( $uploads ) {
+			$dir['basedir'] = $uploads;
+			$dir['path']    = $uploads . $dir['subdir'];
+
+			return $dir;
+		};
+		\add_filter( 'upload_dir', $this->uploads_filter );
+
+		return $uploads;
 	}
 
 	/**
@@ -1634,5 +1792,162 @@ class Test_Migration extends \WP_UnitTestCase {
 		$remaining = \get_option( 'activitypub_tombstone_urls', false );
 		$this->assertIsArray( $remaining, 'Legacy option must remain to back exists_local().' );
 		$this->assertEqualsCanonicalizing( $urls, $remaining );
+	}
+
+	/**
+	 * Tests that the migration moves OAuth tokens to the site's keys on a single site.
+	 *
+	 * @covers ::migrate_oauth_token_keys
+	 */
+	public function test_migrate_oauth_token_keys() {
+		if ( \is_multisite() ) {
+			$this->markTestSkipped( 'Single site only.' );
+		}
+
+		$token = $this->create_legacy_oauth_token();
+
+		$this->assertWPError( Token::validate( $token['access_token'] ), 'An unprefixed token is not valid.' );
+
+		Migration::migrate_oauth_token_keys();
+		$this->assertNotWPError( Token::validate( $token['access_token'] ) );
+
+		// A second run leaves the moved keys alone.
+		Migration::migrate_oauth_token_keys();
+		$this->assertNotWPError( Token::validate( $token['access_token'] ) );
+		$this->assertNotWPError( Token::refresh( $token['refresh_token'], $token['client_id'] ) );
+	}
+
+	/**
+	 * Tests that the migration deletes OAuth tokens on a multisite network.
+	 *
+	 * @covers ::migrate_oauth_token_keys
+	 */
+	public function test_migrate_oauth_token_keys_multisite() {
+		global $wpdb;
+
+		if ( ! \is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+
+		$legacy  = $this->create_legacy_oauth_token();
+		$current = $this->create_legacy_oauth_token();
+		$post_id = Client::get( $legacy['client_id'] )->get_post_id();
+
+		$this->assertNotEmpty( \get_post_meta( $post_id, Token::USER_META_KEY, false ) );
+
+		// Store one token with the site prefix again, as tokens issued after the update are.
+		$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare(
+				"UPDATE {$wpdb->usermeta} SET meta_key = CONCAT( %s, meta_key ) WHERE user_id = %d AND meta_key LIKE %s",
+				$wpdb->get_blog_prefix(),
+				$current['user_id'],
+				$wpdb->esc_like( '_activitypub_oauth_' ) . '%'
+			)
+		);
+		\wp_cache_delete( $current['user_id'], 'user_meta' );
+
+		Migration::migrate_oauth_token_keys();
+
+		$this->assertNotWPError( Token::validate( $current['access_token'] ), 'A token with the site prefix is kept.' );
+		$this->assertEmpty( \get_post_meta( $post_id, Token::USER_META_KEY, false ), 'Users of deleted tokens are no longer tracked.' );
+		$this->assertSame(
+			'0',
+			$wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$wpdb->prepare(
+					"SELECT COUNT(*) FROM {$wpdb->usermeta} WHERE meta_key LIKE %s",
+					$wpdb->esc_like( '_activitypub_oauth_' ) . '%'
+				)
+			)
+		);
+	}
+
+	/**
+	 * Create an OAuth token and store it the way earlier versions did, without the site prefix.
+	 *
+	 * @return array The token response, with the client and user ID.
+	 */
+	private function create_legacy_oauth_token() {
+		global $wpdb;
+
+		Post_Types::register_oauth_post_types();
+
+		$user_id = self::factory()->user->create( array( 'role' => 'editor' ) );
+		\get_user_by( 'id', $user_id )->add_cap( 'activitypub' );
+
+		$client = Client::register(
+			array(
+				'name'          => 'Test Client',
+				'redirect_uris' => array( 'https://example.com/callback' ),
+			)
+		);
+		$token  = Token::create( $user_id, $client['client_id'], array( Scope::READ ) );
+
+		$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare(
+				"UPDATE {$wpdb->usermeta} SET meta_key = SUBSTRING( meta_key, %d ) WHERE user_id = %d AND meta_key LIKE %s",
+				\strlen( $wpdb->get_blog_prefix() ) + 1,
+				$user_id,
+				$wpdb->esc_like( $wpdb->get_blog_prefix() . '_activitypub_oauth_' ) . '%'
+			)
+		);
+		\wp_cache_delete( $user_id, 'user_meta' );
+
+		$token['client_id'] = $client['client_id'];
+		$token['user_id']   = $user_id;
+
+		return $token;
+	}
+
+	/**
+	 * Tests that the migration moves feature stamps to the site's key on a single site.
+	 *
+	 * @covers ::migrate_feature_stamp_keys
+	 */
+	public function test_migrate_feature_stamp_keys() {
+		if ( \is_multisite() ) {
+			$this->markTestSkipped( 'Single site only.' );
+		}
+
+		$user_id    = self::factory()->user->create( array( 'role' => 'author' ) );
+		$instrument = 'https://remote.example/collections/1';
+		$stamp_id   = \add_user_meta( $user_id, Feature_Request::STAMP_META_KEY, $instrument );
+
+		$this->assertNull( Feature_Request::get_stamp( $user_id, $stamp_id ), 'A stamp without the site prefix is not valid.' );
+
+		Migration::migrate_feature_stamp_keys();
+		$this->assertSame( $instrument, Feature_Request::get_stamp( $user_id, $stamp_id ), 'The stamp keeps its ID.' );
+
+		// A second run leaves the moved stamp alone.
+		Migration::migrate_feature_stamp_keys();
+		$this->assertSame( $instrument, Feature_Request::get_stamp( $user_id, $stamp_id ) );
+	}
+
+	/**
+	 * Tests that the migration deletes feature stamps without a site on a multisite network.
+	 *
+	 * @covers ::migrate_feature_stamp_keys
+	 */
+	public function test_migrate_feature_stamp_keys_multisite() {
+		if ( ! \is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+
+		$other_site = self::factory()->blog->create();
+
+		// Creating a site sets up the rewrite rules for it; go back to those of this site.
+		$GLOBALS['wp_rewrite']->init();
+
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$legacy  = \add_user_meta( $user_id, Feature_Request::STAMP_META_KEY, 'https://remote.example/collections/1' );
+		$current = Feature_Request::add_stamp( $user_id, 'https://remote.example/collections/2' );
+
+		Migration::migrate_feature_stamp_keys();
+
+		$this->assertFalse( \get_metadata_by_mid( 'user', $legacy ), 'A stamp without the site prefix is deleted.' );
+		$this->assertSame( 'https://remote.example/collections/2', Feature_Request::get_stamp( $user_id, $current ), 'A stamp with the site prefix is kept.' );
+
+		\switch_to_blog( $other_site );
+		$this->assertNull( Feature_Request::get_stamp( $user_id, $current ), 'Another site of the network does not have the stamp.' );
+		\restore_current_blog();
 	}
 }
