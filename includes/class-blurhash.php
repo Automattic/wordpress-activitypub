@@ -177,7 +177,6 @@ class Blurhash {
 	 * and `set()` overwrites the malformed value.
 	 *
 	 * @param int $attachment_id Attachment post ID.
-	 * @return string|null
 	 */
 	public static function get( int $attachment_id ): ?string {
 		$value = \get_post_meta( $attachment_id, self::META_KEY, true );
@@ -462,7 +461,6 @@ class Blurhash {
 	 *
 	 * @param string $candidate    Path to resolve.
 	 * @param string $basedir_real Already-resolved (realpath) basedir.
-	 * @return string|null
 	 */
 	private static function contain_under_basedir( string $candidate, string $basedir_real ): ?string {
 		$resolved = \realpath( $candidate );
@@ -529,7 +527,6 @@ class Blurhash {
 	 * a cron event guaranteed to fail.
 	 *
 	 * @param int $attachment_id Attachment post ID.
-	 * @return bool
 	 */
 	public static function is_encodable_attachment( int $attachment_id ): bool {
 		if ( $attachment_id < 1 || ! \wp_attachment_is_image( $attachment_id ) ) {
@@ -584,8 +581,6 @@ class Blurhash {
 	 * one clear error message rather than emit a warning per
 	 * attachment, and so the upload/cron paths can short-circuit
 	 * without leaving cron noise behind on a GD-less host.
-	 *
-	 * @return bool
 	 */
 	public static function is_encoder_runnable(): bool {
 		return \function_exists( 'imagecreatefromstring' )
@@ -732,7 +727,6 @@ class Blurhash {
 	 * {@link https://github.com/woltapp/blurhash/blob/master/Algorithm.md#base-83}.
 	 *
 	 * @param string $hash Candidate hash string.
-	 * @return bool
 	 */
 	private static function is_well_formed_hash( string $hash ): bool {
 		$length = \strlen( $hash );
