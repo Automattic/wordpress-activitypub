@@ -36,8 +36,6 @@ class Magic_Accessors_Extension implements MethodsClassReflectionExtension {
 	 *
 	 * @param ClassReflection $class_reflection The class.
 	 * @param string          $method_name      The method name.
-	 *
-	 * @return bool
 	 */
 	public function hasMethod( ClassReflection $class_reflection, string $method_name ): bool { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid
 		if ( Generic_Object::class !== $class_reflection->getName() && ! $class_reflection->isSubclassOf( Generic_Object::class ) ) {
@@ -56,8 +54,6 @@ class Magic_Accessors_Extension implements MethodsClassReflectionExtension {
 	 *
 	 * @param ClassReflection $class_reflection The class.
 	 * @param string          $method_name      The method name.
-	 *
-	 * @return MethodReflection
 	 */
 	public function getMethod( ClassReflection $class_reflection, string $method_name ): MethodReflection { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid
 		$method_name = \strtolower( $method_name );

@@ -263,7 +263,6 @@ class Blurhash_Command extends \WP_CLI_Command {
 	 * itself after each query in {@see self::backfill()}.
 	 *
 	 * @param int $last_id Last processed attachment ID.
-	 * @return \Closure
 	 */
 	private static function keyset_where( int $last_id ): \Closure {
 		return function ( $where ) use ( $last_id ) {
