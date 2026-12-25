@@ -652,6 +652,56 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 	}
 
 	/**
+	 * In blog mode the followers of a post are the followers of the blog, not of its author.
+	 *
+	 * @dataProvider blog_followers_policy_data
+	 * @covers ::handle_quote_request
+	 *
+	 * @param bool   $follows_blog Whether the requesting actor follows the blog.
+	 * @param string $expected     The expected response type.
+	 */
+	public function test_handle_quote_request_followers_policy_in_blog_mode( $follows_blog, $expected ) {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_BLOG_MODE );
+		\update_post_meta( self::$post_id, 'activitypub_interaction_policy_quote', ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS );
+
+		$activity = $this->create_quote_request_activity();
+		$metadata = static function () use ( $activity ) {
+			return array(
+				'id'                => $activity['actor'],
+				'type'              => 'Person',
+				'preferredUsername' => 'follower',
+				'inbox'             => 'https://remote.example.com/inbox/remote_user',
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+
+		// The control case follows the author instead, so the requesting actor is known in both cases.
+		$this->assertIsInt( Followers::add( $follows_blog ? Actors::BLOG_USER_ID : self::$user_id, $activity['actor'] ) );
+
+		Quote_Request::handle_quote_request( $activity, Actors::BLOG_USER_ID );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata );
+		\delete_option( 'activitypub_actor_mode' );
+
+		$outbox = $this->get_quote_responses();
+		$this->assertCount( 1, $outbox );
+		$this->assertSame( $expected, \json_decode( $outbox[0]->post_content, true )['type'] );
+		$this->assertSame( Actors::BLOG_USER_ID, (int) $outbox[0]->post_author );
+	}
+
+	/**
+	 * Data provider for the followers policy in blog mode.
+	 *
+	 * @return array[] Whether the actor follows the blog, and the expected response type.
+	 */
+	public function blog_followers_policy_data() {
+		return array(
+			'follows the blog'        => array( true, 'Accept' ),
+			'follows only the author' => array( false, 'Reject' ),
+		);
+	}
+
+	/**
 	 * Test handling of blocked QuoteRequest activities.
 	 *
 	 * @covers ::handle_blocked_request
