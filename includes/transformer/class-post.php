@@ -1362,7 +1362,7 @@ class Post extends Base {
 
 		switch ( $policy ) {
 			case ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS:
-				return array( 'automaticApproval' => get_rest_url_by_path( \sprintf( 'actors/%d/followers', $this->item->post_author ) ) );
+				return array( 'automaticApproval' => array( get_rest_url_by_path( \sprintf( 'actors/%d/followers', $this->item->post_author ) ) ) );
 
 			case ACTIVITYPUB_INTERACTION_POLICY_ME:
 				return array( 'automaticApproval' => $this->get_self_interaction_policy() );
@@ -1379,20 +1379,20 @@ class Post extends Base {
 	 */
 	private function get_public_interaction_policy() {
 		return array(
-			'automaticApproval' => 'https://www.w3.org/ns/activitystreams#Public',
-			'always'            => 'https://www.w3.org/ns/activitystreams#Public',
+			'automaticApproval' => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'always'            => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 		);
 	}
 
 	/**
-	 * Get the actor ID(s) for the `me` audience for use in interaction policies.
+	 * Get the actor IDs for the `me` audience for use in interaction policies.
 	 *
-	 * @return string|array The actor ID(s).
+	 * @return string[] The actor IDs.
 	 */
 	private function get_self_interaction_policy() {
 		switch ( \get_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE ) ) {
 			case ACTIVITYPUB_BLOG_MODE:
-				return ( new Blog() )->get_id();
+				return array( ( new Blog() )->get_id() );
 
 			case ACTIVITYPUB_ACTOR_AND_BLOG_MODE:
 				return array(
@@ -1401,7 +1401,7 @@ class Post extends Base {
 				);
 
 			default:
-				return $this->get_actor_object()->get_id();
+				return array( $this->get_actor_object()->get_id() );
 		}
 	}
 }
