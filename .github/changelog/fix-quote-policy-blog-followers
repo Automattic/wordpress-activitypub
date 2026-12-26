@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Fix quotes limited to followers being declined for followers of the blog when posts are published as the blog.
