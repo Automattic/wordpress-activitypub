@@ -609,7 +609,8 @@ class Statistics {
 
 		// Start from (num_months - 1) months ago and go to current month.
 		for ( $i = $num_months - 1; $i >= 0; $i-- ) {
-			$timestamp = \strtotime( "-{$i} months", $now );
+			// From the first of the month: a month without the current day, such as February 30, would become the next one.
+			$timestamp = \strtotime( "first day of -{$i} months", $now );
 			$year      = (int) \gmdate( 'Y', $timestamp );
 			$month     = (int) \gmdate( 'n', $timestamp );
 
@@ -699,7 +700,7 @@ class Statistics {
 		$now = \current_time( 'timestamp' ); // phpcs:ignore WordPress.DateTime.CurrentTimeTimestamp.Requested
 
 		// Previous month (handles year boundary).
-		$prev_timestamp = \strtotime( '-1 month', $now );
+		$prev_timestamp = \strtotime( 'first day of -1 month', $now );
 		$prev_year      = (int) \gmdate( 'Y', $prev_timestamp );
 		$prev_month     = (int) \gmdate( 'n', $prev_timestamp );
 
