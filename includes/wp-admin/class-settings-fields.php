@@ -514,7 +514,7 @@ class Settings_Fields {
 	 * @return void
 	 */
 	public static function render_webfinger_without_www_field() {
-		$value = \rest_sanitize_boolean( \get_option( 'activitypub_webfinger_without_www', false ) );
+		$value = \wp_validate_boolean( \get_option( 'activitypub_webfinger_without_www', false ) );
 		$host  = home_host();
 		$short = \substr( $host, 4 );
 		?>
