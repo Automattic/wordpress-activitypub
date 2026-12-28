@@ -81,6 +81,18 @@ class Settings_Fields {
 			'activitypub_profiles'
 		);
 
+		// Only a host with a leading `www.` has something to leave out.
+		if ( 0 === \stripos( home_host(), 'www.' ) ) {
+			\add_settings_field(
+				'activitypub_webfinger_without_www',
+				\__( 'Profile handles', 'activitypub' ),
+				array( self::class, 'render_webfinger_without_www_field' ),
+				'activitypub_settings',
+				'activitypub_profiles',
+				array( 'label_for' => 'activitypub_webfinger_without_www' )
+			);
+		}
+
 		$object_type = \get_option( 'activitypub_object_type', ACTIVITYPUB_DEFAULT_OBJECT_TYPE );
 		if ( 'note' === $object_type ) {
 			\add_settings_field(
@@ -153,18 +165,6 @@ class Settings_Fields {
 			'activitypub_general',
 			array( 'label_for' => 'activitypub_use_opengraph' )
 		);
-
-		// Only a host with a leading `www.` has something to leave out.
-		if ( 0 === \stripos( home_host(), 'www.' ) ) {
-			\add_settings_field(
-				'activitypub_webfinger_without_www',
-				\__( 'Profile handles', 'activitypub' ),
-				array( self::class, 'render_webfinger_without_www_field' ),
-				'activitypub_settings',
-				'activitypub_general',
-				array( 'label_for' => 'activitypub_webfinger_without_www' )
-			);
-		}
 
 		\add_settings_field(
 			'activitypub_attribution_domains',
