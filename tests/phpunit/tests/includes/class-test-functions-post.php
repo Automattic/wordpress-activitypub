@@ -1104,6 +1104,38 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 				10,
 			),
 			array(
+				'Content without spaces more than limit',
+				array(
+					'post_content' => '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。',
+				),
+				'吾輩は猫である。名前はまだ無い。どこで […]',
+				22,
+			),
+			array(
+				'Content without spaces after a space more than limit',
+				array(
+					'post_content' => '猫 ' . \str_repeat( 'あ', 200 ),
+				),
+				'猫 ' . \str_repeat( 'あ', 95 ) . ' […]',
+				100,
+			),
+			array(
+				'Cyrillic content more than limit',
+				array(
+					'post_content' => 'Привет мир, как дела сегодня',
+				),
+				'Привет мир, как […]',
+				20,
+			),
+			array(
+				'Content with a word that ends at the limit',
+				array(
+					'post_content' => 'Hello World Hello World',
+				),
+				'Hello World […]',
+				14,
+			),
+			array(
 				'Content more than limit with more tag',
 				array(
 					'post_content' => 'Hello World Hello <!--more--> World Hello World Hello World Hello World',
