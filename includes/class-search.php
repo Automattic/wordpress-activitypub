@@ -7,7 +7,6 @@
 
 namespace Activitypub;
 
-use Activitypub\Activity\Activity;
 use Activitypub\Collection\Interactions;
 
 /**
@@ -333,12 +332,7 @@ class Search {
 		 * The current request is the admin's, not the author's, so its address and user agent
 		 * are left out of the disallowed list here and when the comment is stored.
 		 */
-		$ap_activity = Activity::init_from_array( $activity );
-		if (
-			Moderation::activity_is_blocked_site_wide( $ap_activity ) ||
-			Moderation::activity_is_blocked_by_content_owner( $ap_activity ) ||
-			\wp_check_comment_disallowed_list( $ap_activity->to_json( false ), '', '', (string) $ap_activity->get_content(), '', '' )
-		) {
+		if ( Moderation::object_is_blocked( $object ) ) {
 			return new \WP_Error( 'activitypub_import_blocked', \__( 'This reply is blocked by your moderation settings.', 'activitypub' ) );
 		}
 

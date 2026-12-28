@@ -312,7 +312,7 @@ function enrich_content_data( $content, $regex, $regex_callback ) {
 		'a',
 	);
 	$content_with_links = '';
-	$in_protected_tag   = false;
+	$protected_index    = null;
 	foreach ( \wp_html_split( $content ) as $chunk ) {
 		if ( \preg_match( '#^<!--[\s\S]*-->$#i', $chunk, $m ) ) {
 			$content_with_links .= $chunk;
@@ -327,23 +327,24 @@ function enrich_content_data( $content, $regex, $regex_callback ) {
 				// We can only remove the tag from the stack if it is in the stack.
 				if ( false !== $i ) {
 					$tag_stack = \array_slice( $tag_stack, 0, $i );
+					if ( null !== $protected_index && $i <= $protected_index ) {
+						$protected_index = null;
+					}
 				}
 			} else {
-				// Opening tag, add it to the stack.
+				// Only track the first protected tag: removing it also removes all nested tags.
+				if ( null === $protected_index && \in_array( $tag, $protected_tags, true ) ) {
+					$protected_index = \count( $tag_stack );
+				}
 				$tag_stack[] = $tag;
 			}
-
-			// If we're in a protected tag, the tag_stack contains at least one protected tag string.
-			// The protected tag state can only change when we encounter a start or end tag.
-			$in_protected_tag = \array_intersect( $tag_stack, $protected_tags );
 
 			// Never inspect tags.
 			$content_with_links .= $chunk;
 			continue;
 		}
 
-		if ( $in_protected_tag ) {
-			// Don't inspect a chunk inside an inspected tag.
+		if ( null !== $protected_index ) {
 			$content_with_links .= $chunk;
 			continue;
 		}

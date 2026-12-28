@@ -517,6 +517,24 @@ parameters:
 			path: includes/transformer/class-comment.php
 
 		-
+			message: '#^Cannot access property \$ID on array\|object\|string\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: includes/transformer/class-factory.php
+
+		-
+			message: '#^Cannot access property \$post_author on array\|object\|string\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: includes/transformer/class-factory.php
+
+		-
+			message: '#^Cannot access property \$post_type on array\|object\|string\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: includes/transformer/class-factory.php
+
+		-
 			message: '#^Access to an undefined property Activitypub\\Activity\\Base_Object\:\:\$@context\.$#'
 			identifier: property.notFound
 			count: 1
