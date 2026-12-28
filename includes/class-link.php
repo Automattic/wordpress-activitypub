@@ -58,7 +58,14 @@ class Link {
 	 * @return string the filtered post content.
 	 */
 	public static function the_content( $the_content ) {
-		return enrich_content_data( $the_content, '/' . ACTIVITYPUB_URL_REGEXP . '/i', array( self::class, 'replace_with_links' ) );
+		if ( ! \is_string( $the_content ) ) {
+			return $the_content;
+		}
+
+		// With the `u` modifier, `\w` also matches letters outside of ASCII, but it fails on invalid UTF-8.
+		$modifiers = \preg_match( '//u', $the_content ) ? 'iu' : 'i';
+
+		return enrich_content_data( $the_content, '/' . ACTIVITYPUB_URL_REGEXP . '/' . $modifiers, array( self::class, 'replace_with_links' ) );
 	}
 
 	/**
@@ -112,8 +119,8 @@ class Link {
 			$text_url .= '#' . $parsed_url['fragment'];
 		}
 
-		$display          = \substr( $text_url, 0, 30 );
-		$invisible_suffix = \substr( $text_url, 30 );
+		$display          = \mb_substr( $text_url, 0, 30 );
+		$invisible_suffix = \mb_substr( $text_url, 30 );
 
 		$display_class = '';
 		if ( $invisible_suffix ) {

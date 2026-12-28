@@ -16,7 +16,7 @@ defined( 'ACTIVITYPUB_MAX_IMAGE_PIXELS' ) || define( 'ACTIVITYPUB_MAX_IMAGE_PIXE
 // The largest GIF, which may have many frames of that size: 1280×720, the limit Mastodon has for GIFs.
 defined( 'ACTIVITYPUB_MAX_GIF_PIXELS' ) || define( 'ACTIVITYPUB_MAX_GIF_PIXELS', 921600 );
 defined( 'ACTIVITYPUB_HASHTAGS_REGEXP' ) || define( 'ACTIVITYPUB_HASHTAGS_REGEXP', '(?:(?<=\s)|(?<=<p>)|(?<=<br>)|^)#([A-Za-z0-9_]+)(?:(?=\s|[[:punct:]]|$))' );
-defined( 'ACTIVITYPUB_URL_REGEXP' ) || define( 'ACTIVITYPUB_URL_REGEXP', '(https?:|www\.)\S+[\w\/]' );
+defined( 'ACTIVITYPUB_URL_REGEXP' ) || define( 'ACTIVITYPUB_URL_REGEXP', '(https?:|www\.)[^\s、。(]+(?:(?>\([^\s()]*\)|\()[^\s、。(]*){0,20}(?:[\w\p{M}\/]|\([^\s()]*\))' );
 defined( 'ACTIVITYPUB_CUSTOM_POST_CONTENT' ) || define( 'ACTIVITYPUB_CUSTOM_POST_CONTENT', "[ap_title type=\"html\"]\n\n[ap_content]\n\n[ap_hashtags]" );
 defined( 'ACTIVITYPUB_DISABLE_REWRITES' ) || define( 'ACTIVITYPUB_DISABLE_REWRITES', false );
 defined( 'ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS' ) || define( 'ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS', false );
