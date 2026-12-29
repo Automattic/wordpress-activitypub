@@ -1988,7 +1988,7 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 		// All names come back, so the content and the importer still see every hashtag.
 		$this->assertCount( 5001, Remote_Posts::extract_hashtags( $tags ) );
 
-		$trailing = \implode( ' ', \array_map( static fn( $i ) => '#tag' . $i, \range( 0, 39 ) ) );
+		$trailing = \implode( ' ', \array_map( static fn( $i ): string => '#tag' . $i, \range( 0, 39 ) ) );
 		$post     = Remote_Posts::add(
 			array(
 				'actor'  => 'https://example.com/users/testuser',

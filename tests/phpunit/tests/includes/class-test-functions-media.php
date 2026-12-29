@@ -257,7 +257,7 @@ class Test_Functions_Media extends \WP_UnitTestCase {
 		);
 
 		foreach ( $markups as $name => $markup ) {
-			$blocks = \array_values( \array_filter( \parse_blocks( $markup ), static fn( $block ) => null !== $block['blockName'] ) );
+			$blocks = \array_values( \array_filter( \parse_blocks( $markup ), static fn( $block ): bool => null !== $block['blockName'] ) );
 
 			$this->assertCount( 1, $blocks, $name );
 			$this->assertSame( $name, $blocks[0]['blockName'] );
