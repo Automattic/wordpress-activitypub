@@ -205,7 +205,7 @@ class Enable_Mastodon_Apps {
 			$attachment['name']      = $attachment['alt'] ?? '';
 			$attachments[]           = $attachment;
 		}
-		$status = self::activity_to_status(
+		$reader_status = self::activity_to_status(
 			array(
 				'type'       => 'Note',
 				'id'         => unescape_guid( $post->guid ),
@@ -217,13 +217,19 @@ class Enable_Mastodon_Apps {
 			$account,
 			$post_id
 		);
-		if ( ! $status ) {
+		if ( ! $reader_status ) {
 			return null;
 		}
 		if ( $post->post_title ) {
-			$status->content = '<strong>' . \esc_html( $post->post_title ) . '</strong>' . PHP_EOL . $status->content;
+			$reader_status->content = '<strong>' . \esc_html( $post->post_title ) . '</strong>' . PHP_EOL . $reader_status->content;
 		}
-		return $status;
+		if ( $status instanceof Status ) {
+			// EMA owns reaction state and language, populated before this converter runs.
+			foreach ( array( 'favourited', 'bookmarked', 'favourites_count', 'language' ) as $property ) {
+				$reader_status->$property = $status->$property;
+			}
+		}
+		return $reader_status;
 	}
 
 	/**

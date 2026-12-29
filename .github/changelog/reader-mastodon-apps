@@ -1,4 +1,4 @@
 Significance: minor
 Type: added
 
-When the Reader is enabled, Mastodon apps can now show posts from accounts you follow without requiring the Friends plugin.
+When the Reader is enabled, Mastodon apps can now show posts from accounts you follow without requiring the Friends plugin. Saved favourites, bookmarks, and post language are preserved in Mastodon apps.
