@@ -1362,7 +1362,7 @@ class Post extends Base {
 
 		switch ( $policy ) {
 			case ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS:
-				return array( 'automaticApproval' => get_rest_url_by_path( \sprintf( 'actors/%d/followers', $this->item->post_author ) ) );
+				return array( 'automaticApproval' => $this->get_actor_object()->get_followers() );
 
 			case ACTIVITYPUB_INTERACTION_POLICY_ME:
 				return array( 'automaticApproval' => $this->get_self_interaction_policy() );
