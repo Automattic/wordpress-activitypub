@@ -180,7 +180,7 @@ class Post extends Base {
 	/**
 	 * Get the Interaction Policy.
 	 *
-	 * @see https://docs.gotosocial.org/en/latest/federation/interaction_policy/
+	 * @see https://docs.gotosocial.org/en/latest/federation/interaction_controls/
 	 *
 	 * @return array The interaction policy.
 	 */
