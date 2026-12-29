@@ -116,19 +116,19 @@ parameters:
 
 		-
 			message: '#^@param int \$actor_id does not accept actual type of parameter\: ''''\|decimal\-int\-string\.$#'
-			identifier: parameter.phpDocType
+			identifier: phpstanWP.hookDocs.paramType
 			count: 4
 			path: includes/class-dispatcher.php
 
 		-
 			message: '#^@param int \$user_id does not accept actual type of parameter\: ''''\|decimal\-int\-string\.$#'
-			identifier: parameter.phpDocType
+			identifier: phpstanWP.hookDocs.paramType
 			count: 1
 			path: includes/class-dispatcher.php
 
 		-
 			message: '#^Expected 1 @param tags, found 4\.$#'
-			identifier: paramTag.count
+			identifier: phpstanWP.hookDocs.paramCount
 			count: 1
 			path: includes/class-migration.php
 
@@ -278,7 +278,7 @@ parameters:
 
 		-
 			message: '#^Callback expects 0 parameters, \$accepted_args is set to 4\.$#'
-			identifier: arguments.count
+			identifier: phpstanWP.hookCallback.acceptedArgs
 			count: 1
 			path: includes/collection/class-interactions.php
 
@@ -332,19 +332,19 @@ parameters:
 
 		-
 			message: '#^Expected 1 @param tags, found 3\.$#'
-			identifier: paramTag.count
+			identifier: phpstanWP.hookDocs.paramCount
 			count: 1
 			path: includes/handler/class-collection-sync.php
 
 		-
 			message: '#^Action callback returns bool but should not return anything\.$#'
-			identifier: return.void
+			identifier: phpstanWP.hookCallback.actionReturnValue
 			count: 2
 			path: includes/handler/class-delete.php
 
 		-
 			message: '#^Action callback returns bool but should not return anything\.$#'
-			identifier: return.void
+			identifier: phpstanWP.hookCallback.actionReturnValue
 			count: 1
 			path: includes/handler/class-undo.php
 
@@ -362,7 +362,7 @@ parameters:
 
 		-
 			message: '#^@param tag must not be named \$this\. Choose a descriptive alias, for example \$instance\.$#'
-			identifier: phpDoc.parseError
+			identifier: phpstanWP.hookDocs.invalidParamTag
 			count: 1
 			path: includes/model/class-blog.php
 
@@ -380,7 +380,7 @@ parameters:
 
 		-
 			message: '#^@param tag must not be named \$this\. Choose a descriptive alias, for example \$instance\.$#'
-			identifier: phpDoc.parseError
+			identifier: phpstanWP.hookDocs.invalidParamTag
 			count: 1
 			path: includes/model/class-user.php
 
@@ -452,13 +452,13 @@ parameters:
 
 		-
 			message: '#^Action callback returns mixed but should not return anything\.$#'
-			identifier: return.void
+			identifier: phpstanWP.hookCallback.actionReturnValue
 			count: 15
 			path: includes/scheduler/class-actor.php
 
 		-
 			message: '#^Callback expects 1 parameter, \$accepted_args is set to 3\.$#'
-			identifier: arguments.count
+			identifier: phpstanWP.hookCallback.acceptedArgs
 			count: 1
 			path: includes/scheduler/class-actor.php
 
@@ -517,6 +517,24 @@ parameters:
 			path: includes/transformer/class-comment.php
 
 		-
+			message: '#^Cannot access property \$ID on array\|object\|string\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: includes/transformer/class-factory.php
+
+		-
+			message: '#^Cannot access property \$post_author on array\|object\|string\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: includes/transformer/class-factory.php
+
+		-
+			message: '#^Cannot access property \$post_type on array\|object\|string\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: includes/transformer/class-factory.php
+
+		-
 			message: '#^Access to an undefined property Activitypub\\Activity\\Base_Object\:\:\$@context\.$#'
 			identifier: property.notFound
 			count: 1
@@ -572,7 +590,7 @@ parameters:
 
 		-
 			message: '#^Action callback returns null but should not return anything\.$#'
-			identifier: return.void
+			identifier: phpstanWP.hookCallback.actionReturnValue
 			count: 1
 			path: integration/class-multisite-language-switcher.php
 
