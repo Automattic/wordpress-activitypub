@@ -17,6 +17,7 @@ use Activitypub\Transformer\Comment;
 use Activitypub\Transformer\Post;
 use Activitypub\Tests\Equal_Html;
 use Enable_Mastodon_Apps\Handler\Timeline;
+use Enable_Mastodon_Apps\Handler\Status as Status_Handler;
 use Enable_Mastodon_Apps\Entity\Account;
 use Enable_Mastodon_Apps\Entity\Status;
 use Enable_Mastodon_Apps\Comment_CPT;
@@ -272,6 +273,38 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 		$cached[0]['width'] = 1280;
 		$media              = $method->invoke( null, '<img src="https://example.org/photo.png?a=1&amp;b=2" width="640" height="480">', $cached );
 		$this->assertSame( 1280, $media['attachments'][0]['width'] );
+	}
+
+	/**
+	 * Reader conversion retains the reaction state and language EMA adds to statuses.
+	 */
+	public function test_reader_status_preserves_ema_state() {
+		$user_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		\wp_set_current_user( $user_id );
+		$actor_id = Remote_Actors::create( self::$users['username@example.org'] );
+		$this->assertNotWPError( $actor_id );
+		$post_id = self::factory()->post->create(
+			array(
+				'post_type'    => Remote_Posts::POST_TYPE,
+				'post_content' => '<p>A cached remote post.</p>',
+				'meta_input'   => array(
+					'_activitypub_remote_actor_id' => $actor_id,
+					'ema_language'                 => 'de',
+				),
+			)
+		);
+		Remote_Posts::add_recipient( $post_id, $user_id );
+		$handler = new Status_Handler();
+		$handler->store_reaction( $post_id, '', 'favourite' );
+		$handler->store_reaction( $post_id, '', 'bookmark' );
+
+		$status = \apply_filters( 'mastodon_api_status', null, $post_id );
+
+		$this->assertTrue( $status->favourited );
+		$this->assertTrue( $status->bookmarked );
+		$this->assertSame( 1, $status->favourites_count );
+		$this->assertSame( 'de', $status->language );
+		$this->assertSame( (string) $actor_id, (string) $status->account->id );
 	}
 
 	/**
