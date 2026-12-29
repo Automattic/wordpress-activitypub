@@ -8,6 +8,7 @@
 namespace Activitypub\Tests\Transformer;
 
 use Activitypub\Activity\Base_Object;
+use Activitypub\Collection\Actors;
 use Activitypub\Post_Types;
 use Activitypub\Tests\Equal_Html;
 use Activitypub\Transformer\Post;
@@ -1603,6 +1604,36 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertIsArray( $policy['canQuote']['automaticApproval'], 'Followers policy should be a list.' );
 		$this->assertCount( 1, $policy['canQuote']['automaticApproval'] );
 		$this->assertStringContainsString( '/followers', $policy['canQuote']['automaticApproval'][0], 'Followers permission should point to followers collection.' );
+	}
+
+	/**
+	 * The 'followers' permission points to the followers of the actor the post is attributed to.
+	 *
+	 * @covers ::get_interaction_policy
+	 */
+	public function test_get_interaction_policy_followers_actor_modes() {
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create( array( 'post_author' => $user_id ) );
+		\update_post_meta( $post_id, 'activitypub_interaction_policy_quote', ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS );
+
+		$actor_ids = array(
+			ACTIVITYPUB_ACTOR_MODE          => $user_id,
+			ACTIVITYPUB_BLOG_MODE           => Actors::BLOG_USER_ID,
+			ACTIVITYPUB_ACTOR_AND_BLOG_MODE => $user_id,
+		);
+
+		foreach ( $actor_ids as $mode => $actor_id ) {
+			\update_option( 'activitypub_actor_mode', $mode );
+			$policy = ( new Post( \get_post( $post_id ) ) )->get_interaction_policy();
+
+			$this->assertSame(
+				array( Actors::get_by_id( $actor_id )->get_followers() ),
+				$policy['canQuote']['automaticApproval'],
+				'Wrong followers collection for mode ' . $mode
+			);
+		}
+
+		\delete_option( 'activitypub_actor_mode' );
 	}
 
 	/**
