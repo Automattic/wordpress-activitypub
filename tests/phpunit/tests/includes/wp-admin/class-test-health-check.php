@@ -866,7 +866,7 @@ class Test_Health_Check extends WP_UnitTestCase {
 	 */
 	private function run_ajax_well_known_api() {
 		$die_handler = static function () {
-			return static function ( $message ) {
+			return static function ( $message ): void {
 				throw new \WPDieException( \esc_html( (string) $message ) );
 			};
 		};

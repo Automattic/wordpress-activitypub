@@ -1035,7 +1035,7 @@ class Test_Mastodon extends \WP_UnitTestCase {
 		);
 
 		$reflection = new ReflectionClass( Mastodon::class );
-		$set        = static function ( $name, $value ) use ( $reflection ) {
+		$set        = static function ( $name, $value ) use ( $reflection ): void {
 			$property = $reflection->getProperty( $name );
 			if ( \PHP_VERSION_ID < 80100 ) {
 				$property->setAccessible( true );
@@ -1960,7 +1960,7 @@ class Test_Mastodon extends \WP_UnitTestCase {
 
 		// What the import works with, seen while it runs.
 		$during   = array();
-		$on_start = static function () use ( $reflection, &$during ) {
+		$on_start = static function () use ( $reflection, &$during ): void {
 			$archive = $reflection->getProperty( 'archive' );
 			if ( \PHP_VERSION_ID < 80100 ) {
 				$archive->setAccessible( true );

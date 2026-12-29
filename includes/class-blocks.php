@@ -1182,7 +1182,7 @@ class Blocks {
 		 * The server renders the items itself (`data-wp-each-child`), so the names from other
 		 * servers are encoded like other remote text before the content's shortcodes run.
 		 */
-		$render_item = static function ( $item = null ) use ( $args ) {
+		$render_item = static function ( $item = null ) use ( $args ): void {
 			$icon = (string) object_to_uri( $item['icon'] ?? null );
 			?>
 					<li class="activitypub-actor-item"<?php echo $item ? ' data-wp-each-child="' . \esc_attr( $args['namespace'] . '::context.items' ) . '"' : ''; ?>>

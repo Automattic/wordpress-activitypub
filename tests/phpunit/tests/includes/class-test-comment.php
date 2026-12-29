@@ -2176,7 +2176,7 @@ class Test_Comment extends \WP_UnitTestCase {
 		}
 
 		// Code that shows quotes as comments takes the type off the list the comment query leaves out.
-		$show_quotes = static function ( $query ) {
+		$show_quotes = static function ( $query ): void {
 			$query->query_vars['type__not_in'] = \array_values( \array_diff( (array) $query->query_vars['type__not_in'], array( 'quote' ) ) );
 		};
 		\add_action( 'pre_get_comments', $show_quotes, 20 );

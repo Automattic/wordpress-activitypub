@@ -1455,7 +1455,7 @@ class Test_Moderation extends \WP_UnitTestCase {
 
 		Moderation::add_user_block( $user_id, Moderation::TYPE_ACTOR, $uri );
 		$this->with_rewritten_guid(
-			static function () use ( $post_id, $actor ) {
+			static function () use ( $post_id, $actor ): void {
 				Remote_Actors::update( $post_id, $actor );
 			}
 		);

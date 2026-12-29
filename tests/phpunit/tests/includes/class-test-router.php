@@ -881,7 +881,7 @@ class Test_Router extends \WP_UnitTestCase {
 		$this->request_term_url( $term_id );
 
 		// Save callback to variable for proper removal.
-		$redirect_callback = function ( $location ) {
+		$redirect_callback = function ( $location ): void {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
 			throw new \Exception( 'REDIRECT:' . $location );
 		};
@@ -929,7 +929,7 @@ class Test_Router extends \WP_UnitTestCase {
 		Query::get_instance()->__destruct();
 		\set_query_var( 'term_id', $term['term_id'] );
 
-		$redirect_callback = function ( $location ) {
+		$redirect_callback = function ( $location ): void {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
 			throw new \Exception( 'REDIRECT:' . $location );
 		};
@@ -1175,7 +1175,7 @@ class Test_Router extends \WP_UnitTestCase {
 			$taxonomies[] = 'custom_tax';
 			return $taxonomies;
 		};
-		$redirect_callback = function ( $location ) {
+		$redirect_callback = function ( $location ): void {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
 			throw new \Exception( 'REDIRECT:' . $location );
 		};

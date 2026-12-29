@@ -770,7 +770,7 @@ class Test_Mailer extends WP_UnitTestCase {
 			};
 			add_filter( 'wp_mail', $wp_mail_send_callback );
 		} else {
-			$wp_mail_fail_callback = function () {
+			$wp_mail_fail_callback = function (): void {
 				$this->fail( 'Email should not be sent for public activity' );
 			};
 			add_filter( 'wp_mail', $wp_mail_fail_callback );
@@ -1370,7 +1370,7 @@ class Test_Mailer extends WP_UnitTestCase {
 
 		// Two of each kind, every one from another server.
 		$count = $this->count_mails(
-			static function () use ( $user_id, $href ) {
+			static function () use ( $user_id, $href ): void {
 				foreach ( array( 'new_follower', 'direct_message', 'mention', 'new_follower', 'direct_message', 'mention' ) as $number => $method ) {
 					$activity = array(
 						'type'   => 'new_follower' === $method ? 'Follow' : 'Create',
@@ -1427,7 +1427,7 @@ class Test_Mailer extends WP_UnitTestCase {
 		$sent      = array();
 
 		$notices = $this->count_mails(
-			static function () use ( $received, $author, $moderator, &$sent ) {
+			static function () use ( $received, $author, $moderator, &$sent ): void {
 				for ( $i = 0; $i < 3; $i++ ) {
 					$sent[] = \apply_filters( 'comment_notification_recipients', array( $author ), self::factory()->comment->create( $received ) );
 				}
@@ -1848,7 +1848,7 @@ class Test_Mailer extends WP_UnitTestCase {
 		);
 
 		$count = $this->count_mails(
-			function () use ( $data, $user_id ) {
+			function () use ( $data, $user_id ): void {
 				$this->deliver_to_inbox( $data, $user_id );
 				$this->deliver_to_inbox( $data, $user_id );
 				$this->run_inbox_queue( $data['id'] );
@@ -1881,7 +1881,7 @@ class Test_Mailer extends WP_UnitTestCase {
 		);
 
 		$count = $this->count_mails(
-			function () use ( $data ) {
+			function () use ( $data ): void {
 				\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
 				Server::init();
 
@@ -1931,7 +1931,7 @@ class Test_Mailer extends WP_UnitTestCase {
 		);
 
 		$count = $this->count_mails(
-			function () use ( $data, $user_id ) {
+			function () use ( $data, $user_id ): void {
 				$this->deliver_to_inbox( $data, $user_id );
 				$this->run_inbox_queue( $data['id'] );
 			},
@@ -2135,7 +2135,7 @@ class Test_Mailer extends WP_UnitTestCase {
 		\add_filter( 'wp_mail_from', $from );
 
 		$alt_bodies = array();
-		$capture    = static function ( $mailer ) use ( &$alt_bodies ) {
+		$capture    = static function ( $mailer ) use ( &$alt_bodies ): void {
 			$alt_bodies[] = $mailer->{'AltBody'};
 		};
 		\add_action( 'phpmailer_init', $capture, 11 );

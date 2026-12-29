@@ -154,7 +154,7 @@ class Test_Functions_User extends \WP_UnitTestCase {
 		);
 
 		// Ensure cleanup even if assertion fails.
-		$cleanup = function () {
+		$cleanup = function (): void {
 			\delete_transient( 'monthly_active_users_1' );
 			\unregister_post_type( 'ap_test_cpt' );
 		};

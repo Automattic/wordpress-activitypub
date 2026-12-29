@@ -115,7 +115,7 @@ class Outbox_Controller extends \WP_REST_Controller {
 				),
 				array(
 					'methods'             => \WP_REST_Server::READABLE,
-					'callback'            => function ( $request ) {
+					'callback'            => function ( $request ): void {
 						$this->stream_collection( $request->get_param( 'user_id' ), 'outbox' );
 					},
 					'permission_callback' => array( $this, 'get_stream_permissions_check' ),

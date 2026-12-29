@@ -771,7 +771,7 @@ class Test_Dispatcher extends ActivityPub_Outbox_TestCase {
 		\add_filter( 'pre_http_request', $http_callback, 10, 3 );
 
 		// Track local inbox deliveries.
-		$inbox_callback = function ( $result, $inbox ) use ( &$sent_inboxes ) {
+		$inbox_callback = function ( $result, $inbox ) use ( &$sent_inboxes ): void {
 			if ( is_same_domain( $inbox ) ) {
 				$sent_inboxes[] = $inbox;
 			}
@@ -821,7 +821,7 @@ class Test_Dispatcher extends ActivityPub_Outbox_TestCase {
 		$local_inbox = \rest_url( sprintf( '/%s/users/%d/inbox', ACTIVITYPUB_REST_NAMESPACE, self::$user_id ) );
 
 		$results  = array();
-		$callback = static function ( $result ) use ( &$results ) {
+		$callback = static function ( $result ) use ( &$results ): void {
 			$results[] = $result;
 		};
 		\add_action( 'activitypub_sent_to_inbox', $callback );
@@ -888,7 +888,7 @@ class Test_Dispatcher extends ActivityPub_Outbox_TestCase {
 		$this->assertNotEmpty( \get_post_meta( $outbox_item->ID, '_activitypub_activity_actor_id', true ) );
 
 		$results  = array();
-		$callback = static function ( $result ) use ( &$results ) {
+		$callback = static function ( $result ) use ( &$results ): void {
 			$results[] = $result;
 		};
 		\add_action( 'activitypub_sent_to_inbox', $callback );
@@ -995,7 +995,7 @@ class Test_Dispatcher extends ActivityPub_Outbox_TestCase {
 		\add_filter( 'rest_pre_dispatch', $record, 10, 3 );
 
 		$results = array();
-		$collect = function ( $result, $inbox ) use ( &$results ) {
+		$collect = function ( $result, $inbox ) use ( &$results ): void {
 			$results[ $inbox ] = $result;
 		};
 		\add_action( 'activitypub_sent_to_inbox', $collect, 10, 2 );

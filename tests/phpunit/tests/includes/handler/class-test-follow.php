@@ -409,7 +409,7 @@ class Test_Follow extends \WP_UnitTestCase {
 
 		// Track calls to the handled_follow action.
 		$handled_follow_calls = array();
-		$test_callback        = function ( $activity, $user_ids, $success, $remote_actor ) use ( &$handled_follow_calls ) {
+		$test_callback        = function ( $activity, $user_ids, $success, $remote_actor ) use ( &$handled_follow_calls ): void {
 			$handled_follow_calls[] = array(
 				'activity'     => $activity,
 				'user_ids'     => $user_ids,
@@ -593,7 +593,7 @@ class Test_Follow extends \WP_UnitTestCase {
 		$hook_remote_actor = null;
 
 		// Hook into the deprecated action.
-		$deprecated_callback = function ( $actor, $activity, $user_id, $remote_actor ) use ( &$hook_fired, &$hook_actor, &$hook_activity, &$hook_user_id, &$hook_remote_actor ) {
+		$deprecated_callback = function ( $actor, $activity, $user_id, $remote_actor ) use ( &$hook_fired, &$hook_actor, &$hook_activity, &$hook_user_id, &$hook_remote_actor ): void {
 			$hook_fired        = true;
 			$hook_actor        = $actor;
 			$hook_activity     = $activity;
@@ -650,7 +650,7 @@ class Test_Follow extends \WP_UnitTestCase {
 		$hook_remote_actor = null;
 
 		// Hook into the new action.
-		$new_hook_callback = function ( $activity, $user_id, $success, $remote_actor ) use ( &$hook_fired, &$hook_activity, &$hook_user_id, &$hook_success, &$hook_remote_actor ) {
+		$new_hook_callback = function ( $activity, $user_id, $success, $remote_actor ) use ( &$hook_fired, &$hook_activity, &$hook_user_id, &$hook_success, &$hook_remote_actor ): void {
 			$hook_fired        = true;
 			$hook_activity     = $activity;
 			$hook_user_id      = $user_id;

@@ -1,0 +1,3 @@
+Significance: patch
+Type: changed
+Comment: Add void return types to closures, no functional changes.

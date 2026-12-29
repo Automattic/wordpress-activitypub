@@ -781,7 +781,7 @@ abstract class File {
 		 * only gets the time that is left of the download.
 		 */
 		$start    = \microtime( true );
-		$redirect = static function ( $location, $headers, $data, &$options ) use ( $start, $timeout ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- Options is the fourth Requests argument.
+		$redirect = static function ( $location, $headers, $data, &$options ) use ( $start, $timeout ): void { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- Options is the fourth Requests argument.
 			$options['timeout'] = $timeout - ( \microtime( true ) - $start );
 			if ( $options['timeout'] <= 0 ) {
 				throw new Requests_Exception( 'The download took too long.', 'timeout' );

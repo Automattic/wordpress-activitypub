@@ -73,7 +73,7 @@ if ( $done !== $seen ) {
 
 	\add_action(
 		'load-post-new.php',
-		static function () use ( $next ) {
+		static function () use ( $next ): void {
 			if ( 'post' === \get_current_screen()->post_type ) {
 				\update_option( 'activitypub_stats_pattern_seen', $next );
 			}

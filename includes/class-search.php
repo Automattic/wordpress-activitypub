@@ -134,7 +134,7 @@ class Search {
 
 		\add_action(
 			'admin_notices',
-			static function () use ( $search_term, $reason, $reply ) {
+			static function () use ( $search_term, $reason, $reply ): void {
 				if ( $reason ) {
 					\wp_admin_notice(
 						\sprintf(

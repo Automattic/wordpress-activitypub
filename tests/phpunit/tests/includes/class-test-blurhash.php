@@ -359,7 +359,7 @@ class Test_Blurhash extends \WP_UnitTestCase {
 		$attachment_id = $this->create_image_attachment_at( $path );
 
 		$captured = array();
-		$callback = static function ( $failed_id ) use ( &$captured ) {
+		$callback = static function ( $failed_id ) use ( &$captured ): void {
 			$captured[] = (int) $failed_id;
 		};
 		\add_action( 'activitypub_blurhash_encode_failed', $callback );

@@ -603,7 +603,7 @@ class Test_Following extends \WP_UnitTestCase {
 
 		$post_id = Remote_Actors::create( $this->actor_for_uri( $uri ) );
 		$this->with_rewritten_guid(
-			function () use ( $post_id, $uri ) {
+			function () use ( $post_id, $uri ): void {
 				Remote_Actors::update( $post_id, $this->actor_for_uri( $uri ) );
 			}
 		);
@@ -629,7 +629,7 @@ class Test_Following extends \WP_UnitTestCase {
 		$actor   = $this->actor_for_uri( $uri );
 		$post_id = Remote_Actors::create( $actor );
 		$this->with_admin_guid_filters(
-			static function () use ( $post_id, $actor ) {
+			static function () use ( $post_id, $actor ): void {
 				Remote_Actors::update( $post_id, $actor );
 			}
 		);
@@ -655,7 +655,7 @@ class Test_Following extends \WP_UnitTestCase {
 
 		$post_id = Remote_Actors::create( $this->actor_for_uri( $uri ) );
 		$this->with_rewritten_guid(
-			function () use ( $post_id, $uri ) {
+			function () use ( $post_id, $uri ): void {
 				Remote_Actors::update( $post_id, $this->actor_for_uri( $uri ) );
 			}
 		);

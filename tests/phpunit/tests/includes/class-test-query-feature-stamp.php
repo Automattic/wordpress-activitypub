@@ -121,7 +121,7 @@ class Test_Query_Feature_Stamp extends \WP_UnitTestCase {
 
 		$stamp_id = Feature_Request::add_stamp( Actors::BLOG_USER_ID, 'https://other.example.com/users/curator/featured/guard' );
 
-		$reset = function () {
+		$reset = function (): void {
 			$instance_property = new \ReflectionProperty( Query::class, 'instance' );
 			if ( \PHP_VERSION_ID < 80100 ) {
 				$instance_property->setAccessible( true );

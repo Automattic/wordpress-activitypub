@@ -435,7 +435,7 @@ class Test_Server extends \WP_UnitTestCase {
 		$subscriber = self::factory()->user->create( array( 'role' => 'subscriber' ) );
 		\wp_set_current_user( $subscriber );
 
-		$stop = static function ( $header, $code ) {
+		$stop = static function ( $header, $code ): void {
 			throw new \Exception( \esc_html( 'status:' . $code ) );
 		};
 		\add_filter( 'status_header', $stop, 10, 2 );
@@ -465,7 +465,7 @@ class Test_Server extends \WP_UnitTestCase {
 		\delete_option( 'activitypub_api' );
 		\wp_set_current_user( 0 );
 
-		$stop = static function () {
+		$stop = static function (): void {
 			throw new \Exception( 'redirect' );
 		};
 		\add_filter( 'wp_redirect', $stop );

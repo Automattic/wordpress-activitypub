@@ -111,7 +111,7 @@ class Test_Search extends \WP_UnitTestCase {
 		);
 		\add_comment_meta( $comment_id, 'source_id', $url );
 
-		$redirect = function ( $location ) {
+		$redirect = function ( $location ): void {
 			throw new \Exception( \esc_url_raw( $location ) );
 		};
 		\add_filter( 'wp_redirect', $redirect );
@@ -221,7 +221,7 @@ class Test_Search extends \WP_UnitTestCase {
 		$user->add_cap( 'activitypub' );
 		\wp_set_current_user( $user->ID );
 
-		$redirect = static function ( $location ) {
+		$redirect = static function ( $location ): void {
 			throw new \Exception( \esc_url_raw( $location ) );
 		};
 		\add_filter( 'wp_redirect', $redirect );
@@ -657,7 +657,7 @@ class Test_Search extends \WP_UnitTestCase {
 		};
 		\add_filter( 'pre_comment_approved', $fail, 99 );
 
-		$redirect = static function ( $location ) {
+		$redirect = static function ( $location ): void {
 			throw new \Exception( \esc_url_raw( $location ) );
 		};
 		\add_filter( 'wp_redirect', $redirect );

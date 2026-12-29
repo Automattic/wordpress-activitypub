@@ -694,7 +694,7 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 
 		// An update in wp-admin also runs the guid through wp_kses_data().
 		$this->with_admin_guid_filters(
-			static function () use ( $post ) {
+			static function () use ( $post ): void {
 				\wp_update_post(
 					array(
 						'ID'         => $post->ID,
@@ -2853,7 +2853,7 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 		$actor_uri = 'https://example.com/uri-test/?user=1&type=actor';
 		$actor_id  = Remote_Actors::create( $this->actor_for_uri( $actor_uri ) );
 		$this->with_rewritten_guid(
-			function () use ( $actor_id, $actor_uri ) {
+			function () use ( $actor_id, $actor_uri ): void {
 				Remote_Actors::update( $actor_id, $this->actor_for_uri( $actor_uri ) );
 			}
 		);

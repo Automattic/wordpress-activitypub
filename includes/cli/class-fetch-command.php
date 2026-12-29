@@ -211,7 +211,7 @@ class Fetch_Command extends \WP_CLI_Command {
 				);
 		}
 
-		return function () use ( $filters, $restore ) {
+		return function () use ( $filters, $restore ): void {
 			foreach ( $filters as $filter ) {
 				\remove_filter( $filter[0], $filter[1], $filter[2] ?? 10 );
 			}

@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // Don't do 'remote reply' by removing the filter.
 \add_action(
 	'template_redirect',
-	function () {
+	function (): void {
 		\remove_filter(
 			'comment_reply_link',
 			array( \Activitypub\Comment::class, 'comment_reply_link' ),
@@ -42,7 +42,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // Render fediverse reactions server-side.
 \add_action(
 	'comments_template',
-	function () {
+	function (): void {
 		$post_id            = \get_the_ID();
 		$totalreactioncount = 0;
 		$reactions          = array();

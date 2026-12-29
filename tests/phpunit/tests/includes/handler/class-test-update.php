@@ -52,7 +52,7 @@ class Test_Update extends \WP_UnitTestCase {
 		);
 
 		// Add a fallback handler for the action.
-		$create_fallback_callback = function ( $activity_data ) use ( &$called, $test_actor ) {
+		$create_fallback_callback = function ( $activity_data ) use ( &$called, $test_actor ): void {
 			if ( isset( $activity_data['actor'] ) && $activity_data['actor'] === $test_actor ) {
 				$called = true;
 			}
@@ -304,7 +304,7 @@ class Test_Update extends \WP_UnitTestCase {
 		\add_filter( 'activitypub_pre_http_get_remote_object', $mock_error );
 
 		$state    = null;
-		$listener = function ( $act, $uids, $s ) use ( &$state ) {
+		$listener = function ( $act, $uids, $s ) use ( &$state ): void {
 			$state = $s;
 		};
 		\add_action( 'activitypub_handled_update', $listener, 10, 3 );
@@ -343,7 +343,7 @@ class Test_Update extends \WP_UnitTestCase {
 		);
 
 		$fire_count = 0;
-		$listener   = function () use ( &$fire_count ) {
+		$listener   = function () use ( &$fire_count ): void {
 			++$fire_count;
 		};
 		\add_action( 'activitypub_handled_update', $listener );
@@ -416,7 +416,7 @@ class Test_Update extends \WP_UnitTestCase {
 		\add_filter( 'pre_get_remote_metadata_by_actor', $metadata );
 
 		$depth = 0;
-		$guard = function () use ( &$depth ) {
+		$guard = function () use ( &$depth ): void {
 			if ( ++$depth > 3 ) {
 				throw new \RuntimeException( 'Update and Create are dispatching to each other.' );
 			}
@@ -481,7 +481,7 @@ class Test_Update extends \WP_UnitTestCase {
 
 		// Both handlers look the object up on every pass, so a missing bound ends here instead of in a fatal error.
 		$lookups = 0;
-		$bound   = function () use ( &$lookups ) {
+		$bound   = function () use ( &$lookups ): void {
 			if ( ++$lookups > 50 ) {
 				throw new \RuntimeException( 'Update and Create are dispatching to each other.' );
 			}
@@ -580,7 +580,7 @@ class Test_Update extends \WP_UnitTestCase {
 
 		// A missing bound ends here instead of in a fatal error.
 		$lookups = 0;
-		$bound   = function () use ( &$lookups ) {
+		$bound   = function () use ( &$lookups ): void {
 			if ( ++$lookups > 50 ) {
 				throw new \RuntimeException( 'Update and Create are dispatching to each other.' );
 			}
@@ -713,13 +713,13 @@ class Test_Update extends \WP_UnitTestCase {
 		);
 
 		$captured        = array();
-		$update_listener = function ( $activity, $user_ids, $success ) use ( &$captured ) {
+		$update_listener = function ( $activity, $user_ids, $success ) use ( &$captured ): void {
 			$captured[] = $success;
 		};
 		\add_action( 'activitypub_handled_update', $update_listener, 10, 3 );
 
 		$create_called   = false;
-		$create_listener = function () use ( &$create_called ) {
+		$create_listener = function () use ( &$create_called ): void {
 			$create_called = true;
 		};
 		\add_action( 'activitypub_handled_create', $create_listener );

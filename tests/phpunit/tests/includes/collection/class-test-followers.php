@@ -141,7 +141,7 @@ class Test_Followers extends \WP_UnitTestCase {
 		$post_id = Remote_Actors::create( $actor );
 		\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, '1' );
 		$this->with_rewritten_guid(
-			static function () use ( $post_id, $actor ) {
+			static function () use ( $post_id, $actor ): void {
 				Remote_Actors::update( $post_id, $actor );
 			}
 		);
@@ -165,7 +165,7 @@ class Test_Followers extends \WP_UnitTestCase {
 		$post_id = Remote_Actors::create( $actor );
 		\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, '1' );
 		$this->with_admin_guid_filters(
-			static function () use ( $post_id, $actor ) {
+			static function () use ( $post_id, $actor ): void {
 				Remote_Actors::update( $post_id, $actor );
 			}
 		);

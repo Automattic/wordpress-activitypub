@@ -180,7 +180,7 @@ class Test_Delete extends \WP_UnitTestCase {
 
 		// Mock the return value to capture it.
 		$result                     = null;
-		$delete_interactions_action = static function ( $actor_id ) use ( &$result ) {
+		$delete_interactions_action = static function ( $actor_id ) use ( &$result ): void {
 			$result = Delete::delete_interactions( $actor_id );
 		};
 		\add_action( 'activitypub_delete_remote_actor_interactions', $delete_interactions_action, 5 );
@@ -259,7 +259,7 @@ class Test_Delete extends \WP_UnitTestCase {
 
 		// Mock the return value to capture it.
 		$result              = null;
-		$delete_posts_action = static function ( $actor_id ) use ( &$result ) {
+		$delete_posts_action = static function ( $actor_id ) use ( &$result ): void {
 			$result = Delete::delete_posts( $actor_id );
 		};
 		\add_action( 'activitypub_delete_remote_actor_posts', $delete_posts_action, 5 );
@@ -562,7 +562,7 @@ class Test_Delete extends \WP_UnitTestCase {
 		$action_fired   = false;
 		$action_success = null;
 
-		$handled_delete_action = static function ( $act, $users, $success ) use ( &$action_fired, &$action_success ) {
+		$handled_delete_action = static function ( $act, $users, $success ) use ( &$action_fired, &$action_success ): void {
 			$action_fired   = true;
 			$action_success = $success;
 		};
@@ -1552,7 +1552,7 @@ class Test_Delete extends \WP_UnitTestCase {
 		\update_post_meta( $post_id, '_activitypub_quote_authorization', 'https://remote.example/stamps/1' );
 
 		$handled = array();
-		$track   = function ( $activity, $user_ids, $success, $context ) use ( &$handled ) {
+		$track   = function ( $activity, $user_ids, $success, $context ) use ( &$handled ): void {
 			$handled[] = array( $success, $context instanceof \WP_Post ? $context->ID : null, object_to_uri( $activity['object'] ?? '' ) );
 		};
 		\add_action( 'activitypub_handled_delete', $track, 10, 4 );

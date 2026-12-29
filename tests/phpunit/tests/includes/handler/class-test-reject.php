@@ -286,7 +286,7 @@ class Test_Reject extends \WP_UnitTestCase {
 		$post_id = $this->create_quote_post();
 
 		$handled = array();
-		$track   = function ( $reject, $user_ids, $success, $context ) use ( &$handled ) {
+		$track   = function ( $reject, $user_ids, $success, $context ) use ( &$handled ): void {
 			$handled[] = array( $success, $context instanceof \WP_Post ? $context->ID : null );
 		};
 		\add_action( 'activitypub_handled_reject', $track, 10, 4 );

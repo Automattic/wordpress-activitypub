@@ -100,7 +100,7 @@ class Test_Remote_Actors extends \WP_UnitTestCase {
 		$actor   = $this->actor_for_uri( $uri );
 		$post_id = Remote_Actors::create( $actor );
 		$this->with_rewritten_guid(
-			static function () use ( $post_id, $actor ) {
+			static function () use ( $post_id, $actor ): void {
 				Remote_Actors::update( $post_id, $actor );
 			}
 		);
@@ -125,7 +125,7 @@ class Test_Remote_Actors extends \WP_UnitTestCase {
 		$actor   = $this->actor_for_uri( $uri );
 		$post_id = Remote_Actors::create( $actor );
 		$this->with_admin_guid_filters(
-			static function () use ( $post_id, $actor ) {
+			static function () use ( $post_id, $actor ): void {
 				Remote_Actors::update( $post_id, $actor );
 			}
 		);
@@ -345,7 +345,7 @@ class Test_Remote_Actors extends \WP_UnitTestCase {
 		\add_filter( 'activitypub_pre_http_get_remote_object', $mock, 10, 2 );
 
 		// Let the next refresh through, as if the throttle had expired.
-		$expire = static function () use ( $id ) {
+		$expire = static function () use ( $id ): void {
 			\delete_transient( 'activitypub_key_refresh_' . \md5( $id ) );
 		};
 
@@ -518,7 +518,7 @@ tjUBdXrPxz998Ns/cu9jjg06d+XV3TcSU+AOldmGLJuB/AWV/+F9c9DlczqmnXqd
 		$actor   = $this->actor_for_uri( $uri );
 		$post_id = Remote_Actors::create( $actor );
 		$this->with_rewritten_guid(
-			static function () use ( $post_id, $actor ) {
+			static function () use ( $post_id, $actor ): void {
 				Remote_Actors::update( $post_id, $actor );
 			}
 		);
