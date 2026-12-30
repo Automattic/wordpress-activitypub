@@ -81,7 +81,7 @@ class Moderators_Controller extends \WP_REST_Controller {
 	public function get_items( $request ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable
 		$actors = array();
 
-		foreach ( Actors::get_collection() as $user ) {
+		foreach ( Actors::get_collection( 100 ) as $user ) {
 			$actors[] = $user->get_id();
 		}
 

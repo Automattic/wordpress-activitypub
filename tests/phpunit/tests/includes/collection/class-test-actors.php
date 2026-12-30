@@ -488,4 +488,16 @@ class Test_Actors extends \WP_UnitTestCase {
 		\delete_option( 'activitypub_hide_social_graph' );
 		\delete_user_option( $user_id, 'activitypub_hide_social_graph' );
 	}
+
+	/**
+	 * Test that the number of users can be limited, and that all are returned by default.
+	 *
+	 * @covers ::get_collection
+	 */
+	public function test_get_collection_number() {
+		self::factory()->user->create_many( 3, array( 'role' => 'author' ) );
+
+		$this->assertCount( 2, Actors::get_collection( 2 ) );
+		$this->assertGreaterThanOrEqual( 3, \count( Actors::get_collection() ) );
+	}
 }

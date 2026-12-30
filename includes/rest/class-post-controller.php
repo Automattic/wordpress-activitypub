@@ -8,6 +8,7 @@
 namespace Activitypub\Rest;
 
 use Activitypub\Activity\Base_Object;
+use Activitypub\Collection\Interactions;
 use Activitypub\Collection\Replies;
 use Activitypub\Comment;
 use Activitypub\Sanitize;
@@ -138,20 +139,15 @@ class Post_Controller extends \WP_REST_Controller {
 		$reactions = array();
 
 		foreach ( Comment::get_comment_types() as $type_object ) {
-			$comments = \get_comments(
-				array(
-					'post_id' => $post_id,
-					'type'    => $type_object['type'],
-					'status'  => 'approve',
-					'parent'  => 0,
-				)
-			);
+			$query    = Interactions::query_reactions( $post_id, $type_object['type'] );
+			$comments = $query->comments;
 
 			if ( empty( $comments ) ) {
 				continue;
 			}
 
-			$count = \count( $comments );
+			// The label shows all reactions, also the ones above the limit.
+			$count = (int) $query->found_comments;
 			// phpcs:disable WordPress.WP.I18n
 			$label = \sprintf(
 				\_n(
