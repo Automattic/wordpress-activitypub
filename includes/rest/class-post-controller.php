@@ -8,6 +8,7 @@
 namespace Activitypub\Rest;
 
 use Activitypub\Activity\Base_Object;
+use Activitypub\Collection\Interactions;
 use Activitypub\Collection\Replies;
 use Activitypub\Comment;
 use Activitypub\Sanitize;
@@ -138,16 +139,7 @@ class Post_Controller extends \WP_REST_Controller {
 		$reactions = array();
 
 		foreach ( Comment::get_comment_types() as $type_object ) {
-			$query    = new \WP_Comment_Query(
-				array(
-					'post_id'       => $post_id,
-					'type'          => $type_object['type'],
-					'status'        => 'approve',
-					'parent'        => 0,
-					'number'        => 100,
-					'no_found_rows' => false,
-				)
-			);
+			$query    = Interactions::query_reactions( $post_id, $type_object['type'] );
 			$comments = $query->comments;
 
 			if ( empty( $comments ) ) {

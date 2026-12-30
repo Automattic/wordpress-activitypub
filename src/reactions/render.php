@@ -135,16 +135,7 @@ $show_avatars = 'facepile' === $attributes['displayStyle'] && get_option( 'show_
 $reactions = array();
 
 foreach ( Comment::get_comment_types() as $_type => $type_object ) {
-	$_query    = new WP_Comment_Query(
-		array(
-			'post_id'       => $_post_id,
-			'type'          => $_type,
-			'status'        => 'approve',
-			'parent'        => 0,
-			'number'        => 100,
-			'no_found_rows' => false,
-		)
-	);
+	$_query    = Interactions::query_reactions( $_post_id, $_type );
 	$_comments = $_query->comments;
 
 	if ( empty( $_comments ) ) {
@@ -274,7 +265,7 @@ ob_start();
 	// First pass: render reaction types that have items (full treatment).
 	foreach ( $reactions as $_type => $reaction ) :
 		/* translators: %s: reaction type. */
-		$aria_label = sprintf( __( 'View all %s', 'activitypub' ), Comment::get_comment_type_attr( $_type, 'label' ) );
+		$aria_label = sprintf( __( 'View %s', 'activitypub' ), Comment::get_comment_type_attr( $_type, 'label' ) );
 		$intent     = isset( $intent_map[ $_type ] ) ? $intent_map[ $_type ] : '';
 		$singular   = $attributes['showActions'] ? Comment::get_comment_type_attr( $_type, 'singular' ) : '';
 		?>
