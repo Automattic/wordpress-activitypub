@@ -2161,4 +2161,135 @@ class Test_Mastodon extends \WP_UnitTestCase {
 		$this->assertCount( 1, $posts );
 		$this->assertStringContainsString( 'Text after the photo', $posts[0]->post_content );
 	}
+
+	/**
+	 * Import public notes without an archive, one per hour.
+	 *
+	 * @param array[] $notes The notes, with the status number as `id` and `inReplyTo`.
+	 *
+	 * @return string The output of the import.
+	 */
+	private function import_notes( $notes ) {
+		$public = array( 'https://www.w3.org/ns/activitystreams#Public' );
+		$actor  = 'https://mastodon.social/users/example';
+		$items  = array();
+
+		foreach ( $notes as $hour => $note ) {
+			$note['id'] = $actor . '/statuses/' . $note['id'];
+			if ( isset( $note['inReplyTo'] ) ) {
+				$note['inReplyTo'] = $actor . '/statuses/' . $note['inReplyTo'];
+			}
+
+			$published = \sprintf( '2024-01-15T%02d:00:00Z', $hour );
+			$items[]   = array(
+				'type'      => 'Create',
+				'actor'     => $actor,
+				'published' => $published,
+				'to'        => $public,
+				'object'    => $note + array(
+					'type'      => 'Note',
+					'published' => $published,
+					'to'        => $public,
+				),
+			);
+		}
+
+		$properties = array(
+			'outbox'            => array( 'orderedItems' => $items ),
+			'author'            => $this->user_id,
+			'fetch_attachments' => true,
+		);
+		foreach ( $properties as $name => $value ) {
+			$property = new \ReflectionProperty( Mastodon::class, $name );
+			if ( \PHP_VERSION_ID < 80100 ) {
+				$property->setAccessible( true );
+			}
+			$property->setValue( null, $value );
+		}
+
+		\ob_start();
+		Mastodon::import_posts();
+
+		return \ob_get_clean();
+	}
+
+	/**
+	 * Test that a post without text is not taken for another post with the same date.
+	 *
+	 * @covers \Activitypub\WP_Admin\Import\Mastodon::import_posts
+	 */
+	public function test_import_post_without_text_does_not_match_by_date() {
+		$other_id = self::factory()->post->create( array( 'post_date' => \get_date_from_gmt( '2024-01-15 00:00:00' ) ) );
+
+		$this->import_notes(
+			array(
+				array(
+					'id'         => 1,
+					'content'    => '',
+					'attachment' => array( array( 'url' => '/media_attachments/missing.jpg' ) ),
+				),
+				array(
+					'id'        => 2,
+					'inReplyTo' => 1,
+					'content'   => '<p>Reply to the photo</p>',
+				),
+			)
+		);
+
+		$this->assertCount( 0, \get_comments( array( 'post_id' => $other_id ) ) );
+	}
+
+	/**
+	 * Test that a self-reply without text is skipped, and that the replies to it are kept.
+	 *
+	 * @covers \Activitypub\WP_Admin\Import\Mastodon::import_posts
+	 */
+	public function test_import_skips_self_reply_without_text() {
+		$notes = array(
+			array(
+				'id'      => 1,
+				'content' => '<p>Root</p>',
+			),
+			array(
+				'id'        => 2,
+				'inReplyTo' => 1,
+				'content'   => '',
+			),
+			array(
+				'id'        => 3,
+				'inReplyTo' => 2,
+				'content'   => '<p>First</p>',
+			),
+			array(
+				'id'        => 4,
+				'inReplyTo' => 3,
+				'content'   => '',
+			),
+			array(
+				'id'        => 5,
+				'inReplyTo' => 4,
+				'content'   => '<p>Second</p>',
+			),
+		);
+
+		$output = $this->import_notes( $notes );
+
+		$this->assertStringContainsString( 'Imported 2 comments', $output );
+		$this->assertStringContainsString( 'statuses/2<br>', $output );
+		$this->assertStringContainsString( 'statuses/4', $output );
+
+		$comments = \get_comments(
+			array(
+				'user_id' => $this->user_id,
+				'orderby' => 'comment_date_gmt',
+				'order'   => 'ASC',
+			)
+		);
+
+		$this->assertCount( 2, $comments );
+		$this->assertStringContainsString( 'First', $comments[0]->comment_content );
+		$this->assertSame( '0', $comments[0]->comment_parent );
+		$this->assertStringContainsString( 'Second', $comments[1]->comment_content );
+		$this->assertSame( $comments[0]->comment_ID, $comments[1]->comment_parent );
+	}
 }
