@@ -487,13 +487,14 @@ class Inbox_Controller extends \WP_REST_Controller {
 
 		/*
 		 * An Undo goes to whoever received what it takes back, named by its id or carried along.
-		 * The handler checks that the sender owns it.
+		 * The handler checks that the sender owns it. A recipient whose actor is disabled by now
+		 * still counts, so a change of the actor mode does not keep the reaction.
 		 */
 		if ( empty( $user_ids ) && 'Undo' === $type && ! empty( $activity['object'] ) ) {
 			$undone = Inbox::get_by_guid( (string) object_to_id( $activity['object'] ) );
 
 			if ( ! \is_wp_error( $undone ) ) {
-				$user_ids = \array_filter( Inbox::get_recipients( $undone->ID ), '\Activitypub\user_can_activitypub' );
+				$user_ids = Inbox::get_recipients( $undone->ID );
 			}
 		}
 

@@ -665,6 +665,106 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 	}
 
 	/**
+	 * The actor mode when the Like arrives, and when its Undo arrives.
+	 *
+	 * @return array[] The two modes.
+	 */
+	public function data_actor_mode_changes() {
+		return array(
+			'from authors to the blog' => array( ACTIVITYPUB_ACTOR_MODE, ACTIVITYPUB_BLOG_MODE ),
+			'from the blog to authors' => array( ACTIVITYPUB_BLOG_MODE, ACTIVITYPUB_ACTOR_MODE ),
+		);
+	}
+
+	/**
+	 * An Undo that names no recipient takes a Like back, also when whoever received it has no actor anymore.
+	 *
+	 * @dataProvider data_actor_mode_changes
+	 * @covers ::create_item
+	 * @covers ::get_local_recipients
+	 *
+	 * @param string $before The actor mode when the Like arrives.
+	 * @param string $after  The actor mode when the Undo arrives.
+	 */
+	public function test_undo_without_addressing_works_after_the_actor_mode_changed( $before, $after ) {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\update_option( 'activitypub_actor_mode', $before );
+
+		$actor   = 'https://pixelfed.example/users/sender';
+		$author  = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create( array( 'post_author' => $author ) );
+		$profile = $this->serve_remote_actors( $actor );
+		$query   = array(
+			'post_id' => $post_id,
+			'type'    => 'like',
+			'count'   => true,
+		);
+
+		$like = array(
+			'id'     => $actor . '#likes/1',
+			'type'   => 'Like',
+			'actor'  => $actor,
+			'object' => \get_permalink( $post_id ),
+		);
+		$this->post_to_shared_inbox( $like );
+		$this->assertSame( 1, \get_comments( $query ), 'The Like should be stored.' );
+
+		\update_option( 'activitypub_actor_mode', $after );
+		$this->post_to_shared_inbox(
+			array(
+				'id'     => $actor . '#likes/1/undo',
+				'type'   => 'Undo',
+				'actor'  => $actor,
+				'object' => $like,
+			)
+		);
+		$this->assertSame( 0, \get_comments( $query ), 'The Like should be gone from the post.' );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
+	 * A public boost that does not name the author is stored, one without addressing is not public and is not.
+	 *
+	 * @covers ::create_item
+	 * @covers ::get_local_recipients
+	 */
+	public function test_public_boost_that_does_not_name_the_author_is_stored() {
+		\add_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
+
+		$actor   = 'https://pixelfed.example/users/sender';
+		$author  = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create( array( 'post_author' => $author ) );
+		$profile = $this->serve_remote_actors( $actor );
+		$query   = array(
+			'post_id' => $post_id,
+			'type'    => 'repost',
+			'count'   => true,
+		);
+
+		$boost = array(
+			'id'     => $actor . '#boosts/1',
+			'type'   => 'Announce',
+			'actor'  => $actor,
+			'object' => \get_permalink( $post_id ),
+		);
+		$this->post_to_shared_inbox( $boost );
+		$this->assertSame( 0, \get_comments( $query ), 'A boost without addressing is not public.' );
+
+		$boost['id'] = $actor . '#boosts/2';
+		$boost['to'] = array( 'https://www.w3.org/ns/activitystreams#Public' );
+		$this->post_to_shared_inbox( $boost );
+		$this->assertSame( 1, \get_comments( $query ), 'A public boost should show on the post.' );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $profile, 10 );
+		\remove_filter( 'activitypub_defer_signature_verification', '__return_true' );
+		\delete_option( 'activitypub_actor_mode' );
+	}
+
+	/**
 	 * An Undo only takes back what its sender sent, also when it finds its recipient through the stored activity.
 	 *
 	 * @covers ::create_item
