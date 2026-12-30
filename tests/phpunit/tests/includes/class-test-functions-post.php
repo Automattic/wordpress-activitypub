@@ -1128,6 +1128,22 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 				20,
 			),
 			array(
+				'Content with a long URL at the limit',
+				array(
+					'post_content' => 'Read https://example.com/' . \str_repeat( 'a', 100 ) . ' now',
+				),
+				'Read […]',
+				100,
+			),
+			array(
+				'Content that starts with a URL longer than the limit',
+				array(
+					'post_content' => 'https://example.com/' . \str_repeat( 'a', 100 ) . ' is long',
+				),
+				'https://example.com/' . \str_repeat( 'a', 100 ) . ' […]',
+				100,
+			),
+			array(
 				'Content with a word that ends at the limit',
 				array(
 					'post_content' => 'Hello World Hello World',

@@ -471,12 +471,12 @@ function generate_post_summary( $post, $length = 500 ) {
 		$length = \max( 1, $length );
 		$teaser = \mb_substr( $content, 0, $length, 'UTF-8' );
 
-		if ( \preg_match( '/^\S{1,50}(?!\S)/u', $content, $first_word ) && \mb_strlen( $first_word[0], 'UTF-8' ) > $length ) {
+		if ( \preg_match( '/^(?:\S{1,50}|[!-~]+)(?!\S)/u', $content, $first_word ) && \mb_strlen( $first_word[0], 'UTF-8' ) > $length ) {
 			// The first word is always complete.
 			$teaser = $first_word[0];
 		} elseif ( \preg_match( '/^\S/u', \mb_substr( $content, $length, 1, 'UTF-8' ) ) ) {
-			// Drop a word that was cut in two. A longer run of characters is text without spaces, such as Japanese, and stays.
-			$teaser = \preg_replace( '/\s+\S{0,50}$/u', '', $teaser ) ?? $teaser;
+			// Drop a word that was cut in two, or a URL of any length. Another long run of characters is text without spaces, such as Japanese, and stays.
+			$teaser = \preg_replace( '/\s+(?:\S{0,50}|[!-~]+)$/u', '', $teaser ) ?? $teaser;
 		}
 
 		$content = \rtrim( $teaser ) . ' ' . $excerpt_more;
