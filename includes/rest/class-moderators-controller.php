@@ -57,6 +57,7 @@ class Moderators_Controller extends \WP_REST_Controller {
 							'type'        => 'integer',
 							'default'     => 100,
 							'minimum'     => 1,
+							'maximum'     => 100,
 						),
 						'order'    => array(
 							'description' => 'Order sort attribute ascending or descending.',
