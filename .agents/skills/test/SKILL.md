@@ -51,6 +51,8 @@ For mocking HTTP requests and other utilities, see [Testing Reference - Test Uti
 
 Never compare kses output (sanitized or rendered HTML) as an exact string: WordPress trunk serializes it differently. Use `assert_equal_html()` or `WP_HTML_Tag_Processor`, see [Testing Reference - HTML Assertions](tests/README.md#html-assertions).
 
+Test an incoming activity by sending it through the inbox route (`rest_do_request()` on `/inbox` or `/actors/{id}/inbox`), in the form the other server sends it (Pixelfed sends a `Like` without `to` and `cc`), and check what is stored. A test that calls the handler with the recipient handed in passes even when the inbox finds no recipient and the handler never runs. See `test_activity_without_addressing_reaches_the_content_owner()` in the inbox controller tests.
+
 ### Test Groups
 
 Use `@group` annotations:

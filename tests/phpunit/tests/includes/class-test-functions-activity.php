@@ -13,6 +13,7 @@ use function Activitypub\extract_recipients_from_activity;
 use function Activitypub\extract_recipients_from_activity_property;
 use function Activitypub\get_activity_visibility;
 use function Activitypub\get_id_hash;
+use function Activitypub\get_reaction_activity_types;
 use function Activitypub\get_stored_id_forms;
 use function Activitypub\unescape_guid;
 
@@ -1064,6 +1065,22 @@ class Test_Functions_Activity extends \WP_UnitTestCase {
 
 		$result = get_activity_visibility( $activity );
 		$this->assertSame( ACTIVITYPUB_CONTENT_VISIBILITY_PUBLIC, $result, 'Should work with minimal activity data' );
+	}
+
+	/**
+	 * The reaction types are a fixed list that a filter can extend.
+	 *
+	 * @covers \Activitypub\get_reaction_activity_types
+	 */
+	public function test_get_reaction_activity_types() {
+		$this->assertSame( array( 'Like', 'Dislike', 'Announce' ), get_reaction_activity_types() );
+
+		$add_type = static function ( $types ) {
+			return \array_merge( $types, array( 'EmojiReact' ) );
+		};
+		\add_filter( 'activitypub_reaction_activity_types', $add_type );
+		$this->assertContains( 'EmojiReact', get_reaction_activity_types() );
+		\remove_filter( 'activitypub_reaction_activity_types', $add_type );
 	}
 
 	/**
