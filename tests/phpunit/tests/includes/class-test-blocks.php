@@ -1029,6 +1029,37 @@ class Test_Blocks extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that the reactions block loads the newest 100 reactions, shows the newest avatars and counts all.
+	 */
+	public function test_render_reactions_block_limits_the_items() {
+		$post_id = self::factory()->post->create();
+
+		foreach ( range( 1, 101 ) as $i ) {
+			self::factory()->comment->create(
+				array(
+					'comment_post_ID'      => $post_id,
+					'comment_author'       => \sprintf( 'Liker %03d', $i ),
+					'comment_author_url'   => 'https://example.com/user',
+					'comment_author_email' => '',
+					'comment_type'         => 'like',
+					'comment_approved'     => 1,
+					'comment_date_gmt'     => \gmdate( 'Y-m-d H:i:s', 1700000000 + $i ),
+				)
+			);
+		}
+
+		$output = do_blocks( '<!-- wp:activitypub/reactions {"postId":' . $post_id . ',"displayStyle":"facepile"} /-->' );
+		$state  = \wp_interactivity_state( 'activitypub/reactions' );
+
+		$this->assertCount( 100, $state['reactions'][ $post_id ]['like']['items'] );
+		$this->assertSame( 101, $state['reactions'][ $post_id ]['like']['count'] );
+		$this->assertStringContainsString( '101 likes', $output );
+		$this->assertStringContainsString( 'alt="Liker 101"', $output );
+		$this->assertStringContainsString( 'alt="Liker 082"', $output );
+		$this->assertStringNotContainsString( 'alt="Liker 081"', $output );
+	}
+
+	/**
 	 * Test the reactions block with facepile style shows avatars.
 	 */
 	public function test_render_reactions_block_facepile_style_shows_avatars() {

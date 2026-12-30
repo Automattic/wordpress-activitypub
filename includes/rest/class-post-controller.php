@@ -138,20 +138,24 @@ class Post_Controller extends \WP_REST_Controller {
 		$reactions = array();
 
 		foreach ( Comment::get_comment_types() as $type_object ) {
-			$comments = \get_comments(
+			$query    = new \WP_Comment_Query(
 				array(
-					'post_id' => $post_id,
-					'type'    => $type_object['type'],
-					'status'  => 'approve',
-					'parent'  => 0,
+					'post_id'       => $post_id,
+					'type'          => $type_object['type'],
+					'status'        => 'approve',
+					'parent'        => 0,
+					'number'        => 100,
+					'no_found_rows' => false,
 				)
 			);
+			$comments = $query->comments;
 
 			if ( empty( $comments ) ) {
 				continue;
 			}
 
-			$count = \count( $comments );
+			// The label shows all reactions, also the ones above the limit.
+			$count = (int) $query->found_comments;
 			// phpcs:disable WordPress.WP.I18n
 			$label = \sprintf(
 				\_n(
