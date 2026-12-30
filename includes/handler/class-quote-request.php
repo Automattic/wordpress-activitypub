@@ -97,7 +97,7 @@ class Quote_Request {
 				break;
 			case ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS:
 				$follower = Remote_Actors::get_by_uri( object_to_id( $activity['actor'] ) );
-				$state    = ! \is_wp_error( $follower ) && Followers::follows( $follower->ID, $user_id );
+				$state    = ! \is_wp_error( $follower ) && Followers::follows( $follower->ID, $owner );
 				break;
 			case ACTIVITYPUB_INTERACTION_POLICY_ANYONE:
 			default:

@@ -1998,4 +1998,298 @@ class Test_Mastodon extends \WP_UnitTestCase {
 
 		\wp_delete_file( $zip_file );
 	}
+
+	/**
+	 * Import an archive with a photo post without text, a reply to it, and an older text post.
+	 *
+	 * @param bool  $fetch_attachments Whether to import the attachments.
+	 * @param array $files             Media files to add to the archive.
+	 *
+	 * @return string The output of the import.
+	 */
+	private function import_archive_with_photo_post( $fetch_attachments, $files ) {
+		if ( ! \class_exists( 'ZipArchive' ) ) {
+			$this->markTestSkipped( 'ZipArchive is not available.' );
+		}
+
+		$public = array( 'https://www.w3.org/ns/activitystreams#Public' );
+		$actor  = 'https://mastodon.social/users/example';
+		$notes  = array(
+			array(
+				'id'         => $actor . '/statuses/2',
+				'content'    => '',
+				'published'  => '2024-01-15T10:30:00Z',
+				'attachment' => array(
+					array(
+						'type'      => 'Document',
+						'mediaType' => 'image/jpeg',
+						'url'       => '/media_attachments/photo.jpg',
+						'name'      => 'A photo',
+					),
+				),
+			),
+			array(
+				'id'        => $actor . '/statuses/3',
+				'inReplyTo' => $actor . '/statuses/2',
+				'content'   => '<p>Reply to the photo</p>',
+				'published' => '2024-01-15T10:35:00Z',
+			),
+			array(
+				'id'        => $actor . '/statuses/4',
+				'content'   => '<p>Text after the photo</p>',
+				'published' => '2024-01-16T10:30:00Z',
+			),
+		);
+
+		$items = array();
+		foreach ( $notes as $note ) {
+			$items[] = array(
+				'id'        => $note['id'] . '/activity',
+				'type'      => 'Create',
+				'actor'     => $actor,
+				'published' => $note['published'],
+				'to'        => $public,
+				'object'    => $note + array(
+					'type' => 'Note',
+					'to'   => $public,
+				),
+			);
+		}
+
+		$zip_file = \wp_tempnam( 'archive.zip' );
+		$zip      = new \ZipArchive();
+		$zip->open( $zip_file, \ZipArchive::OVERWRITE );
+		$zip->addFromString( 'outbox.json', \wp_json_encode( array( 'orderedItems' => $items ) ) );
+		foreach ( $files as $name => $path ) {
+			$zip->addFile( $path, $name );
+		}
+		$zip->close();
+
+		$import_id = self::factory()->attachment->create( array( 'post_mime_type' => 'application/zip' ) );
+		\update_attached_file( $import_id, $zip_file );
+
+		$properties = array(
+			'import_id'         => $import_id,
+			'author'            => $this->user_id,
+			'fetch_attachments' => $fetch_attachments,
+		);
+		foreach ( $properties as $name => $value ) {
+			$property = new \ReflectionProperty( Mastodon::class, $name );
+			if ( \PHP_VERSION_ID < 80100 ) {
+				$property->setAccessible( true );
+			}
+			$property->setValue( null, $value );
+		}
+
+		\ob_start();
+		Mastodon::import();
+		$output = \ob_get_clean();
+
+		\wp_delete_file( $zip_file );
+
+		return $output;
+	}
+
+	/**
+	 * Get the posts of the import user, oldest first.
+	 *
+	 * @return \WP_Post[] The posts.
+	 */
+	private function get_imported_posts() {
+		return \get_posts(
+			array(
+				'author'      => $this->user_id,
+				'numberposts' => 10,
+				'order'       => 'ASC',
+			)
+		);
+	}
+
+	/**
+	 * Test that a photo post without text is imported with its photo, and does not stop the import.
+	 *
+	 * @covers \Activitypub\WP_Admin\Import\Mastodon::import_posts
+	 */
+	public function test_import_photo_post_without_text() {
+		$files  = array( 'media_attachments/photo.jpg' => DIR_TESTDATA . '/images/canola.jpg' );
+		$output = $this->import_archive_with_photo_post( true, $files );
+
+		$this->assertStringContainsString( 'Imported 2 posts', $output );
+		$this->assertStringContainsString( 'Imported 1 comment', $output );
+		$this->assertStringNotContainsString( 'Skipped', $output );
+
+		$posts = $this->get_imported_posts();
+		$this->assertCount( 2, $posts );
+		$this->assertStringContainsString( '<!-- wp:image', $posts[0]->post_content );
+		$this->assertCount( 1, \get_attached_media( 'image', $posts[0]->ID ) );
+		$this->assertCount( 1, \get_comments( array( 'post_id' => $posts[0]->ID ) ) );
+		$this->assertStringContainsString( 'Text after the photo', $posts[1]->post_content );
+
+		// A second import recognizes the photo post.
+		$output = $this->import_archive_with_photo_post( true, $files );
+		$this->assertStringContainsString( 'Imported 0 posts', $output );
+		$this->assertCount( 2, $this->get_imported_posts() );
+	}
+
+	/**
+	 * Data provider for imports in which the photo is not available.
+	 *
+	 * @return array[]
+	 */
+	public function missing_photo_provider() {
+		return array(
+			'attachments are not imported' => array( false ),
+			'photo is not in the archive'  => array( true ),
+		);
+	}
+
+	/**
+	 * Test that a post without text and without a photo is skipped, and does not stop the import.
+	 *
+	 * @dataProvider missing_photo_provider
+	 * @covers \Activitypub\WP_Admin\Import\Mastodon::import_posts
+	 *
+	 * @param bool $fetch_attachments Whether to import the attachments.
+	 */
+	public function test_import_skips_post_without_text_and_photo( $fetch_attachments ) {
+		$output = $this->import_archive_with_photo_post( $fetch_attachments, array() );
+
+		$this->assertStringContainsString( 'Imported 1 post.', $output );
+		$this->assertStringContainsString( 'https://mastodon.social/users/example/statuses/2', $output, 'The photo post is reported as skipped.' );
+
+		$posts = $this->get_imported_posts();
+		$this->assertCount( 1, $posts );
+		$this->assertStringContainsString( 'Text after the photo', $posts[0]->post_content );
+	}
+
+	/**
+	 * Import public notes without an archive, one per hour.
+	 *
+	 * @param array[] $notes The notes, with the status number as `id` and `inReplyTo`.
+	 *
+	 * @return string The output of the import.
+	 */
+	private function import_notes( $notes ) {
+		$public = array( 'https://www.w3.org/ns/activitystreams#Public' );
+		$actor  = 'https://mastodon.social/users/example';
+		$items  = array();
+
+		foreach ( $notes as $hour => $note ) {
+			$note['id'] = $actor . '/statuses/' . $note['id'];
+			if ( isset( $note['inReplyTo'] ) ) {
+				$note['inReplyTo'] = $actor . '/statuses/' . $note['inReplyTo'];
+			}
+
+			$published = \sprintf( '2024-01-15T%02d:00:00Z', $hour );
+			$items[]   = array(
+				'type'      => 'Create',
+				'actor'     => $actor,
+				'published' => $published,
+				'to'        => $public,
+				'object'    => $note + array(
+					'type'      => 'Note',
+					'published' => $published,
+					'to'        => $public,
+				),
+			);
+		}
+
+		$properties = array(
+			'outbox'            => array( 'orderedItems' => $items ),
+			'author'            => $this->user_id,
+			'fetch_attachments' => true,
+		);
+		foreach ( $properties as $name => $value ) {
+			$property = new \ReflectionProperty( Mastodon::class, $name );
+			if ( \PHP_VERSION_ID < 80100 ) {
+				$property->setAccessible( true );
+			}
+			$property->setValue( null, $value );
+		}
+
+		\ob_start();
+		Mastodon::import_posts();
+
+		return \ob_get_clean();
+	}
+
+	/**
+	 * Test that a post without text is not taken for another post with the same date.
+	 *
+	 * @covers \Activitypub\WP_Admin\Import\Mastodon::import_posts
+	 */
+	public function test_import_post_without_text_does_not_match_by_date() {
+		$other_id = self::factory()->post->create( array( 'post_date' => \get_date_from_gmt( '2024-01-15 00:00:00' ) ) );
+
+		$this->import_notes(
+			array(
+				array(
+					'id'         => 1,
+					'content'    => '',
+					'attachment' => array( array( 'url' => '/media_attachments/missing.jpg' ) ),
+				),
+				array(
+					'id'        => 2,
+					'inReplyTo' => 1,
+					'content'   => '<p>Reply to the photo</p>',
+				),
+			)
+		);
+
+		$this->assertCount( 0, \get_comments( array( 'post_id' => $other_id ) ) );
+	}
+
+	/**
+	 * Test that a self-reply without text is skipped, and that the replies to it are kept.
+	 *
+	 * @covers \Activitypub\WP_Admin\Import\Mastodon::import_posts
+	 */
+	public function test_import_skips_self_reply_without_text() {
+		$notes = array(
+			array(
+				'id'      => 1,
+				'content' => '<p>Root</p>',
+			),
+			array(
+				'id'        => 2,
+				'inReplyTo' => 1,
+				'content'   => '',
+			),
+			array(
+				'id'        => 3,
+				'inReplyTo' => 2,
+				'content'   => '<p>First</p>',
+			),
+			array(
+				'id'        => 4,
+				'inReplyTo' => 3,
+				'content'   => '',
+			),
+			array(
+				'id'        => 5,
+				'inReplyTo' => 4,
+				'content'   => '<p>Second</p>',
+			),
+		);
+
+		$output = $this->import_notes( $notes );
+
+		$this->assertStringContainsString( 'Imported 2 comments', $output );
+		$this->assertStringContainsString( 'statuses/2<br>', $output );
+		$this->assertStringContainsString( 'statuses/4', $output );
+
+		$comments = \get_comments(
+			array(
+				'user_id' => $this->user_id,
+				'orderby' => 'comment_date_gmt',
+				'order'   => 'ASC',
+			)
+		);
+
+		$this->assertCount( 2, $comments );
+		$this->assertStringContainsString( 'First', $comments[0]->comment_content );
+		$this->assertSame( '0', $comments[0]->comment_parent );
+		$this->assertStringContainsString( 'Second', $comments[1]->comment_content );
+		$this->assertSame( $comments[0]->comment_ID, $comments[1]->comment_parent );
+	}
 }

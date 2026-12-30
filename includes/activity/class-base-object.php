@@ -603,7 +603,7 @@ class Base_Object extends Generic_Object {
 	 *
 	 * It is also used by Mastodon to limit the ability to quote posts.
 	 *
-	 * @see https://docs.gotosocial.org/en/latest/federation/interaction_policy/
+	 * @see https://docs.gotosocial.org/en/latest/federation/interaction_controls/
 	 * @see https://blog.joinmastodon.org/2025/09/introducing-quote-posts/
 	 *
 	 * @var array|null
