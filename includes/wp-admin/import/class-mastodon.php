@@ -343,7 +343,9 @@ class Mastodon {
 			}
 
 			// Map it either way: an already-imported post is still the parent for its replies.
-			$source_to_post_id[ $post['object']['id'] ] = $result;
+			if ( $result ) {
+				$source_to_post_id[ $post['object']['id'] ] = $result;
+			}
 
 			if ( $created ) {
 				++$imported;
@@ -432,11 +434,11 @@ class Mastodon {
 	 * Import a single activity as a WordPress post.
 	 *
 	 * @param array $post    The Mastodon activity.
-	 * @param bool  $created Set to false when the post was already imported and the
-	 *                       return value is the existing id rather than a new one.
+	 * @param bool  $created Set to false when no post was created, because it was already
+	 *                       imported or has nothing to show.
 	 *
 	 * @return int|\WP_Error Post ID, either newly created or the one already imported,
-	 *                       or WP_Error on failure.
+	 *                       0 for a post without text and media, or WP_Error on failure.
 	 */
 	private static function import_as_post( $post, &$created ) {
 		/*
@@ -505,22 +507,52 @@ class Mastodon {
 			return $post_exists;
 		}
 
-		$created = true;
+		$attachments = $post['object']['attachment'] ?? null;
+		if ( ! self::$fetch_attachments || ! \is_array( $attachments ) ) {
+			$attachments = array();
+		}
+
+		$has_text = ! empty( $post_data['post_content'] ) || ! empty( $post_data['post_excerpt'] ) || ! empty( $post_data['post_title'] );
+
+		if ( ! $has_text && ! $attachments ) {
+			$created = false;
+
+			return 0;
+		}
+
+		// A post can consist of media only, and that is added to the content after the post is created.
+		if ( ! $has_text ) {
+			\add_filter( 'wp_insert_post_empty_content', '__return_false' );
+		}
 
 		$post_id = \wp_insert_post( $post_data, true );
+
+		if ( ! $has_text ) {
+			\remove_filter( 'wp_insert_post_empty_content', '__return_false' );
+		}
 
 		if ( \is_wp_error( $post_id ) ) {
 			return $post_id;
 		}
 
+		$created = true;
+
 		\set_post_format( $post_id, 'status' );
 
 		// Process attachments if enabled.
-		if ( self::$fetch_attachments && ! empty( $post['object']['attachment'] ) && \is_array( $post['object']['attachment'] ) ) {
+		if ( $attachments ) {
 			// Prepend archive path to attachment URLs for local files.
-			$attachments = \array_map( array( self::class, 'prepend_archive_path' ), $post['object']['attachment'] );
+			$attachments = \array_map( array( self::class, 'prepend_archive_path' ), $attachments );
 
-			Attachments::import( $attachments, $post_id, self::$author );
+			$attachment_ids = Attachments::import( $attachments, $post_id, self::$author );
+
+			// Without text and media there is nothing to show, so don't leave an empty post behind.
+			if ( ! $has_text && ! $attachment_ids ) {
+				\wp_delete_post( $post_id, true );
+				$created = false;
+
+				return 0;
+			}
 		}
 
 		return $post_id;
