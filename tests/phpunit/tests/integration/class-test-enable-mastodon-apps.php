@@ -610,6 +610,35 @@ class Test_Enable_Mastodon_Apps extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Backslashes survive when a Mastodon client adds and edits fields.
+	 *
+	 * @covers ::set_extra_fields
+	 */
+	public function test_set_extra_fields_keeps_backslashes() {
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$method  = new \ReflectionMethod( Enable_Mastodon_Apps::class, 'set_extra_fields' );
+		$method->setAccessible( true );
+
+		foreach ( array( 'C:\\new', 'C:\\edited' ) as $text ) {
+			$method->invoke(
+				null,
+				$user_id,
+				array(
+					array(
+						'name'  => $text,
+						'value' => $text,
+					),
+				)
+			);
+
+			$fields = Extra_Fields::get_actor_fields( $user_id );
+			$this->assertCount( 1, $fields );
+			$this->assertSame( $text, $fields[0]->post_title );
+			$this->assertStringContainsString( $text, $fields[0]->post_content );
+		}
+	}
+
+	/**
 	 * Test follow notifications with icon as array.
 	 *
 	 * @covers ::api_notifications_get

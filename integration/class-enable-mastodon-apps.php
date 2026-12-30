@@ -226,14 +226,14 @@ class Enable_Mastodon_Apps {
 
 			if ( $has_post ) {
 				$args['ID'] = $ids[ $i ];
-				\wp_update_post( $args );
+				\wp_update_post( \wp_slash( $args ) );
 			} else {
 				$args['post_type']   = $post_type;
 				$args['post_status'] = 'publish';
 				if ( ! $is_blog ) {
 					$args['post_author'] = $user_id;
 				}
-				\wp_insert_post( $args );
+				\wp_insert_post( \wp_slash( $args ) );
 			}
 		}
 

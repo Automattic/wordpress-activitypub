@@ -119,7 +119,8 @@ class Posts {
 			\add_action( 'wp_after_insert_post', $set_status_format, 10 );
 		}
 
-		$post_id = \wp_insert_post( $post_data, true );
+		// Slashed, because wp_insert_post() unslashes what it is given, the block attributes and the meta included.
+		$post_id = \wp_insert_post( \wp_slash( $post_data ), true );
 
 		\remove_action( 'wp_after_insert_post', $set_status_format, 10 );
 
@@ -195,7 +196,8 @@ class Posts {
 			),
 		);
 
-		$post_id = \wp_update_post( $post_data, true );
+		// Slashed like in create().
+		$post_id = \wp_update_post( \wp_slash( $post_data ), true );
 
 		if ( \is_wp_error( $post_id ) ) {
 			return $post_id;
