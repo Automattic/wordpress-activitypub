@@ -370,9 +370,13 @@ class Actors {
 	/**
 	 * Get the collection of all local user actors.
 	 *
+	 * @since unreleased Added the `$number` parameter.
+	 *
+	 * @param int $number Optional. The maximum number of users to load. Default -1, all users.
+	 *
 	 * @return Actor[] Array of User actor objects.
 	 */
-	public static function get_collection() {
+	public static function get_collection( $number = -1 ) {
 		if ( is_user_type_disabled( 'user' ) ) {
 			return array();
 		}
@@ -380,6 +384,7 @@ class Actors {
 		$users = \get_users(
 			array(
 				'capability__in' => array( 'activitypub' ),
+				'number'         => $number,
 			)
 		);
 
