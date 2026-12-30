@@ -165,6 +165,7 @@ class Replies {
 				'status'  => 'approve',
 				'orderby' => 'comment_date_gmt',
 				'order'   => 'ASC',
+				'number'  => 1000,
 			)
 		);
 		$ids      = self::get_reply_ids( $comments, true );

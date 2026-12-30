@@ -135,20 +135,15 @@ $show_avatars = 'facepile' === $attributes['displayStyle'] && get_option( 'show_
 $reactions = array();
 
 foreach ( Comment::get_comment_types() as $_type => $type_object ) {
-	$_comments = get_comments(
-		array(
-			'post_id' => $_post_id,
-			'type'    => $_type,
-			'status'  => 'approve',
-			'parent'  => 0,
-		)
-	);
+	$_query    = Interactions::query_reactions( $_post_id, $_type );
+	$_comments = $_query->comments;
 
 	if ( empty( $_comments ) ) {
 		continue;
 	}
 
-	$count = count( $_comments );
+	// The label shows all reactions, also the ones above the limit.
+	$count = (int) $_query->found_comments;
 	// phpcs:disable WordPress.WP.I18n
 	$label = sprintf(
 		_n(
@@ -216,7 +211,7 @@ $reactions = array_map(
 			$count = 60;
 		}
 
-		$reaction['items'] = array_slice( array_reverse( $reaction['items'] ), 0, $count );
+		$reaction['items'] = array_slice( $reaction['items'], 0, $count );
 
 		return $reaction;
 	},
@@ -270,7 +265,7 @@ ob_start();
 	// First pass: render reaction types that have items (full treatment).
 	foreach ( $reactions as $_type => $reaction ) :
 		/* translators: %s: reaction type. */
-		$aria_label = sprintf( __( 'View all %s', 'activitypub' ), Comment::get_comment_type_attr( $_type, 'label' ) );
+		$aria_label = sprintf( __( 'View %s', 'activitypub' ), Comment::get_comment_type_attr( $_type, 'label' ) );
 		$intent     = isset( $intent_map[ $_type ] ) ? $intent_map[ $_type ] : '';
 		$singular   = $attributes['showActions'] ? Comment::get_comment_type_attr( $_type, 'singular' ) : '';
 		?>

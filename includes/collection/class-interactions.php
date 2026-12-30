@@ -755,6 +755,31 @@ class Interactions {
 	}
 
 	/**
+	 * Query the newest approved reactions of a type on a post, without the ones on its comments.
+	 *
+	 * Loads at most 100. The `found_comments` property of the query has the full number.
+	 *
+	 * @since unreleased
+	 *
+	 * @param int    $post_id The post ID.
+	 * @param string $type    The comment type of the reactions.
+	 *
+	 * @return \WP_Comment_Query The comment query.
+	 */
+	public static function query_reactions( $post_id, $type ) {
+		return new \WP_Comment_Query(
+			array(
+				'post_id'       => $post_id,
+				'type'          => $type,
+				'status'        => 'approve',
+				'parent'        => 0,
+				'number'        => 100,
+				'no_found_rows' => false,
+			)
+		);
+	}
+
+	/**
 	 * Get the quote URL from an activity.
 	 *
 	 * Checks for quote properties in priority order: quote -> quoteUrl -> quoteUri -> _misskey_quote.
