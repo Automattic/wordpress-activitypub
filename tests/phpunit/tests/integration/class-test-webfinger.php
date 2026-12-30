@@ -297,6 +297,34 @@ class Test_Webfinger extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Without `www.` in the handles, a lookup in either form answers with the short handle.
+	 *
+	 * Mastodon looks up the handle on the host of the profile, then checks the subject it gets
+	 * on the host of that subject. Both lookups have to agree on the subject.
+	 *
+	 * @covers ::add_pseudo_user_discovery
+	 */
+	public function test_subject_without_www() {
+		$set_home = static function () {
+			return 'https://www.example.org';
+		};
+		\add_filter( 'pre_option_home', $set_home );
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+		\update_option( 'activitypub_blog_identifier', 'news' );
+		\update_option( 'activitypub_webfinger_without_www', '1' );
+
+		$long  = Webfinger::add_pseudo_user_discovery( array(), 'acct:news@www.example.org' );
+		$short = Webfinger::add_pseudo_user_discovery( array(), 'acct:news@example.org' );
+
+		\remove_filter( 'pre_option_home', $set_home );
+		\delete_option( 'activitypub_webfinger_without_www' );
+
+		$this->assertSame( 'acct:news@example.org', $long['subject'] );
+		$this->assertSame( 'acct:news@example.org', $short['subject'] );
+		$this->assertSame( $long['links'][0]['href'], $short['links'][0]['href'] );
+	}
+
+	/**
 	 * Test add_pseudo_user_discovery with invalid resource.
 	 *
 	 * @covers ::add_pseudo_user_discovery

@@ -161,6 +161,34 @@ class Test_User extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The handle of a user leaves out the `www.` of the site only when the site owner chose so.
+	 *
+	 * @covers ::get_webfinger
+	 */
+	public function test_get_webfinger_without_www() {
+		$home = static function () {
+			return 'https://www.example.org';
+		};
+		\add_filter( 'pre_option_home', $home );
+
+		$user_id = self::factory()->user->create(
+			array(
+				'role'       => 'author',
+				'user_login' => 'handleauthor',
+			)
+		);
+		$user    = User::from_wp_user( $user_id );
+
+		$this->assertSame( 'handleauthor@www.example.org', $user->get_webfinger() );
+
+		\update_option( 'activitypub_webfinger_without_www', '1' );
+		$this->assertSame( 'handleauthor@example.org', $user->get_webfinger() );
+
+		\remove_filter( 'pre_option_home', $home );
+		\delete_option( 'activitypub_webfinger_without_www' );
+	}
+
+	/**
 	 * Test that email-based usernames are properly sanitized for ActivityPub handles.
 	 *
 	 * @covers ::get_preferred_username

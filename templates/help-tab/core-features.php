@@ -8,8 +8,9 @@
 use Activitypub\Collection\Actors;
 
 use function Activitypub\user_can_activitypub;
+use function Activitypub\webfinger_host;
 
-$host   = wp_parse_url( home_url(), PHP_URL_HOST );
+$host   = webfinger_host();
 $author = 'username@' . $host;
 if ( user_can_activitypub( get_current_user_id() ) ) {
 	$author = Actors::get_by_id( get_current_user_id() )->get_webfinger();

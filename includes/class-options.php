@@ -122,6 +122,17 @@ class Options {
 
 		\register_setting(
 			'activitypub',
+			'activitypub_webfinger_without_www',
+			array(
+				'type'              => 'boolean',
+				'description'       => 'Leave out the leading "www." of the site host in the profile handles.',
+				'default'           => false,
+				'sanitize_callback' => 'rest_sanitize_boolean',
+			)
+		);
+
+		\register_setting(
+			'activitypub',
 			'activitypub_support_post_types',
 			array(
 				'type'         => 'string',

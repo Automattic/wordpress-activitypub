@@ -60,6 +60,10 @@ class Actor {
 		\add_action( 'add_option_activitypub_default_feature_policy', array( self::class, 'schedule_all_profile_updates' ) );
 		\add_action( 'update_option_activitypub_default_feature_policy', array( self::class, 'schedule_all_profile_updates' ) );
 
+		// The handle is part of every actor profile.
+		\add_action( 'add_option_activitypub_webfinger_without_www', array( self::class, 'schedule_all_profile_updates' ) );
+		\add_action( 'update_option_activitypub_webfinger_without_www', array( self::class, 'schedule_all_profile_updates' ) );
+
 		\add_action( 'transition_post_status', array( self::class, 'schedule_post_activity' ), 33, 3 );
 		// Not `deleted_post`: the post cache still holds the field then, and the update would list it.
 		\add_action( 'after_delete_post', array( self::class, 'schedule_post_delete' ), 10, 2 );

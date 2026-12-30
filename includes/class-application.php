@@ -109,7 +109,7 @@ class Application {
 	 * @return string The WebFinger identifier (e.g. application@example.com).
 	 */
 	public static function get_webfinger() {
-		return self::USERNAME . '@' . home_host();
+		return self::USERNAME . '@' . webfinger_host();
 	}
 
 	/**

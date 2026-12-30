@@ -1,0 +1,4 @@
+Significance: minor
+Type: added
+
+Sites on a www address can choose to leave out the "www." in their Fediverse handles, for example @user@example.org instead of @user@www.example.org.

@@ -181,6 +181,38 @@ class Test_Actor extends \Activitypub\Tests\ActivityPub_Outbox_TestCase {
 	}
 
 	/**
+	 * Test that leaving out the `www.` in handles schedules profile updates for all actors.
+	 *
+	 * @covers ::schedule_all_profile_updates
+	 */
+	public function test_webfinger_without_www_update_schedules_all_profile_updates() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+
+		// Reset outbox state before testing the hook in isolation.
+		_delete_all_posts();
+
+		\update_option( 'activitypub_webfinger_without_www', '1' );
+
+		$outbox_items = \get_posts(
+			array(
+				'post_type'      => Outbox::POST_TYPE,
+				'posts_per_page' => -1,
+				'post_status'    => 'pending',
+			)
+		);
+
+		$object_ids = array();
+		foreach ( $outbox_items as $outbox_item ) {
+			$object_ids[] = \get_post_meta( $outbox_item->ID, '_activitypub_object_id', true );
+		}
+
+		\delete_option( 'activitypub_webfinger_without_www' );
+
+		$this->assertContains( Actors::get_by_id( Actors::BLOG_USER_ID )->get_id(), $object_ids, 'The blog actor should receive a profile update.' );
+		$this->assertContains( Actors::get_by_id( self::$user_id )->get_id(), $object_ids, 'User actors should receive a profile update.' );
+	}
+
+	/**
 	 * Test that disabled actor types are skipped when the Starter Kit policy changes.
 	 *
 	 * @covers ::schedule_all_profile_updates
