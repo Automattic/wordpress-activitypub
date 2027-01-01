@@ -693,6 +693,52 @@ class Test_Posts extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that backslashes survive creating and updating a post.
+	 *
+	 * @covers ::create
+	 * @covers ::update
+	 */
+	public function test_create_and_update_keep_backslashes() {
+		$user_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$text    = 'Look in C:\Users\new';
+		$url     = 'https://example.com/@über/1';
+
+		$article = array(
+			'object' => array(
+				'type'      => 'Article',
+				'name'      => $text,
+				'content'   => '<p>' . $text . '</p>',
+				'summary'   => $text,
+				'inReplyTo' => $url,
+			),
+		);
+
+		$warned                        = $article;
+		$warned['object']['sensitive'] = true;
+
+		$post = Posts::create( $article, $user_id );
+		$this->assert_text_and_reply( $text, $url, $post );
+		$this->assertSame( $text, $post->post_excerpt );
+
+		$post = Posts::update( $post, $warned );
+		$this->assert_text_and_reply( $text, $url, $post );
+		$this->assertSame( $text, \get_post_meta( $post->ID, 'activitypub_content_warning', true ) );
+	}
+
+	/**
+	 * Assert that a post has the text as its title and content, and replies to the URL.
+	 *
+	 * @param string   $text The text.
+	 * @param string   $url  The URL of the object being replied to.
+	 * @param \WP_Post $post The post.
+	 */
+	private function assert_text_and_reply( $text, $url, $post ) {
+		$this->assertSame( $text, $post->post_title );
+		$this->assertStringContainsString( $text, $post->post_content );
+		$this->assertSame( $url, \parse_blocks( $post->post_content )[0]['attrs']['url'] );
+	}
+
+	/**
 	 * Test deleting (trashing) a post.
 	 *
 	 * @covers ::delete

@@ -151,7 +151,8 @@ class Attachments {
 			\wp_update_post(
 				array(
 					'ID'           => $post_id,
-					'post_content' => $content,
+					// Slashed, because wp_update_post() unslashes what it is given.
+					'post_content' => \wp_slash( $content ),
 				)
 			);
 		}
@@ -491,7 +492,7 @@ class Attachments {
 		\wp_update_post(
 			array(
 				'ID'           => $post_id,
-				'post_content' => $post->post_content . $separator . $media,
+				'post_content' => \wp_slash( $post->post_content . $separator . $media ),
 			)
 		);
 	}
@@ -635,6 +636,9 @@ class Attachments {
 	 * @return void
 	 */
 	private static function update_object_content( $object_id, $object_type, $content ) {
+		// Both functions below unslash what they are given.
+		$content = \wp_slash( $content );
+
 		if ( 'comment' === $object_type ) {
 			\wp_update_comment(
 				array(

@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Backslashes no longer disappear from posts written in a connected app, from imported Mastodon posts with pictures, and from profile fields edited in a Mastodon app.

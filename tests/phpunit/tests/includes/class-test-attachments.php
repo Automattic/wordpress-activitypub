@@ -1383,6 +1383,49 @@ class Test_Attachments extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that adding media keeps the backslashes in the text.
+	 *
+	 * @covers ::import
+	 * @covers ::append_files_to_content
+	 */
+	public function test_adding_media_keeps_backslashes() {
+		$text  = 'Look in C:\Users\new for the file.';
+		$image = '<img src="https://example.com/image1.jpg" alt="">';
+		$file  = array(
+			'url'       => 'https://example.com/image.webp',
+			'mime_type' => 'image/webp',
+		);
+
+		$inline = self::factory()->post->create( array( 'post_content' => \wp_slash( $text . $image ) ) );
+		Attachments::import( array(), $inline, self::$author_id );
+		$this->assertStringNotContainsString( 'image1.jpg', \get_post( $inline )->post_content );
+		$this->assertStringContainsString( $text, \get_post( $inline )->post_content );
+
+		$attached = self::factory()->post->create( array( 'post_content' => \wp_slash( $text ) ) );
+		Attachments::import(
+			array(
+				array(
+					'url'       => 'https://example.com/image1.jpg',
+					'mediaType' => 'image/jpeg',
+				),
+			),
+			$attached,
+			self::$author_id
+		);
+		$this->assertStringContainsString( '<!-- wp:image', \get_post( $attached )->post_content );
+		$this->assertStringContainsString( $text, \get_post( $attached )->post_content );
+
+		$post = self::factory()->post->create( array( 'post_content' => \wp_slash( $text ) ) );
+		Attachments::append_files_to_content( $post, array( $file ), 'post' );
+		$this->assertStringContainsString( $text . "\n\n<!-- wp:image", \get_post( $post )->post_content );
+
+		// Unlike the post factory, this one slashes its data.
+		$comment = self::factory()->comment->create( array( 'comment_content' => $text ) );
+		Attachments::append_files_to_content( $comment, array( $file ), 'comment' );
+		$this->assertStringContainsString( $text . "\n\n<!-- wp:image", \get_comment( $comment )->comment_content );
+	}
+
+	/**
 	 * Test generate_files_markup filter.
 	 *
 	 * @covers ::generate_files_markup
