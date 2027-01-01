@@ -74,6 +74,67 @@ ENDPRE;
 	}
 
 	/**
+	 * A link goes to the whole URL and shows its text.
+	 *
+	 * @dataProvider whole_url_provider
+	 * @covers ::the_content
+	 * @covers ::replace_with_links
+	 *
+	 * @param string $content  The content.
+	 * @param string $url      The URL the link goes to.
+	 * @param string $display  The visible part of the link.
+	 * @param string $after    The text after the link.
+	 */
+	public function test_links_the_whole_url( $content, $url, $display, $after ) {
+		$content = \Activitypub\Link::the_content( $content );
+
+		$this->assertStringContainsString( 'href="' . $url . '"', $content );
+		$this->assertMatchesRegularExpression( '#<span class="(ellipsis)?">' . \preg_quote( $display, '#' ) . '</span>#', $content );
+		$this->assertStringEndsWith( '</a>' . $after, $content );
+	}
+
+	/**
+	 * URLs that end in letters outside of ASCII or in parentheses.
+	 *
+	 * @return array[] The content, the URL, the visible part of the link and the text after it.
+	 */
+	public function whole_url_provider() {
+		return array(
+			'ends in Japanese'                   => array( '見て https://ja.wikipedia.org/wiki/日本', 'https://ja.wikipedia.org/wiki/日本', 'ja.wikipedia.org/wiki/日本', '' ),
+			'ends in Cyrillic'                   => array( 'https://ru.wikipedia.org/wiki/Заглавная_страница.', 'https://ru.wikipedia.org/wiki/Заглавная_страница', 'ru.wikipedia.org/wiki/Заглавна', '.' ),
+			'ends in a combining mark'           => array( 'https://hi.wikipedia.org/wiki/हिन्दी text', 'https://hi.wikipedia.org/wiki/हिन्दी', 'hi.wikipedia.org/wiki/हिन्दी', ' text' ),
+			'shortened inside of a character'    => array( 'https://de.example.org/seite/über-Österreich', 'https://de.example.org/seite/über-Österreich', 'de.example.org/seite/über-Öste', '' ),
+			'followed by a full stop and text'   => array( 'https://example.com/page。次の文', 'https://example.com/page', 'example.com/page', '。次の文' ),
+			'followed by full-width parentheses' => array( 'https://example.com/x（注）', 'https://example.com/x', 'example.com/x', '（注）' ),
+			'in full-width parentheses'          => array( '（https://example.com/x）', 'https://example.com/x', 'example.com/x', '）' ),
+			'followed by a quotation'            => array( 'https://example.com/x「注」', 'https://example.com/x', 'example.com/x', '「注」' ),
+			'in a quotation'                     => array( '「https://example.com/x」', 'https://example.com/x', 'example.com/x', '」' ),
+			'followed by a full-width comma'     => array( 'https://example.com/x，次の文', 'https://example.com/x', 'example.com/x', '，次の文' ),
+			'followed by lenticular brackets'    => array( 'https://example.com/x【注】', 'https://example.com/x', 'example.com/x', '【注】' ),
+			'followed by an ellipsis'            => array( 'https://example.com/x…и', 'https://example.com/x', 'example.com/x', '…и' ),
+			'with an apostrophe'                 => array( 'https://example.com/L’Équipe', 'https://example.com/L’Équipe', 'example.com/L’Équipe', '' ),
+			'with an en dash'                    => array( 'https://example.com/A–B', 'https://example.com/A–B', 'example.com/A–B', '' ),
+			'with a middle dot'                  => array( 'https://example.com/Col·legi', 'https://example.com/Col·legi', 'example.com/Col·legi', '' ),
+			'with a katakana middle dot'         => array( 'https://example.com/ジョン・レノン', 'https://example.com/ジョン・レノン', 'example.com/ジョン・レノン', '' ),
+			'ends in parentheses'                => array( 'https://en.wikipedia.org/wiki/Mercury_(planet), text', 'https://en.wikipedia.org/wiki/Mercury_(planet)', 'en.wikipedia.org/wiki/Mercury_', ', text' ),
+			'ends in parentheses in parentheses' => array( '(https://en.wikipedia.org/wiki/Mercury_(planet))', 'https://en.wikipedia.org/wiki/Mercury_(planet)', 'en.wikipedia.org/wiki/Mercury_', ')' ),
+			'ends in nested parentheses'         => array( 'https://example.com/Foo_(bar_(baz)), text', 'https://example.com/Foo_(bar_(baz))', 'example.com/Foo_(bar_(baz))', ', text' ),
+			'nested parentheses in parentheses'  => array( '(https://example.com/Foo_(bar_(baz)))', 'https://example.com/Foo_(bar_(baz))', 'example.com/Foo_(bar_(baz))', ')' ),
+			'full-width text in parentheses'     => array( 'https://example.com/x(注。次)', 'https://example.com/x(注', 'example.com/x(注', '。次)' ),
+			'in parentheses'                     => array( '(https://example.com/page)', 'https://example.com/page', 'example.com/page', ')' ),
+		);
+	}
+
+	/**
+	 * URLs are linked in content with invalid UTF-8, too.
+	 *
+	 * @covers ::the_content
+	 */
+	public function test_links_urls_in_invalid_utf8() {
+		$this->assertStringContainsString( 'href="https://example.com/page"', \Activitypub\Link::the_content( "\xC3\x28 https://example.com/page" ) );
+	}
+
+	/**
 	 * Excerpts on the website do not link URLs, like the post does not, as before.
 	 *
 	 * @covers ::the_content

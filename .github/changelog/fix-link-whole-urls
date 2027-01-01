@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Links in your posts now work on the Fediverse when their address ends in parentheses or in letters such as “ß”, “я” or “本”.
