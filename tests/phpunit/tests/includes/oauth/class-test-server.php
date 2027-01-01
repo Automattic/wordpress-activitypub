@@ -162,6 +162,7 @@ class Test_Server extends \WP_UnitTestCase {
 		Server::init();
 
 		$this->assertFalse( \has_filter( 'rest_authentication_errors', array( Server::class, 'authenticate_oauth' ) ) );
+		$this->assertFalse( \has_filter( 'rest_pre_dispatch', array( Server::class, 'restrict_to_plugin_routes' ) ) );
 		$this->assertFalse( \wp_next_scheduled( 'activitypub_oauth_cleanup' ) );
 	}
 
@@ -177,10 +178,12 @@ class Test_Server extends \WP_UnitTestCase {
 		Server::init();
 
 		$this->assertSame( 20, \has_filter( 'rest_authentication_errors', array( Server::class, 'authenticate_oauth' ) ) );
+		$this->assertSame( 10, \has_filter( 'rest_pre_dispatch', array( Server::class, 'restrict_to_plugin_routes' ) ) );
 		$this->assertNotFalse( \has_action( 'activitypub_oauth_cleanup', array( Server::class, 'cleanup' ) ) );
 		$this->assertNotFalse( \wp_next_scheduled( 'activitypub_oauth_cleanup' ) );
 
 		\remove_filter( 'rest_authentication_errors', array( Server::class, 'authenticate_oauth' ), 20 );
+		\remove_filter( 'rest_pre_dispatch', array( Server::class, 'restrict_to_plugin_routes' ), 10 );
 		\remove_action( 'activitypub_oauth_cleanup', array( Server::class, 'cleanup' ) );
 		\wp_clear_scheduled_hook( 'activitypub_oauth_cleanup' );
 	}
@@ -250,6 +253,29 @@ class Test_Server extends \WP_UnitTestCase {
 		$this->assertNull( $result );
 		$this->assertFalse( Server::is_oauth_request() );
 		$this->assertSame( 0, \get_current_user_id() );
+	}
+
+	/**
+	 * The route is read before it is normalized, so only the registered spelling is known here.
+	 * A token on another spelling of a plugin route is not accepted.
+	 *
+	 * @covers ::authenticate_oauth
+	 */
+	public function test_bearer_token_ignored_on_another_spelling_of_a_route() {
+		$this->set_bearer_header();
+
+		$namespaces = array(
+			\strtoupper( ACTIVITYPUB_REST_NAMESPACE ),
+			\str_replace( '.', 'x', ACTIVITYPUB_REST_NAMESPACE ),
+		);
+
+		foreach ( $namespaces as $namespace ) {
+			$this->set_rest_route( '/' . $namespace . '/oauth/revoke' );
+
+			$this->assertNull( Server::authenticate_oauth( null ), $namespace );
+			$this->assertFalse( Server::is_oauth_request(), $namespace );
+			$this->assertSame( 0, \get_current_user_id(), $namespace );
+		}
 	}
 
 	/**
@@ -511,5 +537,80 @@ class Test_Server extends \WP_UnitTestCase {
 
 		$expected = \array_merge( array( 'action' => 'activitypub_authorize' ), $get_params );
 		$this->assertSame( $expected, $form_query, 'Every OAuth parameter must survive the logout round trip.' );
+	}
+
+	/**
+	 * A request authenticated by a token is only dispatched to the plugin's own routes.
+	 *
+	 * Core dispatches embedded links and batch requests as the same user, past the route the
+	 * token was checked against.
+	 *
+	 * @covers ::restrict_to_plugin_routes
+	 */
+	public function test_token_request_is_only_dispatched_to_plugin_routes() {
+		$server      = new \WP_REST_Server();
+		$core_route  = new \WP_REST_Request( 'GET', '/wp/v2/users' );
+		$own_route   = new \WP_REST_Request( 'GET', '/' . ACTIVITYPUB_REST_NAMESPACE . '/actors/' . $this->user_id );
+		$lookalike   = new \WP_REST_Request( 'GET', '/' . ACTIVITYPUB_REST_NAMESPACE . '-other/actors' );
+		$not_a_token = Server::restrict_to_plugin_routes( null, $server, $core_route );
+
+		$this->set_bearer_header();
+		$this->set_rest_route( '/' . ACTIVITYPUB_REST_NAMESPACE . '/proxy' );
+		Server::authenticate_oauth( null );
+
+		$this->assertNull( $not_a_token, 'A request without a token is not affected.' );
+		$this->assertNull( Server::restrict_to_plugin_routes( null, $server, $own_route ), 'The plugin route is dispatched.' );
+
+		foreach ( array( $core_route, $lookalike ) as $request ) {
+			$result = Server::restrict_to_plugin_routes( null, $server, $request );
+			$this->assertWPError( $result, $request->get_route() );
+			$this->assertSame( 'activitypub_oauth_not_allowed', $result->get_error_code() );
+			$this->assertSame( 403, $result->get_error_data()['status'] );
+		}
+	}
+
+	/**
+	 * Only this class authenticates a Bearer token, so the user and the token are always set together.
+	 *
+	 * A permission callback that logs a user in on its own leaves the request without a token, and
+	 * every check that tells an app from a browser session then takes it for a browser session.
+	 *
+	 * @covers ::authenticate_oauth
+	 * @covers ::is_oauth_request
+	 */
+	public function test_no_permission_callback_sets_a_user_without_the_token() {
+		global $wp_rest_server;
+		$wp_rest_server = new \Spy_REST_Server();
+		\do_action( 'rest_api_init', $wp_rest_server );
+
+		$routes = $wp_rest_server->get_routes( ACTIVITYPUB_REST_NAMESPACE );
+
+		try {
+			$this->assertArrayHasKey( '/' . ACTIVITYPUB_REST_NAMESPACE . '/oauth/revoke', $routes, 'The OAuth routes are part of the check.' );
+
+			foreach ( $routes as $route => $handlers ) {
+				foreach ( $handlers as $handler ) {
+					if ( empty( $handler['permission_callback'] ) ) {
+						continue;
+					}
+
+					// Start every callback logged out and without a token.
+					unset( $_SERVER['HTTP_AUTHORIZATION'] );
+					Server::authenticate_oauth( null );
+					\wp_set_current_user( 0 );
+					$this->set_bearer_header();
+
+					$method = \array_key_first( $handler['methods'] );
+					\call_user_func( $handler['permission_callback'], new \WP_REST_Request( $method, $route ) );
+
+					$this->assertTrue(
+						0 === \get_current_user_id() || Server::is_oauth_request(),
+						\sprintf( 'The permission callback of %s %s set a user without the token.', $method, $route )
+					);
+				}
+			}
+		} finally {
+			$wp_rest_server = null;
+		}
 	}
 }

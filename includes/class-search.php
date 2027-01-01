@@ -7,7 +7,6 @@
 
 namespace Activitypub;
 
-use Activitypub\Activity\Activity;
 use Activitypub\Collection\Interactions;
 
 /**
@@ -179,7 +178,7 @@ class Search {
 	/**
 	 * Explain the search for a reply URL in the Help tab of the comments screen.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return void
 	 */
@@ -208,7 +207,7 @@ class Search {
 	/**
 	 * Import a reply from the Fediverse, requested from the comments screen.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @return void
 	 */
@@ -246,7 +245,7 @@ class Search {
 	/**
 	 * Redirect to a comment, or to its moderation view when it is not approved.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param int $comment_id The comment ID.
 	 *
@@ -271,7 +270,7 @@ class Search {
 	/**
 	 * Check whether the object at a URL can be imported as a reply, without storing anything.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string $url The URL to check.
 	 *
@@ -291,6 +290,11 @@ class Search {
 
 		if ( ! is_activity_reply( $activity ) ) {
 			return new \WP_Error( 'activitypub_import_not_a_reply', \__( 'This URL is not a reply.', 'activitypub' ) );
+		}
+
+		// Interactions::add_comment() refuses it too, see Options::maybe_disable_interactions().
+		if ( '1' !== \get_option( 'activitypub_allow_replies', '1' ) ) {
+			return new \WP_Error( 'activitypub_import_replies_off', \__( 'This site does not accept replies from the Fediverse.', 'activitypub' ) );
 		}
 
 		if ( ! $activity['actor'] ) {
@@ -328,12 +332,7 @@ class Search {
 		 * The current request is the admin's, not the author's, so its address and user agent
 		 * are left out of the disallowed list here and when the comment is stored.
 		 */
-		$ap_activity = Activity::init_from_array( $activity );
-		if (
-			Moderation::activity_is_blocked_site_wide( $ap_activity ) ||
-			Moderation::activity_is_blocked_by_content_owner( $ap_activity ) ||
-			\wp_check_comment_disallowed_list( $ap_activity->to_json( false ), '', '', (string) $ap_activity->get_content(), '', '' )
-		) {
+		if ( Moderation::object_is_blocked( $object ) ) {
 			return new \WP_Error( 'activitypub_import_blocked', \__( 'This reply is blocked by your moderation settings.', 'activitypub' ) );
 		}
 
@@ -363,6 +362,12 @@ class Search {
 		}
 
 		$activity = $reply['activity'];
+
+		// A pasted web URL is only a link, so the reply may already be stored under its ID.
+		$existing = Comment::url_to_commentid( object_to_id( $activity['object'] ) );
+		if ( $existing ) {
+			return $existing;
+		}
 
 		$no_address = static function ( $comment_data ) {
 			$comment_data['comment_author_IP'] = '';

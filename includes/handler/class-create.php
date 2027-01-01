@@ -42,6 +42,11 @@ class Create {
 	 * @return void
 	 */
 	public static function handle_create( $activity, $user_ids, $activity_object = null ) {
+		// The inbox refuses a Create while incoming interactions are off; an Update of something unknown ends here too.
+		if ( ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS ) {
+			return;
+		}
+
 		// Check for private and/or direct messages.
 		if ( ACTIVITYPUB_CONTENT_VISIBILITY_PRIVATE === get_activity_visibility( $activity ) ) {
 			$result = false;
@@ -79,7 +84,7 @@ class Create {
 	 */
 	public static function create_interaction( $activity, $user_ids, $activity_object = null ) {
 		// Look the object up by the identifier it is stored under, as Update does.
-		$existing_comment = object_id_to_comment( \esc_url_raw( object_to_id( $activity['object'] ) ) );
+		$existing_comment = object_id_to_comment( \esc_url_raw( (string) object_to_id( $activity['object'] ) ) );
 
 		// If comment exists, call update action.
 		if ( $existing_comment ) {
@@ -88,7 +93,7 @@ class Create {
 			return false;
 		}
 
-		if ( is_self_ping( $activity['object']['id'] ) ) {
+		if ( is_self_ping( (string) object_to_id( $activity['object'] ) ) ) {
 			return false;
 		}
 
@@ -115,7 +120,7 @@ class Create {
 			return false;
 		}
 
-		$existing_post = Remote_Posts::get_by_guid( $activity['object']['id'] );
+		$existing_post = Remote_Posts::get_by_guid( (string) object_to_id( $activity['object'] ) );
 
 		// If post exists, call update action.
 		if ( $existing_post instanceof \WP_Post ) {

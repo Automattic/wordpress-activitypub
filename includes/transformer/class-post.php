@@ -180,7 +180,7 @@ class Post extends Base {
 	/**
 	 * Get the Interaction Policy.
 	 *
-	 * @see https://docs.gotosocial.org/en/latest/federation/interaction_policy/
+	 * @see https://docs.gotosocial.org/en/latest/federation/interaction_controls/
 	 *
 	 * @return array The interaction policy.
 	 */
@@ -509,9 +509,13 @@ class Post extends Base {
 	/**
 	 * Returns a list of Tags, used in the Post.
 	 *
-	 * This includes Hash-Tags and Mentions.
+	 * This includes hashtags, mentions, and categories.
 	 *
-	 * @return array The list of Tags.
+	 * The default category is excluded while it still has the name WordPress gives it on
+	 * install ("Uncategorized"): then it says nothing about the post. A renamed default
+	 * category is used on purpose and federates like any other.
+	 *
+	 * @return array The list of tags.
 	 */
 	protected function get_tag() {
 		if ( false !== $this->tags ) {
@@ -536,9 +540,46 @@ class Post extends Base {
 			}
 		}
 
+		$default_category = (int) \get_option( 'default_category' );
+
+		foreach ( \get_the_category( $this->item->ID ) as $term ) {
+			if ( (int) $term->term_id === $default_category && $this->is_uncategorized( $term->name ) ) {
+				continue;
+			}
+
+			$transformer = Factory::get_transformer( $term );
+
+			if ( ! \is_wp_error( $transformer ) ) {
+				$tags[] = $transformer->to_object()->to_array( false );
+			}
+		}
+
 		$this->tags = \array_unique( $tags, SORT_REGULAR );
 
 		return $this->tags;
+	}
+
+	/**
+	 * Whether a name is the one core gives the default category on install: "Uncategorized", in
+	 * English or in the site's language (not the user's). The locale is only switched when needed.
+	 *
+	 * @param string $name The name of the category.
+	 *
+	 * @return bool True if it is the install name.
+	 */
+	private function is_uncategorized( $name ) {
+		if ( 'Uncategorized' === $name ) {
+			return true;
+		}
+
+		$switched      = \switch_to_locale( \get_locale() );
+		$uncategorized = \__( 'Uncategorized', 'default' );
+
+		if ( $switched ) {
+			\restore_previous_locale();
+		}
+
+		return $uncategorized === $name;
 	}
 
 	/**
@@ -989,7 +1030,7 @@ class Post extends Base {
 			/**
 			 * Filters the class that tells that a block's own markup is in its output.
 			 *
-			 * @since unreleased
+			 * @since 9.5.0
 			 *
 			 * @param string $class      The class, by default the one WordPress generates for the block.
 			 * @param string $block_name The block name.
@@ -1062,7 +1103,7 @@ class Post extends Base {
 			 * the class WordPress generates for it has to name its class with the
 			 * `activitypub_block_class` filter, or it never counts as visible.
 			 *
-			 * @since unreleased
+			 * @since 9.5.0
 			 *
 			 * @param array $media The media array grouped by type (`image`, `audio`, `video`), each item with an `id`.
 			 * @param array $block The parsed block. It always has a name.
@@ -1073,7 +1114,8 @@ class Post extends Base {
 			switch ( $block['blockName'] ) {
 				case 'core/image':
 				case 'core/cover':
-					if ( ! empty( $block['attrs']['id'] ) ) {
+					// An image marked as decorative carries no information, and an attachment cannot say so.
+					if ( ! empty( $block['attrs']['id'] ) && empty( $block['attrs']['isDecorative'] ) ) {
 						$alt       = '';
 						$processor = new \WP_HTML_Tag_Processor( $block['innerHTML'] );
 						if ( $processor->next_tag( array( 'tag_name' => 'img' ) ) ) {
@@ -1320,7 +1362,7 @@ class Post extends Base {
 
 		switch ( $policy ) {
 			case ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS:
-				return array( 'automaticApproval' => get_rest_url_by_path( \sprintf( 'actors/%d/followers', $this->item->post_author ) ) );
+				return array( 'automaticApproval' => array( $this->get_actor_object()->get_followers() ) );
 
 			case ACTIVITYPUB_INTERACTION_POLICY_ME:
 				return array( 'automaticApproval' => $this->get_self_interaction_policy() );
@@ -1337,20 +1379,20 @@ class Post extends Base {
 	 */
 	private function get_public_interaction_policy() {
 		return array(
-			'automaticApproval' => 'https://www.w3.org/ns/activitystreams#Public',
-			'always'            => 'https://www.w3.org/ns/activitystreams#Public',
+			'automaticApproval' => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+			'always'            => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 		);
 	}
 
 	/**
-	 * Get the actor ID(s) for the `me` audience for use in interaction policies.
+	 * Get the actor IDs for the `me` audience for use in interaction policies.
 	 *
-	 * @return string|array The actor ID(s).
+	 * @return string[] The actor IDs.
 	 */
 	private function get_self_interaction_policy() {
 		switch ( \get_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE ) ) {
 			case ACTIVITYPUB_BLOG_MODE:
-				return ( new Blog() )->get_id();
+				return array( ( new Blog() )->get_id() );
 
 			case ACTIVITYPUB_ACTOR_AND_BLOG_MODE:
 				return array(
@@ -1359,7 +1401,7 @@ class Post extends Base {
 				);
 
 			default:
-				return $this->get_actor_object()->get_id();
+				return array( $this->get_actor_object()->get_id() );
 		}
 	}
 }

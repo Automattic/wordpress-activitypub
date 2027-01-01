@@ -36,7 +36,7 @@ $args = wp_parse_args(
 		<div class="activitypub-embed-header-text">
 			<h2 class="p-name"><?php echo \esc_html( $args['author_name'] ); ?></h2>
 			<?php if ( $args['author_url'] ) : ?>
-				<a href="<?php echo \esc_url( $args['author_url'] ); ?>" class="ap-account u-url"><?php echo \esc_html( $args['webfinger'] ?? $args['author_url'] ); ?></a>
+				<a href="<?php echo \esc_url( $args['author_url'] ); ?>" class="ap-account u-url"><?php echo \esc_html( $args['webfinger'] ); ?></a>
 			<?php endif; ?>
 		</div>
 	</div>
@@ -53,16 +53,16 @@ $args = wp_parse_args(
 		<?php if ( $args['images'] ) : ?>
 			<div class="ap-preview <?php echo \esc_attr( 'layout-' . count( $args['images'] ) ); ?>">
 				<?php foreach ( $args['images'] as $image ) : ?>
-				<img class="u-photo u-featured" src="<?php echo \esc_url( $image['url'] ); ?>" alt="<?php echo \esc_attr( $image['name'] ?? '' ); ?>" width="600" />
+				<img class="u-photo u-featured" src="<?php echo \esc_url( $image['url'] ); ?>" alt="<?php echo \esc_attr( $image['name'] ); ?>" width="600" />
 				<?php endforeach; ?>
 			</div>
 		<?php elseif ( $args['video'] ) : ?>
 			<div class="ap-preview layout-1">
-				<video controls class="u-photo u-featured" src="<?php echo \esc_url( $args['video']['url'] ); ?>" title="<?php echo \esc_attr( $args['video']['name'] ?? '' ); ?>"></video>
+				<video controls class="u-photo u-featured" src="<?php echo \esc_url( $args['video']['url'] ); ?>" title="<?php echo \esc_attr( $args['video']['name'] ); ?>"></video>
 			</div>
 		<?php elseif ( $args['audio'] ) : ?>
 			<div class="ap-preview layout-1">
-				<audio controls class="u-photo u-featured" src="<?php echo \esc_url( $args['audio']['url'] ); ?>" title="<?php echo \esc_attr( $args['audio']['name'] ?? '' ); ?>"></audio>
+				<audio controls class="u-photo u-featured" src="<?php echo \esc_url( $args['audio']['url'] ); ?>" title="<?php echo \esc_attr( $args['audio']['name'] ); ?>"></audio>
 			</div>
 		<?php endif; ?>
 	</div>

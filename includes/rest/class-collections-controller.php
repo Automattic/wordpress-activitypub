@@ -67,6 +67,7 @@ class Collections_Controller extends Actors_Controller {
 							'type'        => 'integer',
 							'default'     => 20,
 							'minimum'     => 1,
+							'maximum'     => 100,
 						),
 					),
 				),

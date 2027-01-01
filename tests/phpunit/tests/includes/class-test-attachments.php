@@ -273,6 +273,30 @@ class Test_Attachments extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test normalize_attachment with a url and media type that are not text.
+	 *
+	 * @covers ::normalize_attachment
+	 */
+	public function test_normalize_attachment_values_of_wrong_type() {
+		$reflection = new \ReflectionClass( Attachments::class );
+		$method     = $reflection->getMethod( 'normalize_attachment' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		$result = $method->invoke(
+			null,
+			array(
+				'url'       => array( 'https://example.com/image.jpg' ),
+				'mediaType' => array( 'image/jpeg' ),
+			)
+		);
+
+		$this->assertSame( '', $result['url'] );
+		$this->assertSame( '', $result['mediaType'] );
+	}
+
+	/**
 	 * A download the image editor cannot read is not imported, so nothing is sideloaded.
 	 *
 	 * @covers ::import
@@ -363,6 +387,36 @@ class Test_Attachments extends \WP_UnitTestCase {
 		$post = get_post( self::$post_id );
 		$this->assertStringContainsString( 'Original content', $post->post_content );
 		$this->assertStringContainsString( 'wp-image-' . $result[0], $post->post_content );
+	}
+
+	/**
+	 * Test that a local file is only imported from inside an allowed directory.
+	 *
+	 * A directory whose name only starts like the allowed one is outside of it.
+	 *
+	 * @covers ::import
+	 */
+	public function test_process_local_file_only_inside_allowed_directory() {
+		$base = \trailingslashit( \get_temp_dir() ) . 'activitypub-test-' . \uniqid();
+		\wp_mkdir_p( $base . '/archive' );
+		\wp_mkdir_p( $base . '/archive-other' );
+		\copy( AP_TESTS_DIR . '/data/assets/test.jpg', $base . '/archive/inside.jpg' );
+		\copy( AP_TESTS_DIR . '/data/assets/test.jpg', $base . '/archive-other/outside.jpg' );
+
+		$only_archive = static function () use ( $base ) {
+			return array( \realpath( $base . '/archive' ) );
+		};
+		\add_filter( 'activitypub_allowed_import_directories', $only_archive, 20 );
+
+		$outside = Attachments::import( array( array( 'url' => $base . '/archive-other/outside.jpg' ) ), self::$post_id, self::$author_id );
+		$inside  = Attachments::import( array( array( 'url' => $base . '/archive/inside.jpg' ) ), self::$post_id, self::$author_id );
+
+		\remove_filter( 'activitypub_allowed_import_directories', $only_archive, 20 );
+		\WP_Filesystem();
+		$GLOBALS['wp_filesystem']->delete( $base, true );
+
+		$this->assertSame( array(), $outside, 'A file outside the allowed directory is not imported.' );
+		$this->assertCount( 1, $inside, 'A file inside the allowed directory is imported.' );
 	}
 
 	/**

@@ -349,7 +349,7 @@ class Sanitize {
 		 * delimiter would reach the block parser. Encoding the opening bracket leaves the
 		 * text looking identical to a reader and unparseable to the shortcode regex.
 		 */
-		return \str_replace( '[', '&#91;', $content );
+		return encode_shortcode_brackets( $content );
 	}
 
 	/**

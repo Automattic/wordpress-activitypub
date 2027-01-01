@@ -64,7 +64,7 @@ class Emoji {
 
 			$block_attrs = array( 'url' => \esc_url( $url ) );
 
-			if ( ! empty( $tag['updated'] ) && \is_string( $tag['updated'] ) && \strtotime( $tag['updated'] ) ) {
+			if ( date_to_timestamp( $tag['updated'] ?? null ) ) {
 				$block_attrs['updated'] = \sanitize_text_field( $tag['updated'] );
 			}
 

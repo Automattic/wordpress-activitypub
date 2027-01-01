@@ -200,6 +200,14 @@ describe( 'viewToQuery', () => {
 		expect( query.ap_tag ).toBeUndefined();
 	} );
 
+	/*
+	 * Nobody may edit a cached post, and core answers the edit context, which core-data asks in
+	 * by default, only with what the user may edit. Without the view context the feed is empty.
+	 */
+	it( 'should ask in the view context', () => {
+		expect( viewToQuery( DEFAULT_VIEW, 1 ).context ).toBe( 'view' );
+	} );
+
 	it( 'should request the fields the list and inspector rely on', () => {
 		expect( viewToQuery( DEFAULT_VIEW, 1 )._fields ).toEqual(
 			expect.arrayContaining( [ 'id', 'title', 'actor_info', 'ap_object_type', 'ap_tag' ] )

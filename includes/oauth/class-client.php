@@ -263,7 +263,8 @@ class Client {
 			);
 		}
 
-		if ( $metadata['client_id'] !== $client_id ) {
+		// The id is stored unslashed and through sanitize_text_field(), so it must survive both unchanged to be found again.
+		if ( $metadata['client_id'] !== $client_id || \sanitize_text_field( \wp_unslash( $client_id ) ) !== $client_id ) {
 			return new \WP_Error(
 				'activitypub_client_id_mismatch',
 				\__( 'Client ID in metadata does not match request.', 'activitypub' ),

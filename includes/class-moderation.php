@@ -139,6 +139,40 @@ class Moderation {
 	}
 
 	/**
+	 * Check if an object that was fetched, not received, should be blocked.
+	 *
+	 * Such an object never passes an inbox, so it is checked here as the `Create` of its author:
+	 * against the blocks of the site and those of whoever owns the local content it targets.
+	 * The request that fetches it belongs to whoever asked for it, not to the author, so its
+	 * address and user agent are left out of the disallowed list.
+	 *
+	 * @since unreleased
+	 *
+	 * @param array $activity_object The fetched object.
+	 *
+	 * @return bool True if blocked, false otherwise.
+	 */
+	public static function object_is_blocked( $activity_object ) {
+		$activity = Activity::init_from_array(
+			array(
+				// Without an id of its own the activity would build one from the object's dates.
+				'id'     => object_to_id( $activity_object ),
+				'type'   => 'Create',
+				'actor'  => object_to_id( $activity_object['attributedTo'] ?? null ),
+				'object' => $activity_object,
+			)
+		);
+
+		if ( ! $activity instanceof Activity ) {
+			return true;
+		}
+
+		return self::activity_is_blocked_site_wide( $activity ) ||
+			self::activity_is_blocked_by_content_owner( $activity ) ||
+			\wp_check_comment_disallowed_list( $activity->to_json( false ), '', '', (string) $activity->get_content(), '', '' );
+	}
+
+	/**
 	 * Check if an activity is blocked site-wide.
 	 *
 	 * @param Activity $activity The activity.
@@ -585,10 +619,9 @@ class Moderation {
 		 * whether resolving is worth a request, but the id it resolves to can be on another host
 		 * and still be blocked.
 		 */
-		return ! \is_wp_error( $object )
-			&& isset( $object['id'] )
-			&& \is_string( $object['id'] )
-			&& self::uri_matches_actors( $object['id'], $blocked_actors );
+		$id = \is_wp_error( $object ) ? null : object_to_id( $object );
+
+		return $id && self::uri_matches_actors( $id, $blocked_actors );
 	}
 
 	/**
@@ -606,6 +639,11 @@ class Moderation {
 
 		// Extract actor information.
 		$actor_id = object_to_id( $activity->get_actor() );
+
+		// Without a readable actor, neither the blocked actors nor their domains can be checked.
+		if ( ! $actor_id ) {
+			return true;
+		}
 
 		/*
 		 * Domains are checked before anything that goes to the network: the webfinger lookup

@@ -68,6 +68,11 @@ class Avatars {
 		}
 
 		if ( $avatar ) {
+			// Core adds the URL as `srcset` too, where a browser blocks `http` on a secure page.
+			if ( \is_ssl() ) {
+				$avatar = \set_url_scheme( $avatar, 'https' );
+			}
+
 			if ( empty( $args['class'] ) ) {
 				$args['class'] = array();
 			} elseif ( \is_string( $args['class'] ) ) {

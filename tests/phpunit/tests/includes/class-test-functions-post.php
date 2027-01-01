@@ -712,6 +712,30 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A membership plugin can replace the excerpt using a block anywhere in the saved post.
+	 *
+	 * @covers \Activitypub\generate_post_summary
+	 */
+	public function test_generate_post_summary_respects_excerpt_visibility_filter() {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content' => '<!-- wp:paragraph --><p>Intro.</p><!-- /wp:paragraph -->'
+					. '<!-- wp:more --><!--more--><!-- /wp:more -->'
+					. '<!-- wp:example/premium /-->',
+				'post_excerpt' => '',
+			)
+		);
+		$hide    = static function ( $excerpt, $post ) {
+			return \has_block( 'example/premium', $post ) ? 'Subscribers only.' : $excerpt;
+		};
+		\add_filter( 'get_the_excerpt', $hide, 20, 2 );
+		$summary = \Activitypub\generate_post_summary( $post_id );
+		\remove_filter( 'get_the_excerpt', $hide, 20 );
+
+		$this->assertSame( 'Subscribers only.', $summary );
+	}
+
+	/**
 	 * The summary stops at the more tag also on the post's own permalink, where core ignores the tag.
 	 *
 	 * @covers \Activitypub\generate_post_summary
@@ -729,6 +753,80 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 		$this->go_to( \get_permalink( $post_id ) );
 
 		$this->assertSame( 'Teaser', \Activitypub\generate_post_summary( $post_id ) );
+	}
+
+	/**
+	 * Excerpt callbacks reading content from the loop see the same cutoff on the permalink.
+	 *
+	 * @covers \Activitypub\generate_post_summary
+	 */
+	public function test_generate_post_summary_loop_content_respects_more() {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content' => 'Intro<!--more-->After More',
+				'post_excerpt' => '',
+			)
+		);
+		$this->go_to( \get_permalink( $post_id ) );
+
+		$from_loop = static function () {
+			return \get_the_content();
+		};
+		\add_filter( 'get_the_excerpt', $from_loop, 20 );
+		$summary = \Activitypub\generate_post_summary( $post_id );
+		\remove_filter( 'get_the_excerpt', $from_loop, 20 );
+
+		$this->assertSame( 'Intro', $summary );
+	}
+
+	/**
+	 * The summary stops at the first More, off the permalink, on it and on its second page.
+	 *
+	 * @dataProvider more_block_data
+	 * @covers \Activitypub\generate_post_summary
+	 *
+	 * @param string $content  Post markup.
+	 * @param string $expected The summary.
+	 */
+	public function test_generate_post_summary_more_block( $content, $expected ) {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content' => $content,
+				'post_excerpt' => '',
+			)
+		);
+
+		$this->assertSame( $expected, \Activitypub\generate_post_summary( $post_id ) );
+		$this->go_to( \get_permalink( $post_id ) );
+		$this->assertSame( $expected, \Activitypub\generate_post_summary( $post_id ) );
+		$this->go_to( \add_query_arg( 'page', 2, \get_permalink( $post_id ) ) );
+		$this->assertSame( $expected, \Activitypub\generate_post_summary( $post_id ) );
+	}
+
+	/**
+	 * More markers in saved block content.
+	 *
+	 * @return array[]
+	 */
+	public function more_block_data() {
+		$first   = '<!-- wp:paragraph --><p>First</p><!-- /wp:paragraph -->';
+		$rest    = '<!-- wp:paragraph --><p>Rest</p><!-- /wp:paragraph -->';
+		$more    = '<!-- wp:more {"customText":"Read on"} --><!--more Read on--><!-- /wp:more -->';
+		$columns = '<!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column">'
+			. $first . $more . $rest . '</div><!-- /wp:column --></div><!-- /wp:columns -->';
+
+		return array(
+			'top level'      => array( $first . $more . $rest, 'First' ),
+			'columns'        => array( $columns, 'First Rest' ),
+			'second marker'  => array( $columns . $more . $rest, 'First Rest Rest' ),
+			'details'        => array(
+				'<!-- wp:details --><details class="wp-block-details"><summary>Title</summary>' . $first . $more . $rest . '</details><!-- /wp:details -->',
+				'Title First',
+			),
+			'inside HTML'    => array( $first . '<!-- wp:html --><p>Code</p><!--more--><p>More</p><!-- /wp:html -->' . $rest, 'First Code' ),
+			'first in group' => array( '<!-- wp:group --><div class="wp-block-group">' . $more . $rest . '</div><!-- /wp:group -->', '' ),
+			'paginated'      => array( 'Page one<!--nextpage-->Intro<!--more-->Rest', 'Page one' ),
+		);
 	}
 
 	/**
@@ -1091,6 +1189,28 @@ class Test_Functions_Post extends \WP_UnitTestCase {
 		$this->assertFalse( \Activitypub\is_ap_post( 999999 ), 'Should return false for non-existent post ID' );
 		$this->assertFalse( \Activitypub\is_ap_post( null ), 'Should return false for null' );
 		$this->assertFalse( \Activitypub\is_ap_post( false ), 'Should return false for false' );
+	}
+
+	/**
+	 * Test is_ap_actor with a remote actor, a regular post and invalid input.
+	 *
+	 * @covers \Activitypub\is_ap_actor
+	 */
+	public function test_is_ap_actor() {
+		$actor_id = self::factory()->post->create( array( 'post_type' => 'ap_actor' ) );
+		$post_id  = self::factory()->post->create();
+
+		$this->assertTrue( \Activitypub\is_ap_actor( $actor_id ), 'A remote actor by ID.' );
+		$this->assertTrue( \Activitypub\is_ap_actor( \get_post( $actor_id ) ), 'A remote actor as WP_Post.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( $post_id ), 'A regular post.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( 999999 ), 'A post ID that does not exist.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( null ), 'No post.' );
+
+		// An empty value does not fall back to the global post.
+		$GLOBALS['post'] = \get_post( $actor_id ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$this->assertFalse( \Activitypub\is_ap_actor( null ), 'No post, with a remote actor as the global post.' );
+		$this->assertFalse( \Activitypub\is_ap_actor( 0 ), 'Zero, with a remote actor as the global post.' );
+		unset( $GLOBALS['post'] );
 	}
 
 	/**

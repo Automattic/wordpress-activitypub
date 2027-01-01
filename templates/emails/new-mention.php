@@ -8,6 +8,7 @@
 use Activitypub\Collection\Actors;
 use Activitypub\Embed;
 
+use function Activitypub\object_to_id;
 use function Activitypub\site_supports_blocks;
 
 /* @var array $args Template arguments. */
@@ -43,14 +44,15 @@ require __DIR__ . '/parts/header.php';
 
 <div class="embed">
 	<?php
+	// The header styles the post: some mail clients, like Gmail, ignore the styles that the embed prints with it.
 	// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-	echo Embed::get_html_for_object( $args['activity']['object'] );
+	echo Embed::get_html_for_object( $args['activity']['object'], false );
 	?>
 </div>
 
 <?php if ( site_supports_blocks() && ! is_plugin_active( 'classic-editor/classic-editor.php' ) ) : ?>
 <p>
-	<a class="button" href="<?php echo esc_url( admin_url( 'post-new.php?in_reply_to=' . $args['activity']['object']['id'] ) ); ?>">
+	<a class="button" href="<?php echo esc_url( admin_url( 'post-new.php?in_reply_to=' . object_to_id( $args['activity']['object'] ) ) ); ?>">
 		<?php esc_html_e( 'Reply to the post', 'activitypub' ); ?>
 	</a>
 </p>

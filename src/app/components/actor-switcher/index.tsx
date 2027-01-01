@@ -29,6 +29,7 @@ import type { AppSelectors, AppActions } from '../../store';
 import { useNavigate } from '@wordpress/route';
 import SiteIcon from '../site-icon';
 import { DEFAULT_AVATAR } from '../avatar';
+import { applyDefaultAvatar } from '../../../shared/apply-default-avatar';
 import './style.scss';
 
 // Actor mode constants matching PHP definitions.
@@ -127,7 +128,7 @@ export default function ActorSwitcher(): ReactNode {
 						alt={ displayName }
 						className="actor-switcher__avatar"
 						onError={ ( e: SyntheticEvent< HTMLImageElement > ): void => {
-							e.currentTarget.src = DEFAULT_AVATAR;
+							applyDefaultAvatar( e.currentTarget, DEFAULT_AVATAR );
 						} }
 					/>
 				) }

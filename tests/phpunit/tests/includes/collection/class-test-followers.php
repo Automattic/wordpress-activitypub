@@ -140,12 +140,39 @@ class Test_Followers extends \WP_UnitTestCase {
 		$actor   = $this->actor_for_uri( $uri );
 		$post_id = Remote_Actors::create( $actor );
 		\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, '1' );
-		Remote_Actors::update( $post_id, $actor );
+		$this->with_rewritten_guid(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
 
 		$found = Followers::get_by_uri( 1, $uri );
 		$this->assertInstanceOf( 'WP_Post', $found );
 		$this->assertSame( $post_id, $found->ID );
 		$this->assertWPError( Followers::get_by_uri( 2, $uri ), 'Only a follower of that user is found.' );
+	}
+
+	/**
+	 * A follower is still found after its actor was updated in wp-admin, which also runs the guid through `wp_kses_data()`.
+	 *
+	 * @covers ::get_by_uri
+	 * @dataProvider uri_provider
+	 * @group uri-lookup
+	 * @param string $uri Original actor ID.
+	 */
+	public function test_get_by_uri_after_update_in_admin( $uri ) {
+		$actor   = $this->actor_for_uri( $uri );
+		$post_id = Remote_Actors::create( $actor );
+		\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, '1' );
+		$this->with_admin_guid_filters(
+			static function () use ( $post_id, $actor ) {
+				Remote_Actors::update( $post_id, $actor );
+			}
+		);
+
+		$found = Followers::get_by_uri( 1, $uri );
+		$this->assertInstanceOf( 'WP_Post', $found );
+		$this->assertSame( $post_id, $found->ID );
 	}
 
 	/**
@@ -782,5 +809,45 @@ class Test_Followers extends \WP_UnitTestCase {
 
 		$this->assertSame( $other_id, Followers::get_by_uri( 1, $requested )->ID );
 		$this->assertSame( $post_id, Followers::get_by_uri( 1, $stored )->ID );
+	}
+
+	/**
+	 * Test that get_by_authority() only returns followers whose inbox is on the host of the authority.
+	 *
+	 * @covers ::get_by_authority
+	 */
+	public function test_get_by_authority_matches_the_host_of_the_inbox() {
+		// Inbox of the actor, and whether it is on `foo.example`.
+		$inboxes = array(
+			'https://foo.example/inbox'                   => true,
+			'https://FOO.example/users/b/inbox'           => true,
+			'https://foo.example:8443/inbox'              => true,
+			'https://foo.examples.example/inbox'          => false,
+			'https://foo.example.other.example/inbox'     => false,
+			'https://other.example/https://foo.example/c' => false,
+			'https://foo.example@other.example/inbox'     => false,
+			'https://foó.example/inbox'                   => false,
+		);
+
+		$expected = array();
+		foreach ( $inboxes as $inbox => $matches ) {
+			$post_id = self::factory()->post->create(
+				array(
+					'post_type'   => Remote_Actors::POST_TYPE,
+					'post_status' => 'publish',
+				)
+			);
+			\add_post_meta( $post_id, '_activitypub_inbox', $inbox );
+			\add_post_meta( $post_id, Followers::FOLLOWER_META_KEY, 1 );
+
+			if ( $matches ) {
+				$expected[] = $post_id;
+			}
+		}
+
+		$found = \wp_list_pluck( Followers::get_by_authority( 1, 'https://foo.example' ), 'ID' );
+		\sort( $found );
+
+		$this->assertSame( $expected, $found );
 	}
 }

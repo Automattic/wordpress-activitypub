@@ -124,6 +124,28 @@ class Test_Emoji extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Test the pre_import filter only gets a date string or null as the updated time.
+	 *
+	 * @covers \Activitypub\Cache\Emoji::import
+	 */
+	public function test_import_passes_only_a_date_to_the_filter() {
+		$received = array();
+		$filter   = function ( $result, $url, $updated ) use ( &$received ) {
+			$received[] = $updated;
+			return 'https://local.test/emoji/kappa.png';
+		};
+		add_filter( 'activitypub_pre_import_emoji', $filter, 10, 3 );
+
+		foreach ( array( array( 'x' ), 'not a date', 1767225600, null, '2026-01-01T00:00:00Z' ) as $updated ) {
+			Emoji::import( 'https://example.com/emoji.png', $updated );
+		}
+
+		remove_filter( 'activitypub_pre_import_emoji', $filter );
+
+		$this->assertSame( array( null, null, null, null, '2026-01-01T00:00:00Z' ), $received );
+	}
+
+	/**
 	 * Test get returns false for non-existent cache.
 	 */
 	public function test_get_returns_false_for_non_existent() {

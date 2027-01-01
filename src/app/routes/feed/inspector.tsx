@@ -14,7 +14,8 @@ import type { UseNavigateResult } from '@wordpress/route';
  * WordPress dependencies
  */
 import { Button, Spinner, Card, CardBody, CardHeader } from '@wordpress/components';
-import { useEntityRecord, useEntityRecords } from '@wordpress/core-data';
+import { useEntityRecords, store as coreStore } from '@wordpress/core-data';
+import { useSelect } from '@wordpress/data';
 import type { Term } from '@wordpress/core-data';
 import { sprintf, __ } from '@wordpress/i18n';
 import { decodeEntities } from '@wordpress/html-entities';
@@ -69,8 +70,28 @@ export default function FeedInspector(): ReactNode {
 		} );
 	};
 
-	const { record: post, isResolving: isLoading } = useEntityRecord< FeedPost >( 'postType', 'ap_post', id ?? 0 );
+	/*
+	 * `useEntityRecord()` always asks in the edit context, which core only answers for a post the
+	 * user may edit. The view context returns the same fields to everybody who may read the post.
+	 */
+	const { record: post, isResolving: isLoading } = useSelect(
+		( select ): { record: FeedPost | undefined; isResolving: boolean } => {
+			const args: [ string, string, number, { context: string } ] = [
+				'postType',
+				'ap_post',
+				id ?? 0,
+				{ context: 'view' },
+			];
+
+			return {
+				record: select( coreStore ).getEntityRecord< FeedPost >( ...args ),
+				isResolving: select( coreStore ).isResolving( 'getEntityRecord', args ),
+			};
+		},
+		[ id ]
+	);
 	const { records: comments, isResolving: isLoadingComments } = useEntityRecords< Comment >( 'root', 'comment', {
+		context: 'view',
 		post: id ?? 0,
 		order: 'asc',
 		orderby: 'date',
@@ -79,6 +100,7 @@ export default function FeedInspector(): ReactNode {
 	// Fetch tag terms if the post has tags - must be called before early return
 	const tagIds: number[] = post?.ap_tag || [];
 	const { records: terms } = useEntityRecords< Term >( 'taxonomy', 'ap_tag', {
+		context: 'view',
 		include: tagIds,
 	} );
 

@@ -14,43 +14,6 @@ $args = wp_parse_args( $args ?? array() );
 // Load header.
 require __DIR__ . '/parts/header.php';
 ?>
-<style>
-	.card {
-		background: #fff;
-		border-radius: 8px;
-		overflow: hidden;
-		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-	}
-	.card-header {
-		width: 100%;
-		height: 120px;
-		background-color: #ccc;
-		background-size: cover;
-		background-position: center;
-	}
-	.card-body {
-		display: flex;
-		gap: 16px;
-		align-items: flex-start;
-		padding: 16px;
-	}
-	.card-body img {
-		border-radius: 50%;
-		width: 64px;
-		height: 64px;
-		flex-shrink: 0;
-	}
-	.card-content {
-		flex: 1;
-	}
-	.card-content h2 {
-		font-size: 18px;
-		margin: 0 0 4px;
-	}
-	.card-content p {
-		margin: 0 0 8px;
-	}
-</style>
 <h1>
 	<?php
 	if ( Actors::BLOG_USER_ID === $args['user_id'] ) :
@@ -88,10 +51,11 @@ require __DIR__ . '/parts/header.php';
 			<h2><?php echo esc_html( $args['name'] ); ?> <small style="font-size: 14px; color: #666;"><?php echo esc_html( $args['webfinger'] ); ?></small></h2>
 
 			<?php if ( ! empty( $args['summary'] ) ) : ?>
-				<p>
+				<div>
 				<?php
+				// A bio is HTML with its own paragraphs, or plain text with line breaks.
 				echo wp_kses(
-					nl2br( $args['summary'] ),
+					wpautop( $args['summary'] ),
 					array_merge(
 						wp_kses_allowed_html( 'user_description' ),
 						array(
@@ -102,11 +66,11 @@ require __DIR__ . '/parts/header.php';
 					)
 				);
 				?>
-					</p>
+				</div>
 			<?php endif; ?>
 
 			<?php if ( isset( $args['stats']['outbox'] ) || isset( $args['stats']['followers'] ) || isset( $args['stats']['following'] ) ) : ?>
-				<div class="card-stats" style="display: flex; gap: 16px; font-size: 14px; color: #666; margin-top: 16px;">
+				<div class="card-stats" style="display: flex; column-gap: 16px; font-size: 14px; color: #666; margin-top: 16px;">
 					<?php if ( null !== $args['stats']['outbox'] ) : ?>
 						<div>
 							<?php

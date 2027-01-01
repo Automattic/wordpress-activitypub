@@ -494,4 +494,36 @@ class Test_Post_Controller extends WP_UnitTestCase {
 		$this->assertEquals( 200, $response->get_status() );
 		$this->assertEmpty( $response->get_data() );
 	}
+
+	/**
+	 * Test that the newest 100 reactions of a type are returned and the label shows all of them.
+	 *
+	 * @covers ::get_reactions
+	 */
+	public function test_get_reactions_limits_the_items() {
+		$post_id = self::factory()->post->create();
+
+		foreach ( range( 1, 101 ) as $i ) {
+			self::factory()->comment->create(
+				array(
+					'comment_post_ID'      => $post_id,
+					'comment_author'       => \sprintf( 'Liker %03d', $i ),
+					'comment_author_url'   => 'https://example.com/user',
+					'comment_author_email' => '',
+					'comment_type'         => 'like',
+					'comment_approved'     => 1,
+					'comment_date_gmt'     => \gmdate( 'Y-m-d H:i:s', 1700000000 + $i ),
+				)
+			);
+		}
+
+		$request = new WP_REST_Request( 'GET', '/' . ACTIVITYPUB_REST_NAMESPACE . '/posts/' . $post_id . '/reactions' );
+		$data    = $this->server->dispatch( $request )->get_data();
+		$names   = \wp_list_pluck( $data['likes']['items'], 'name' );
+
+		$this->assertSame( '101 likes', $data['likes']['label'] );
+		$this->assertCount( 100, $names );
+		$this->assertSame( 'Liker 101', $names[0] );
+		$this->assertNotContains( 'Liker 001', $names );
+	}
 }

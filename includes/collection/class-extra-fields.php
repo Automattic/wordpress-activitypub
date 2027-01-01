@@ -23,7 +23,7 @@ class Extra_Fields {
 	/**
 	 * Get the extra fields for a user.
 	 *
-	 * @since unreleased Added the `$all_statuses` parameter; only published fields by default.
+	 * @since 9.5.0 Added the `$all_statuses` parameter; only published fields by default.
 	 *
 	 * @param int  $user_id      The user ID.
 	 * @param bool $all_statuses Optional. Whether to include drafts, pending, scheduled, private and
@@ -117,12 +117,13 @@ class Extra_Fields {
 		\add_filter( 'activitypub_link_rel', array( self::class, 'add_rel_me' ) );
 
 		foreach ( $fields as $post ) {
-			$title         = \html_entity_decode( \get_the_title( $post ), \ENT_QUOTES, 'UTF-8' );
-			$content       = self::get_formatted_content( $post );
+			$title   = \html_entity_decode( \get_the_title( $post ), \ENT_QUOTES, 'UTF-8' );
+			$content = self::get_formatted_content( $post );
+			// The value is sanitized HTML: decoding it would turn text that looks like markup into markup.
 			$attachments[] = array(
 				'type'  => 'PropertyValue',
 				'name'  => $title,
-				'value' => \html_entity_decode( $content, \ENT_QUOTES, 'UTF-8' ),
+				'value' => $content,
 			);
 
 			$attachment = false;
@@ -157,7 +158,7 @@ class Extra_Fields {
 				$attachment = array(
 					'type'    => 'Note',
 					'name'    => $title,
-					'content' => \html_entity_decode( $content, \ENT_QUOTES, 'UTF-8' ),
+					'content' => $content,
 				);
 			}
 

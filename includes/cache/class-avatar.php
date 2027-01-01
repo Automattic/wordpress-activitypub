@@ -99,7 +99,7 @@ class Avatar extends File {
 	 * stored in, so it does not depend on that post. A value that is not a valid id still gets a
 	 * folder of its own, never the folder all avatars are in.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string $entity_id The id (URI) of the actor.
 	 *
@@ -179,7 +179,7 @@ class Avatar extends File {
 	 * This is a convenience method that wraps get_or_cache with the correct options.
 	 * It also invalidates any existing avatar before caching the new one.
 	 *
-	 * @since unreleased The actor is given by its id, no longer by its post ID.
+	 * @since 9.5.0 The actor is given by its id, no longer by its post ID.
 	 *
 	 * @param string $actor_id   The id (URI) of the actor.
 	 * @param string $avatar_url The remote avatar URL.

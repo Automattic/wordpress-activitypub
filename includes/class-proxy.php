@@ -166,7 +166,7 @@ class Proxy {
 		 * id like `…#main-key` would otherwise be written under a name nothing asks for and left
 		 * behind when the actor is retired.
 		 */
-		$canonical = ! empty( $object['id'] ) && \is_string( $object['id'] ) ? \strip_fragment_from_url( $object['id'] ) : '';
+		$canonical = \strip_fragment_from_url( string_or_empty( $object['id'] ?? null ) );
 
 		if ( $origin_known && '' !== $canonical ) {
 			self::cache_set( $canonical, $object, $ttl );
@@ -225,6 +225,24 @@ class Proxy {
 		$url = self::entry_url( $id );
 
 		return '' === $url ? false : self::cache_delete( $url );
+	}
+
+	/**
+	 * Whether the cache holds an entry for an id.
+	 *
+	 * Only reads the cache and never fetches. An alias and a remembered failure count as an
+	 * entry, because {@see Proxy::purge()} removes them just the same.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @param string|array|null $id The ActivityPub id, or an object with an id.
+	 *
+	 * @return bool Whether there is an entry.
+	 */
+	public static function has( $id ) {
+		$url = self::entry_url( $id );
+
+		return '' !== $url && false !== \get_transient( self::cache_key( $url ) );
 	}
 
 	/**
@@ -341,13 +359,14 @@ class Proxy {
 			return $object;
 		}
 
-		$declared_id = isset( $object['id'] ) && \is_string( $object['id'] ) ? $object['id'] : '';
+		$declared_id = string_or_empty( $object['id'] ?? null );
 
 		if ( '' === $declared_id ) {
 			return $object;
 		}
 
-		$object = self::fetch( $declared_id, $final_url );
+		// Objects of this site are not fetched from it on another host's word.
+		$object = is_local_url( $declared_id ) ? null : self::fetch( $declared_id, $final_url );
 
 		if ( \is_wp_error( $object ) ) {
 			$final_url = $first_url;
@@ -355,7 +374,7 @@ class Proxy {
 			return $object;
 		}
 
-		if ( ! id_matches_url( $object, '' !== $final_url ? $final_url : $declared_id ) ) {
+		if ( ! $object || ! id_matches_url( $object, '' !== $final_url ? $final_url : $declared_id ) ) {
 			$final_url = $first_url;
 
 			return new \WP_Error(

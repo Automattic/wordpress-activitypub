@@ -177,8 +177,8 @@ class Attachments {
 		}
 
 		return array(
-			'url'       => $attachment['url'],
-			'mediaType' => $attachment['mediaType'] ?? '',
+			'url'       => string_or_empty( $attachment['url'] ),
+			'mediaType' => string_or_empty( $attachment['mediaType'] ?? null ),
 			'name'      => $attachment['name'] ?? '',
 			'type'      => $attachment['type'] ?? 'Document',
 		);
@@ -270,9 +270,7 @@ class Attachments {
 			'tmp_name' => $tmp_file,
 		);
 
-		// Remote JSON can hand us an array where a string was expected.
-		$name       = $attachment_data['name'] ?? '';
-		$plain_name = \is_string( $name ) ? \wp_strip_all_tags( $name ) : '';
+		$plain_name = \wp_strip_all_tags( string_or_empty( $attachment_data['name'] ?? null ) );
 
 		// Prepare attachment post data.
 		// Let WordPress auto-detect the mime type from the file.
@@ -387,9 +385,10 @@ class Attachments {
 		// Remove any false values from realpath failures.
 		$allowed_dirs = \array_filter( $allowed_dirs );
 
-		// Check if the file is within any allowed directory.
+		// Check if the file is within any allowed directory, with forward slashes on every OS.
+		$real_path = \wp_normalize_path( $real_path );
 		foreach ( $allowed_dirs as $allowed_dir ) {
-			if ( \str_starts_with( $real_path, $allowed_dir ) ) {
+			if ( \str_starts_with( $real_path, \trailingslashit( \wp_normalize_path( $allowed_dir ) ) ) ) {
 				return true;
 			}
 		}

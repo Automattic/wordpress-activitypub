@@ -328,6 +328,128 @@ class Test_Router extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Get the wp_head output, which includes the link tags added by add_headers() on send_headers.
+	 *
+	 * @return string The output.
+	 */
+	private function get_head_links() {
+		\ob_start();
+		\do_action( 'wp_head' );
+
+		return \ob_get_clean();
+	}
+
+	/**
+	 * Test that the posts index links to the Blog actor.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_posts_index_links_blog_actor() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+		$this->go_to( \home_url( '/' ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+		$output  = $this->get_head_links();
+
+		$this->assertSame( 1, \substr_count( $output, 'application/activity+json' ) );
+		$this->assertStringContainsString( 'href="' . \esc_url( $blog_id ) . '"', $output );
+	}
+
+	/**
+	 * Test that a static front page keeps only its own link.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_static_front_page_keeps_own_link() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+
+		$page_id = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		\add_post_type_support( 'page', 'activitypub' );
+		\update_option( 'show_on_front', 'page' );
+		\update_option( 'page_on_front', $page_id );
+		$this->go_to( \home_url( '/' ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+		$output  = $this->get_head_links();
+
+		$this->assertSame( 1, \substr_count( $output, 'application/activity+json' ) );
+		$this->assertStringContainsString( 'p=' . $page_id, $output );
+		$this->assertStringNotContainsString( \esc_url( $blog_id ), $output );
+
+		\remove_post_type_support( 'page', 'activitypub' );
+	}
+
+	/**
+	 * Test that a static front page without an object of its own links to the Blog actor.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_static_front_page_without_object_links_blog_actor() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+
+		$page_id = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		\update_option( 'show_on_front', 'page' );
+		\update_option( 'page_on_front', $page_id );
+		$this->go_to( \home_url( '/' ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+		$output  = $this->get_head_links();
+
+		$this->assertSame( 1, \substr_count( $output, 'application/activity+json' ) );
+		$this->assertStringContainsString( 'href="' . \esc_url( $blog_id ) . '"', $output );
+	}
+
+	/**
+	 * Test that the posts page links to the Blog actor.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_posts_page_links_blog_actor() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+
+		$front_id = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		$posts_id = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		\update_option( 'show_on_front', 'page' );
+		\update_option( 'page_on_front', $front_id );
+		\update_option( 'page_for_posts', $posts_id );
+		$this->go_to( \get_permalink( $posts_id ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+		$output  = $this->get_head_links();
+
+		$this->assertSame( 1, \substr_count( $output, 'application/activity+json' ) );
+		$this->assertStringContainsString( 'href="' . \esc_url( $blog_id ) . '"', $output );
+	}
+
+	/**
+	 * Test that nothing is added on the front page when the Blog actor is disabled.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_blog_actor_disabled() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_MODE );
+		$this->go_to( \home_url( '/' ) );
+
+		$this->assertStringNotContainsString( 'application/activity+json', $this->get_head_links() );
+	}
+
+	/**
+	 * Test that an inner page does not link to the Blog actor.
+	 *
+	 * @covers ::add_headers
+	 */
+	public function test_add_headers_inner_page_has_no_blog_actor() {
+		\update_option( 'activitypub_actor_mode', ACTIVITYPUB_ACTOR_AND_BLOG_MODE );
+
+		$post_id = self::factory()->post->create( array( 'post_author' => self::$user_id ) );
+		$this->go_to( \get_permalink( $post_id ) );
+
+		$blog_id = Actors::get_by_id( Actors::BLOG_USER_ID )->get_id();
+
+		$this->assertStringNotContainsString( \esc_url( $blog_id ), $this->get_head_links() );
+	}
+
+	/**
 	 * Test no_trailing_redirect method.
 	 *
 	 * @covers ::no_trailing_redirect

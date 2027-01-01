@@ -21,6 +21,7 @@ export const tagField: Field< FeedPost > = {
 	getValue: ( { item }: { item: FeedPost } ): number[] => item.ap_tag ?? [],
 	getElements: async (): Promise< { value: number; label: string }[] > => {
 		const records: Term[] = await resolveSelect( coreDataStore ).getEntityRecords( 'taxonomy', 'ap_tag', {
+			context: 'view',
 			per_page: 10,
 			orderby: 'count',
 			order: 'desc',

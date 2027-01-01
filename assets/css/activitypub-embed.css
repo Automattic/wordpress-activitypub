@@ -26,7 +26,7 @@
 	padding: 15px;
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	column-gap: 10px;
 }
 
 .activitypub-embed-header img {
@@ -76,7 +76,8 @@
 	border-radius: 8px;
 	box-sizing: border-box;
 	display: grid;
-	gap: 2px;
+	column-gap: 2px;
+	row-gap: 2px;
 	grid-template-columns: 1fr 1fr;
 	grid-template-rows: 1fr 1fr;
 	margin: 1em 0 0;
@@ -133,13 +134,13 @@
 	color: #687684;
 	font-size: 13px;
 	display: flex;
-	gap: 15px;
+	column-gap: 15px;
 }
 
 .activitypub-embed-meta .ap-stat {
 	display: flex;
 	align-items: center;
-	gap: 5px;
+	column-gap: 5px;
 }
 
 @media only screen and (max-width: 399px) {

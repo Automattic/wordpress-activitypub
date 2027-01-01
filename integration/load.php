@@ -43,6 +43,15 @@ function plugin_init() {
 	}
 
 	/**
+	 * Adds Comment Reply Email Notification support.
+	 *
+	 * @see https://wordpress.org/plugins/comment-reply-email-notification/
+	 */
+	if ( \class_exists( '\CommentReplyEmailNotification\CommentReplyEmailNotification' ) ) {
+		Comment_Reply_Email_Notification::init();
+	}
+
+	/**
 	 * Adds Enable Mastodon Apps support.
 	 *
 	 * This class handles the compatibility with the Enable Mastodon Apps plugin.
@@ -145,6 +154,15 @@ function plugin_init() {
 	if ( \defined( 'POLYLANG_VERSION' ) ) {
 		Polylang::init();
 	}
+
+	/**
+	 * Adds Progressive Web App support.
+	 *
+	 * The filters only run when one of the supported PWA plugins builds its manifest.
+	 *
+	 * @see https://wordpress.org/plugins/pwa/
+	 */
+	Pwa::init();
 
 	/**
 	 * Adds Seriously Simple Podcasting support.

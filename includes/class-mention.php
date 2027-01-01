@@ -71,7 +71,7 @@ class Mention {
 		 * An excerpt is stripped of its tags, which would leave only the `@user` of the link. Without
 		 * the link it keeps `@user@host`, which `the_excerpt()` links once the excerpt is built.
 		 */
-		if ( \doing_filter( 'get_the_excerpt' ) ) {
+		if ( \doing_filter( 'get_the_excerpt' ) || ! \is_string( $the_content ) ) {
 			return $the_content;
 		}
 
@@ -89,7 +89,7 @@ class Mention {
 	 * In a comment, a handle is only a mention when the comment is sent to the Fediverse. A received
 	 * reply has its mentions as links already, and a comment that stays on this site mentions nobody.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string           $comment_text The comment text.
 	 * @param \WP_Comment|null $comment      Optional. The comment. Core passes none when it counts the links of a new comment. Default null.
@@ -111,7 +111,7 @@ class Mention {
 	 * rest of the content's HTML.
 	 *
 	 * @since 9.4.1
-	 * @since unreleased Added the `$post` parameter.
+	 * @since 9.5.0 Added the `$post` parameter.
 	 *
 	 * @param string            $excerpt The post excerpt.
 	 * @param \WP_Post|int|null $post    Optional. The post of the excerpt. Default null, the current post.

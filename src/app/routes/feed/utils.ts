@@ -65,6 +65,7 @@ const FIELDS: string[] = [
  */
 export function viewToQuery( view: ViewType, userId: number | null | undefined ): FeedQuery {
 	const query: FeedQuery = {
+		context: 'view',
 		per_page: view.perPage || 20,
 		page: view.page || 1,
 		orderby: view.sort?.field || 'date',

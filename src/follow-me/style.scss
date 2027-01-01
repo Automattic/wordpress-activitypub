@@ -37,6 +37,11 @@
 			min-width: 0;
 		}
 
+		// The web action around the button takes no part in the layout.
+		indie-action {
+			display: contents;
+		}
+
 		&__info {
 			display: block;
 			flex: 1;

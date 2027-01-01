@@ -393,14 +393,29 @@ class Test_Undo extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Test that an Undo with a present-but-unparseable actor does not skip the ownership check.
+	 * Data provider for Undo actors that cannot be read.
 	 *
-	 * Regression: a malformed actor resolves to null via object_to_uri(), which Inbox::undo()
-	 * would treat as "no actor" and skip ownership — re-opening the undo-by-id attack.
-	 *
-	 * @covers ::handle_undo
+	 * @return array[] Test cases: [ actor, or null to leave it out ].
 	 */
-	public function test_handle_undo_comment_rejects_unparseable_actor() {
+	public function data_unreadable_undo_actor() {
+		return array(
+			'object without id' => array( array( 'type' => 'Person' ) ),
+			'no actor'          => array( null ),
+		);
+	}
+
+	/**
+	 * Test that an Undo without a readable actor does not skip the ownership check.
+	 *
+	 * A malformed or missing actor resolves to null, which Inbox::undo() treats as
+	 * "no actor", so the ownership check would be skipped.
+	 *
+	 * @dataProvider data_unreadable_undo_actor
+	 * @covers ::handle_undo
+	 *
+	 * @param array|null $undo_actor The actor of the Undo, or null to leave it out.
+	 */
+	public function test_handle_undo_comment_rejects_unparseable_actor( $undo_actor ) {
 		$owner_url = 'https://example.com/owner-actor';
 
 		$mock_actor_metadata = function () use ( $owner_url ) {
@@ -434,14 +449,15 @@ class Test_Undo extends \WP_UnitTestCase {
 		$this->assertNotFalse( $found_comment, 'Owner Like should create a comment.' );
 		$comment_id = $found_comment->comment_ID;
 
-		// Undo with an actor object that has no id/url, so object_to_uri() returns null.
 		$undo_activity = array(
 			'@context' => 'https://www.w3.org/ns/activitystreams',
 			'id'       => 'https://attacker.example/undo/' . time(),
 			'type'     => 'Undo',
-			'actor'    => array( 'type' => 'Person' ),
 			'object'   => $like_activity,
 		);
+		if ( null !== $undo_actor ) {
+			$undo_activity['actor'] = $undo_actor;
+		}
 		Undo::handle_undo( $undo_activity, self::$user_id );
 
 		$this->assertNotNull(

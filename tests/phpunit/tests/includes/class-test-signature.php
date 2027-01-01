@@ -2744,6 +2744,234 @@ class Test_Signature extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Only the request headers are read from the server array.
+	 *
+	 * @covers ::format_server_request
+	 */
+	public function test_format_server_request_reads_only_headers() {
+		$headers = Signature::format_server_request(
+			array(
+				'HTTP_HOST'      => 'example.org',
+				'HTTP_SIGNATURE' => 'keyId="https://example.org/author/admin#main-key"',
+				'CONTENT_TYPE'   => 'application/activity+json',
+				'CONTENT_LENGTH' => '57',
+				'REQUEST_METHOD' => 'POST',
+				'REQUEST_URI'    => '/wp-json/activitypub/1.0/inbox',
+				'DOCUMENT_ROOT'  => '/var/www/html',
+				'SERVER_ADDR'    => '192.0.2.1',
+				'PATH'           => '/usr/bin',
+			)
+		);
+
+		$this->assertSame(
+			array(
+				'host'           => array( 'example.org' ),
+				'signature'      => array( 'keyId="https://example.org/author/admin#main-key"' ),
+				'content_type'   => array( 'application/activity+json' ),
+				'content_length' => array( '57' ),
+			),
+			$headers
+		);
+	}
+
+	/**
+	 * The server array a request outside the REST API is verified with.
+	 *
+	 * @param string $body The request body.
+	 *
+	 * @return array The server array, without the signature headers.
+	 */
+	private function get_server_request( $body ) {
+		return array(
+			'HTTP_HOST'           => 'example.org',
+			'HTTP_DATE'           => \gmdate( 'D, d M Y H:i:s T' ),
+			'HTTP_DIGEST'         => 'SHA-256=' . \base64_encode( \hash( 'sha256', $body, true ) ),
+			'HTTP_CONTENT_DIGEST' => 'sha-256=:' . \base64_encode( \hash( 'sha256', $body, true ) ) . ':',
+			'CONTENT_TYPE'        => 'application/activity+json',
+			'CONTENT_LENGTH'      => (string) \strlen( $body ),
+			'REQUEST_METHOD'      => 'POST',
+			'REQUEST_URI'         => '/wp-json/activitypub/1.0/inbox',
+			'DOCUMENT_ROOT'       => '/var/www/html',
+			'SERVER_ADDR'         => '192.0.2.1',
+		);
+	}
+
+	/**
+	 * Data provider for test_verify_http_signature_draft_server_request.
+	 *
+	 * @return array[] Signed headers, extra server values, whether the signature verifies, the server key of the signature.
+	 */
+	public function draft_server_request_provider() {
+		return array(
+			'request target, host and date' => array( array( '(request-target)', 'host', 'date' ), array(), true ),
+			'digest and content headers'    => array( array( '(request-target)', 'host', 'date', 'digest', 'content-type', 'content-length' ), array(), true ),
+			'host rewritten by a proxy'     => array(
+				array( '(request-target)', 'host', 'date' ),
+				array(
+					'HTTP_HOST'            => 'internal.example',
+					'HTTP_X_ORIGINAL_HOST' => 'example.org',
+				),
+				true,
+			),
+			'signature in authorization'    => array( array( '(request-target)', 'host', 'date' ), array(), true, 'REDIRECT_HTTP_AUTHORIZATION' ),
+			'document root'                 => array( array( '(request-target)', 'host', 'date', 'document-root' ), array(), false ),
+			'server address'                => array( array( '(request-target)', 'host', 'date', 'server-addr' ), array(), false ),
+			'request target from a header'  => array(
+				array( '(request-target)', 'host', 'date' ),
+				array(
+					'HTTP_REQUEST_METHOD' => 'GET',
+					'HTTP_REQUEST_URI'    => '/other',
+				),
+				false,
+			),
+		);
+	}
+
+	/**
+	 * A draft signature on a request outside the REST API covers only the request headers.
+	 *
+	 * @dataProvider draft_server_request_provider
+	 * @covers ::verify_http_signature
+	 * @covers ::format_server_request
+	 *
+	 * @param string[] $signed        Signed headers.
+	 * @param array    $extra         Server values that come first, as client headers do, and replace the request's own.
+	 * @param bool     $verifies      Whether the signature verifies.
+	 * @param string   $signature_key The server key the signature is sent in.
+	 */
+	public function test_verify_http_signature_draft_server_request( $signed, $extra, $verifies, $signature_key = 'HTTP_SIGNATURE' ) {
+		$keys = Actors::get_keypair( 1 );
+
+		$mock = function () use ( $keys ) {
+			return array(
+				'id'        => 'https://example.org/author/admin',
+				'publicKey' => array(
+					'id'           => 'https://example.org/author/admin#main-key',
+					'owner'        => 'https://example.org/author/admin',
+					'publicKeyPem' => $keys['public_key'],
+				),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $mock );
+
+		$server = \array_merge( $extra, $this->get_server_request( '{"type":"Create","actor":"https://example.org/author/admin"}' ), $extra );
+		$values = array(
+			'(request-target)' => isset( $extra['HTTP_REQUEST_URI'] ) ? 'get /other' : 'post /wp-json/activitypub/1.0/inbox',
+			'host'             => 'example.org',
+			'date'             => $server['HTTP_DATE'],
+			'digest'           => $server['HTTP_DIGEST'],
+			'content-type'     => $server['CONTENT_TYPE'],
+			'content-length'   => $server['CONTENT_LENGTH'],
+			'document-root'    => $server['DOCUMENT_ROOT'],
+			'server-addr'      => $server['SERVER_ADDR'],
+		);
+
+		$lines = array();
+		foreach ( $signed as $header ) {
+			$lines[] = \sprintf( '%s: %s', $header, $values[ $header ] );
+		}
+		\openssl_sign( \implode( "\n", $lines ), $signature, $keys['private_key'], \OPENSSL_ALGO_SHA256 );
+
+		$server[ $signature_key ] = \sprintf(
+			'keyId="https://example.org/author/admin#main-key",algorithm="rsa-sha256",headers="%s",signature="%s"',
+			\implode( ' ', $signed ),
+			\base64_encode( $signature )
+		);
+
+		$_SERVER['HTTP_HOST'] = 'example.org';
+
+		$result = Signature::verify_http_signature( $server );
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $mock );
+
+		if ( $verifies ) {
+			$this->assertNotWPError( $result );
+		} else {
+			$this->assertWPError( $result );
+		}
+	}
+
+	/**
+	 * Data provider for test_verify_http_signature_rfc9421_server_request.
+	 *
+	 * @return array[] Covered components, whether the signature verifies.
+	 */
+	public function rfc9421_server_request_provider() {
+		return array(
+			'method, path and host'      => array( array( '@method', '@path', 'host' ), true ),
+			'digest and content headers' => array( array( '@method', '@path', 'host', 'content-digest', 'content-type', 'content-length' ), true ),
+			'document root'              => array( array( '@method', 'host', 'document-root' ), false ),
+			'server address'             => array( array( '@method', 'host', 'server-addr' ), false ),
+		);
+	}
+
+	/**
+	 * An RFC 9421 signature on a request outside the REST API covers only the request headers.
+	 *
+	 * @dataProvider rfc9421_server_request_provider
+	 * @covers ::verify_http_signature
+	 * @covers ::format_server_request
+	 *
+	 * @param string[] $covered  Covered components.
+	 * @param bool     $verifies Whether the signature verifies.
+	 */
+	public function test_verify_http_signature_rfc9421_server_request( $covered, $verifies ) {
+		$keys = self::$test_keys['rsa']['2048'];
+
+		$mock = function () use ( $keys ) {
+			return array(
+				'id'        => 'https://example.org/author/admin',
+				'publicKey' => array(
+					'id'           => 'https://example.org/author/admin#main-key',
+					'owner'        => 'https://example.org/author/admin',
+					'publicKeyPem' => $keys['public_key'],
+				),
+			);
+		};
+		\add_filter( 'activitypub_pre_http_get_remote_object', $mock );
+
+		$server = $this->get_server_request( '{"type":"Create","actor":"https://example.org/author/admin"}' );
+		$values = array(
+			'@method'        => $server['REQUEST_METHOD'],
+			'@path'          => $server['REQUEST_URI'],
+			'host'           => $server['HTTP_HOST'],
+			'content-digest' => $server['HTTP_CONTENT_DIGEST'],
+			'content-type'   => $server['CONTENT_TYPE'],
+			'content-length' => $server['CONTENT_LENGTH'],
+			'document-root'  => $server['DOCUMENT_ROOT'],
+			'server-addr'    => $server['SERVER_ADDR'],
+		);
+
+		$base = '';
+		foreach ( $covered as $component ) {
+			$base .= \sprintf( "\"%s\": %s\n", $component, $values[ $component ] );
+		}
+
+		$params = \sprintf( '("%s");created=%d;keyid="https://example.org/author/admin#main-key";alg="rsa-v1_5-sha256"', \implode( '" "', $covered ), \time() );
+		\openssl_sign( $base . '"@signature-params": ' . $params, $signature, \openssl_pkey_get_private( $keys['private_key'] ), \OPENSSL_ALGO_SHA256 );
+
+		$server['HTTP_SIGNATURE_INPUT'] = 'sig=' . $params;
+		$server['HTTP_SIGNATURE']       = 'sig=:' . \base64_encode( $signature ) . ':';
+
+		// The derived components are read from the request itself.
+		$backup  = $_SERVER;
+		$_SERVER = \array_merge( $_SERVER, $server );
+
+		$result = Signature::verify_http_signature( $_SERVER );
+
+		// The tear down only resets core's own keys; the content type would turn later requests into JSON requests.
+		$_SERVER = $backup;
+
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $mock );
+
+		if ( $verifies ) {
+			$this->assertNotWPError( $result );
+		} else {
+			$this->assertWPError( $result );
+		}
+	}
+
+	/**
 	 * RFC 9421: a signature made out to this site still verifies when a proxy rewrote Host.
 	 *
 	 * @covers ::verify_http_signature

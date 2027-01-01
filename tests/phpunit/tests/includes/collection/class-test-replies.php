@@ -157,4 +157,33 @@ class Test_Replies extends \WP_UnitTestCase {
 
 		\delete_option( 'activitypub_actor_mode' );
 	}
+
+	/**
+	 * Test that the context collection is limited to the first 1000 comments.
+	 *
+	 * @covers ::get_context_collection
+	 */
+	public function test_get_context_collection_limits_the_comments() {
+		global $wpdb;
+
+		$post_id = self::factory()->post->create( array( 'post_author' => 1 ) );
+		$rows    = array();
+
+		foreach ( range( 1, 1001 ) as $i ) {
+			$rows[] = $wpdb->prepare( "(%d, 'Remote', %s, 'Reply', '1', 'comment')", $post_id, \gmdate( 'Y-m-d H:i:s', 1700000000 + $i ) );
+		}
+
+		// phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( "INSERT INTO $wpdb->comments (comment_post_ID, comment_author, comment_date_gmt, comment_content, comment_approved, comment_type) VALUES " . \implode( ',', $rows ) );
+		$wpdb->query( $wpdb->prepare( "INSERT INTO $wpdb->commentmeta (comment_id, meta_key, meta_value) SELECT comment_ID, 'protocol', 'activitypub' FROM $wpdb->comments WHERE comment_post_ID = %d", $post_id ) );
+		$wpdb->query( $wpdb->prepare( "INSERT INTO $wpdb->commentmeta (comment_id, meta_key, meta_value) SELECT comment_ID, 'source_id', CONCAT( 'https://example.com/', UNIX_TIMESTAMP( comment_date_gmt ) - UNIX_TIMESTAMP( '2023-11-14 22:13:20' ) ) FROM $wpdb->comments WHERE comment_post_ID = %d", $post_id ) );
+		// phpcs:enable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
+
+		$context = Replies::get_context_collection( $post_id );
+
+		// The post and 1000 comments.
+		$this->assertCount( 1001, $context['items'] );
+		$this->assertSame( 'https://example.com/1', $context['items'][1] );
+		$this->assertNotContains( 'https://example.com/1001', $context['items'] );
+	}
 }

@@ -936,6 +936,43 @@ class Test_Server extends \WP_Test_REST_TestCase {
 	}
 
 	/**
+	 * WordPress matches a registered route as a pattern. Every spelling it dispatches to an ActivityPub
+	 * handler is normalized to the registered one, so each route check reads the same route.
+	 *
+	 * @covers ::normalize_route
+	 *
+	 * @dataProvider route_spellings
+	 *
+	 * @param string $route The route as requested.
+	 */
+	public function test_normalize_route_follows_the_route_matching_of_core( $route ) {
+		Server::init();
+
+		$request  = new \WP_REST_Request( 'GET', $route );
+		$response = \rest_get_server()->dispatch( $request );
+
+		$this->assertSame( '/' . ACTIVITYPUB_REST_NAMESPACE . '/application', $response->get_matched_route(), 'The spelling is dispatched to the handler.' );
+		$this->assertSame( '/' . ACTIVITYPUB_REST_NAMESPACE . '/application', $request->get_route(), 'The route is the registered one.' );
+	}
+
+	/**
+	 * Spellings of a route that WordPress dispatches to the same handler.
+	 *
+	 * @return array[]
+	 */
+	public function route_spellings() {
+		return array(
+			'as registered'             => array( '/' . ACTIVITYPUB_REST_NAMESPACE . '/application' ),
+			'upper case'                => array( '/' . \strtoupper( ACTIVITYPUB_REST_NAMESPACE ) . '/Application' ),
+			'other character for a dot' => array( '/' . \str_replace( '.', 'x', ACTIVITYPUB_REST_NAMESPACE ) . '/application' ),
+			'path separator for a dot'  => array( '/' . \str_replace( '.', '/', ACTIVITYPUB_REST_NAMESPACE ) . '/application' ),
+			'both, in a different case' => array( '/' . \strtoupper( \str_replace( '.', 'x', ACTIVITYPUB_REST_NAMESPACE ) ) . '/application' ),
+			'closing line break'        => array( '/' . ACTIVITYPUB_REST_NAMESPACE . "/application\n" ),
+			'two closing line breaks'   => array( '/' . ACTIVITYPUB_REST_NAMESPACE . "/application\n\n" ),
+		);
+	}
+
+	/**
 	 * Routes outside the ActivityPub namespace belong to other endpoints, which may well treat their
 	 * own path segments as case-sensitive, so they are left exactly as they arrived.
 	 *

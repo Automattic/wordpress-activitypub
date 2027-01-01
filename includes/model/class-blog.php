@@ -167,7 +167,14 @@ class Blog extends Actor {
 	 * @return string The User url.
 	 */
 	public function get_url() {
-		return \get_bloginfo( 'url' );
+		$url = \get_bloginfo( 'url' );
+
+		// Browsers resolve a link to a bare domain with a trailing slash; Mastodon matches mention links by exact URL.
+		if ( ! \wp_parse_url( $url, \PHP_URL_PATH ) ) {
+			$url = \trailingslashit( $url );
+		}
+
+		return $url;
 	}
 
 	/**

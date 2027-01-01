@@ -572,6 +572,45 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test that update() refuses an Update without an actor.
+	 *
+	 * Without an actor nothing ties the Update to the post's author, like in add().
+	 *
+	 * @covers ::update
+	 */
+	public function test_update_rejects_missing_actor() {
+		$activity = array(
+			'actor'  => 'https://example.com/users/testuser',
+			'object' => array(
+				'id'           => 'https://example.com/objects/owned-no-actor',
+				'type'         => 'Note',
+				'name'         => 'Original Title',
+				'content'      => '<p>Original content</p>',
+				'attributedTo' => 'https://example.com/users/testuser',
+			),
+		);
+
+		$original_post = Remote_Posts::add( $activity, 1 );
+		$this->assertInstanceOf( '\WP_Post', $original_post );
+
+		$result = Remote_Posts::update(
+			array(
+				'object' => array(
+					'id'      => 'https://example.com/objects/owned-no-actor',
+					'type'    => 'Note',
+					'name'    => 'Changed Title',
+					'content' => '<p>Changed content</p>',
+				),
+			),
+			1
+		);
+
+		$this->assertWPError( $result );
+		$this->assertEquals( 'activitypub_update_forbidden', $result->get_error_code() );
+		$this->assertEquals( 'Original Title', \get_post( $original_post->ID )->post_title, 'Post must be unchanged.' );
+	}
+
+	/**
 	 * Test updating a non-existent object.
 	 *
 	 * @covers ::update
@@ -651,6 +690,22 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 		$retrieved_post = Remote_Posts::get_by_guid( $object_id );
 
 		$this->assertInstanceOf( '\WP_Post', $retrieved_post, 'The original object ID must find the saved remote post.' );
+		$this->assertEquals( $post->ID, $retrieved_post->ID );
+
+		// An update in wp-admin also runs the guid through wp_kses_data().
+		$this->with_admin_guid_filters(
+			static function () use ( $post ) {
+				\wp_update_post(
+					array(
+						'ID'         => $post->ID,
+						'post_title' => 'Updated in wp-admin',
+					)
+				);
+			}
+		);
+		$retrieved_post = Remote_Posts::get_by_guid( $object_id );
+
+		$this->assertInstanceOf( '\WP_Post', $retrieved_post, 'The remote post must still be found after an update in wp-admin.' );
 		$this->assertEquals( $post->ID, $retrieved_post->ID );
 	}
 
@@ -1904,6 +1959,136 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A post stores only the first unique hashtags up to the limit and no overlong names.
+	 * Exactly those are removed from the end of the content; the others stay in it.
+	 *
+	 * @covers ::add
+	 * @covers ::add_taxonomies
+	 * @covers ::remove_hashtags
+	 */
+	public function test_add_stores_a_limited_number_of_hashtags() {
+		$overlong = \str_repeat( 'a', Remote_Posts::MAX_HASHTAG_LENGTH + 1 );
+		$tags     = array(
+			array(
+				'type' => 'Hashtag',
+				'name' => '#' . $overlong,
+			),
+			array(
+				'type' => 'Hashtag',
+				'name' => array( '#notastring' ),
+			),
+		);
+		for ( $i = 0; $i < 5000; $i++ ) {
+			$tags[] = array(
+				'type' => 'Hashtag',
+				'name' => \sprintf( '#tag%d', $i % 2500 ),
+			);
+		}
+
+		// All names come back, so the content and the importer still see every hashtag.
+		$this->assertCount( 5001, Remote_Posts::extract_hashtags( $tags ) );
+
+		$trailing = \implode( ' ', \array_map( static fn( $i ) => '#tag' . $i, \range( 0, 39 ) ) );
+		$post     = Remote_Posts::add(
+			array(
+				'actor'  => 'https://example.com/users/testuser',
+				'object' => array(
+					'id'           => 'https://example.com/objects/many-tags',
+					'type'         => 'Note',
+					'content'      => \sprintf( '<p>Test content %s #%s</p>', $trailing, $overlong ),
+					'attributedTo' => 'https://example.com/users/testuser',
+					'tag'          => $tags,
+				),
+			),
+			1
+		);
+
+		$this->assertInstanceOf( '\WP_Post', $post );
+
+		$stored = \wp_get_post_terms( $post->ID, 'ap_tag', array( 'fields' => 'names' ) );
+		$this->assertCount( Remote_Posts::MAX_HASHTAGS, $stored );
+		$this->assertNotContains( $overlong, $stored );
+
+		// Every hashtag is either stored or still in the content, never both and never neither.
+		foreach ( \range( 0, 39 ) as $i ) {
+			$in_content = (bool) \preg_match( \sprintf( '/#tag%d(?!\d)/', $i ), $post->post_content );
+			$this->assertNotSame( \in_array( 'tag' . $i, $stored, true ), $in_content, 'tag' . $i );
+		}
+		$this->assertStringContainsString( '#' . $overlong, $post->post_content );
+	}
+
+	/**
+	 * A post keeps all of its hashtags when it has no more than the limit.
+	 *
+	 * @covers ::add
+	 */
+	public function test_add_keeps_all_hashtags() {
+		$names = array( 'WordPress', 'fediverse', 'café', 'tag-with-dash' ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText
+		$post  = Remote_Posts::add(
+			array(
+				'actor'  => 'https://example.com/users/testuser',
+				'object' => array(
+					'id'           => 'https://example.com/objects/some-tags',
+					'type'         => 'Note',
+					'content'      => '<p>Test content</p>',
+					'attributedTo' => 'https://example.com/users/testuser',
+					'tag'          => \array_map(
+						static function ( $name ) {
+							return array(
+								'type' => 'Hashtag',
+								'name' => '#' . $name,
+							);
+						},
+						$names
+					),
+				),
+			),
+			1
+		);
+
+		$this->assertInstanceOf( '\WP_Post', $post );
+		$stored = \wp_get_post_terms( $post->ID, 'ap_tag', array( 'fields' => 'names' ) );
+		\sort( $stored );
+		\sort( $names );
+		$this->assertSame( $names, $stored );
+	}
+
+	/**
+	 * A post dated in the future is stored as published and dated now, on add and on update.
+	 *
+	 * @covers ::activity_to_post
+	 * @covers ::add
+	 * @covers ::update
+	 */
+	public function test_future_published_date_becomes_now() {
+		$activity = array(
+			'actor'  => 'https://example.com/users/testuser',
+			'object' => array(
+				'id'           => 'https://example.com/objects/future',
+				'type'         => 'Note',
+				'content'      => '<p>Test content</p>',
+				'attributedTo' => 'https://example.com/users/testuser',
+				'published'    => '2099-01-01T00:00:00Z',
+			),
+		);
+
+		$post = Remote_Posts::add( $activity, 1 );
+		$this->assertInstanceOf( '\WP_Post', $post );
+		$this->assertSame( 'publish', $post->post_status );
+		$this->assertLessThanOrEqual( \time(), \strtotime( $post->post_date_gmt . ' UTC' ) );
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $post->post_date_gmt . ' UTC' ) );
+		$this->assertFalse( \wp_next_scheduled( 'publish_future_post', array( $post->ID ) ) );
+
+		$activity['object']['content'] = '<p>Updated content</p>';
+		$post                          = Remote_Posts::update( $activity, 1 );
+		$this->assertInstanceOf( '\WP_Post', $post );
+		$this->assertSame( 'publish', $post->post_status );
+		$this->assertLessThanOrEqual( \time(), \strtotime( $post->post_date_gmt . ' UTC' ) );
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $post->post_date_gmt . ' UTC' ) );
+		$this->assertFalse( \wp_next_scheduled( 'publish_future_post', array( $post->ID ) ) );
+	}
+
+	/**
 	 * Test that hashtag removal works in activity_to_post.
 	 *
 	 * @covers ::activity_to_post
@@ -2048,6 +2233,44 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 					),
 				),
 				'<p>Testing #wordpress #php</p>',
+			),
+			'other_hashtags_stay'             => array(
+				'<p>Testing content #php #other #wordpress</p>',
+				array(
+					array(
+						'type' => 'Hashtag',
+						'name' => 'php',
+					),
+					array(
+						'type' => 'Hashtag',
+						'name' => 'wordpress',
+					),
+				),
+				'<p>Testing content #other</p>',
+			),
+			'hashtags_end_at_a_quote'         => array(
+				'<p>Testing content <a class="tag #php"> #other</a></p>',
+				array(
+					array(
+						'type' => 'Hashtag',
+						'name' => 'php',
+					),
+					array(
+						'type' => 'Hashtag',
+						'name' => 'php">',
+					),
+				),
+				'<p>Testing content <a class="tag #php"> #other</a></p>',
+			),
+			'uppercase_anchor_tags'           => array(
+				'<p>Check out this post <A HREF="https://example.com/tag/php">#php</A></p>',
+				array(
+					array(
+						'type' => 'Hashtag',
+						'name' => 'php',
+					),
+				),
+				'<p>Check out this post</p>',
 			),
 			'case_insensitive_removal'        => array(
 				'<p>Testing content #WordPress #PHP</p>',
@@ -2629,7 +2852,11 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 	public function test_update_accepts_owner_with_escaped_id() {
 		$actor_uri = 'https://example.com/uri-test/?user=1&type=actor';
 		$actor_id  = Remote_Actors::create( $this->actor_for_uri( $actor_uri ) );
-		Remote_Actors::update( $actor_id, $this->actor_for_uri( $actor_uri ) );
+		$this->with_rewritten_guid(
+			function () use ( $actor_id, $actor_uri ) {
+				Remote_Actors::update( $actor_id, $this->actor_for_uri( $actor_uri ) );
+			}
+		);
 
 		$post_id = self::factory()->post->create(
 			array(
@@ -2656,5 +2883,117 @@ class Test_Remote_Posts extends \WP_UnitTestCase {
 
 		$this->assertNotWPError( $result );
 		$this->assertSame( 'Updated Title', \get_post( $post_id )->post_title );
+	}
+
+	/**
+	 * A `published` that is not a string is read like a missing one.
+	 *
+	 * @covers ::activity_to_post
+	 */
+	public function test_activity_to_post_ignores_published_of_wrong_type() {
+		$method = new \ReflectionMethod( Remote_Posts::class, 'activity_to_post' );
+		if ( \PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+
+		$result = $method->invoke(
+			null,
+			array(
+				'id'        => 'https://example.com/objects/published',
+				'type'      => 'Note',
+				'content'   => '<p>Test content</p>',
+				'published' => array( 'x' ),
+			)
+		);
+
+		$this->assertGreaterThan( \time() - HOUR_IN_SECONDS, \strtotime( $result['post_date_gmt'] ) );
+	}
+
+	/**
+	 * An object whose id is not a string is not stored.
+	 *
+	 * @covers ::add
+	 */
+	public function test_add_rejects_object_id_of_wrong_type() {
+		$result = Remote_Posts::add(
+			array(
+				'actor'  => 'https://example.com/users/tester',
+				'object' => array(
+					'id'           => array( 'https://example.com/objects/list' ),
+					'type'         => 'Note',
+					'attributedTo' => 'https://example.com/users/tester',
+					'content'      => '<p>Test content</p>',
+				),
+			),
+			1
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_invalid_object_id', $result->get_error_code() );
+	}
+
+	/**
+	 * An update whose object id is not a string is rejected before the lookup.
+	 *
+	 * @covers ::update
+	 */
+	public function test_update_rejects_object_id_of_wrong_type() {
+		$result = Remote_Posts::update(
+			array(
+				'actor'  => 'https://example.com/users/tester',
+				'object' => array(
+					'id'      => array( 'https://example.com/objects/list' ),
+					'type'    => 'Note',
+					'content' => '<p>Updated content</p>',
+				),
+			),
+			1
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'activitypub_invalid_object_id', $result->get_error_code() );
+	}
+
+	/**
+	 * A type or hashtag name that is not a string is not stored as a term, for new and updated posts.
+	 *
+	 * @covers ::add
+	 * @covers ::update
+	 */
+	public function test_add_and_update_skip_terms_of_wrong_type() {
+		$activity = array(
+			'actor'  => 'https://example.com/users/testuser',
+			'object' => array(
+				'id'           => 'https://example.com/objects/term-types',
+				'type'         => 'Note',
+				'content'      => '<p>Test content</p>',
+				'attributedTo' => 'https://example.com/users/testuser',
+				'tag'          => array(
+					array(
+						'type' => 'Hashtag',
+						'name' => array( '#list' ),
+					),
+					array(
+						'type' => 'Hashtag',
+						'name' => '#kept',
+					),
+				),
+			),
+		);
+
+		$post = Remote_Posts::add( $activity, 1 );
+
+		$this->assertInstanceOf( '\WP_Post', $post );
+		$this->assertSame( array( 'Note' ), \wp_get_post_terms( $post->ID, 'ap_object_type', array( 'fields' => 'names' ) ) );
+		$this->assertSame( array( 'kept' ), \wp_get_post_terms( $post->ID, 'ap_tag', array( 'fields' => 'names' ) ) );
+
+		// The stored type follows the object, as it does when an update has no type.
+		$activity['object']['type'] = array( 'Note' );
+		$this->assertInstanceOf( '\WP_Post', Remote_Posts::update( $activity, 1 ) );
+		$this->assertSame( array(), \wp_get_post_terms( $post->ID, 'ap_object_type', array( 'fields' => 'names' ) ) );
+		$this->assertSame( array( 'kept' ), \wp_get_post_terms( $post->ID, 'ap_tag', array( 'fields' => 'names' ) ) );
+
+		\wp_delete_post( $post->ID, true );
+		$this->assertInstanceOf( '\WP_Post', Remote_Posts::add( $activity, 1 ) );
 	}
 }

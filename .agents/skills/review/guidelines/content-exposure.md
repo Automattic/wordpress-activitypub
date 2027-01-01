@@ -4,14 +4,6 @@ What a post, its metadata or its existence shows to someone who may not see it.
 
 Applies to: `includes/class-router.php`, `includes/class-query.php`, `includes/functions-post.php`, `includes/scheduler/**`, `includes/class-scheduler.php`, `includes/transformer/**`, `includes/collection/class-outbox.php`, `includes/rest/**`, `templates/**`, `src/*/render.php`
 
-## Past issues
-
-- **Unauthenticated REST API access** (WPScan `5fb58642-61ba-447c-80ac-68d3777486d7`, CVE-2023-52199, fixed 1.0.6): endpoints reachable without auth.
-- **Post title/content disclosure** (WPScan `daa4d93a-…` / `541bbe4c-…`, fixed 1.0.0): low-privilege users read unpublished content.
-- **Drafts, scheduled and pending posts via content negotiation** (WPScan `50f68395-72fc-4f99-8e6d-6aa90cc640b5`, CVE-2026-4338, fixed 8.0.2, PR #3045): non-public posts served for an ActivityPub `Accept` header.
-- **Per-post REST routes leaking non-public posts** (2026): `/posts/{id}/reactions`, `/posts/{id}/replies`, `/posts/{id}/likes`, `/posts/{id}/shares` and `/comments/{id}/remote-reply` loaded the post with `get_post()` and only checked that it exists, so private, draft, password-protected, local-only and formerly federated posts showed their metadata.
-- **Visibility changes without a `post_status` change** (2026): a password, a visibility meta of `local`/`private` or a post type losing `activitypub` support kept the content exposed. The scheduler sent `Update` instead of `Delete`, content helpers read raw fields, content negotiation still rendered the post, and the outbox kept the leaked snapshot.
-
 ## Three kinds of "not public"
 
 Check visibility and password on every surface that shows content. Skipping either is the usual leak.

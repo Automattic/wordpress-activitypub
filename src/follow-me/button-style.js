@@ -92,6 +92,11 @@ function getLinkColor( text ) {
 /**
  * Generates a CSS selector.
  *
+ * The selector and the values come from the block context, which post content
+ * can set, so only a selector of ids and classes and a value made of the
+ * characters of a color (`#fff`, `rgb(0 0 0 / 50%)`, `var(--wp--preset--color--slug)`)
+ * make a rule.
+ *
  * @param {string}      selector CSS selector.
  * @param {string}      prop     CSS property.
  * @param {string|null} value    CSS value.
@@ -99,7 +104,7 @@ function getLinkColor( text ) {
  * @return {string} CSS selector.
  */
 function generateSelector( selector, prop, value = null, pseudo = '' ) {
-	if ( ! value ) {
+	if ( ! /^[\w\s#.-]+$/.test( selector ) || typeof value !== 'string' || ! /^[\w\s#(),.%\/-]+$/.test( value ) ) {
 		return '';
 	}
 	return `${ selector }${ pseudo } { ${ prop }: ${ value }; }\n`;
@@ -143,23 +148,6 @@ export function getBlockStyles( base, style, backgroundColor ) {
 	// We misuse the link color for the button background.
 	const buttonColor = getLinkColor( style?.elements?.link?.color?.text );
 	const buttonHoverColor = getLinkColor( style?.elements?.link?.[ ':hover' ]?.color?.text );
-
-	return getStyles( selector, buttonColor, buttonTextColor, buttonHoverColor );
-}
-
-/**
- * Gets popup styles.
- *
- * @param {Object} style Style object.
- * @return {string} CSS styles.
- */
-export function getPopupStyles( style ) {
-	const buttonColor =
-		getLinkColor( style?.elements?.link?.color?.text ) ||
-		'var(--wp--preset--color--contrast, var(--wp--preset--color--foreground, #1e1e1e))';
-	const buttonTextColor = 'var(--wp--preset--color--base, var(--wp--preset--color--background, #fff))';
-	const buttonHoverColor = getLinkColor( style?.elements?.link?.[ ':hover' ]?.color?.text ) || buttonColor;
-	const selector = '.activitypub-dialog__button-group .wp-block-button__link';
 
 	return getStyles( selector, buttonColor, buttonTextColor, buttonHoverColor );
 }

@@ -7,6 +7,8 @@
 
 namespace Activitypub\Cache;
 
+use function Activitypub\date_to_timestamp;
+
 /**
  * Emoji cache class.
  *
@@ -133,6 +135,9 @@ class Emoji extends File {
 		if ( empty( $emoji_url ) || ! \filter_var( $emoji_url, FILTER_VALIDATE_URL ) ) {
 			return false;
 		}
+
+		// Other servers decide the types in their documents, so only a date is passed on.
+		$updated = date_to_timestamp( $updated ) ? $updated : null;
 
 		/**
 		 * Filters the result of emoji import before processing.

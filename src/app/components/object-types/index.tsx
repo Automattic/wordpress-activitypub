@@ -58,6 +58,7 @@ export function ObjectTypes(): ReactNode {
 		'ap_object_type',
 		hasActiveActor
 			? {
+					context: 'view',
 					per_page: -1,
 					user_id: activeActorId,
 				}

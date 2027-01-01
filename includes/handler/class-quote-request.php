@@ -95,7 +95,7 @@ class Quote_Request {
 				break;
 			case ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS:
 				$follower = Remote_Actors::get_by_uri( object_to_id( $activity['actor'] ) );
-				$state    = ! \is_wp_error( $follower ) && Followers::follows( $follower->ID, $user_id );
+				$state    = ! \is_wp_error( $follower ) && Followers::follows( $follower->ID, $owner );
 				break;
 			case ACTIVITYPUB_INTERACTION_POLICY_ANYONE:
 			default:
@@ -190,11 +190,8 @@ class Quote_Request {
 			return;
 		}
 
-		// Get the instrument URL (the quote post URL) from comment meta.
-		$instrument_url = \get_comment_meta( $comment_id, 'source_url', true );
-		if ( ! $instrument_url ) {
-			$instrument_url = \get_comment_meta( $comment_id, 'source_id', true );
-		}
+		// The instrument (the quote post) by its ID, under which the request and _activitypub_quoted_by store it.
+		$instrument_url = \get_comment_meta( $comment_id, 'source_id', true );
 
 		if ( ! $instrument_url ) {
 			return;

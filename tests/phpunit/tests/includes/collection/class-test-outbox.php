@@ -62,7 +62,47 @@ class Test_Outbox extends \Activitypub\Tests\ActivityPub_Outbox_TestCase {
 			$activity = new Activity();
 			$activity->set_type( 'Like' );
 			$activity->set_object( 'https://example.com/object' );
-			$post_id = Outbox::add( $activity, self::$user_id );
+			$post_id = $this->with_rewritten_guid(
+				static function () use ( $activity ) {
+					return Outbox::add( $activity, self::$user_id );
+				}
+			);
+		} finally {
+			\remove_filter( 'post_type_link', $permalink, 10 );
+		}
+		$this->assertIsInt( $post_id );
+		$found = Outbox::get_by_guid( $uri );
+		$this->assertInstanceOf( 'WP_Post', $found );
+		$this->assertSame( $post_id, $found->ID );
+	}
+
+	/**
+	 * An outbox GUID must remain findable when the item was added in wp-admin.
+	 *
+	 * A Follow sent from the admin is added there, and the update in `add()` writes its guid
+	 * back through `wp_kses_data()`. The Accept names the Follow by the ID it was sent with.
+	 *
+	 * @covers ::add
+	 * @covers ::get_by_guid
+	 * @dataProvider uri_provider
+	 * @group uri-lookup
+	 * @param string $uri Generated activity ID.
+	 */
+	public function test_get_by_guid_after_add_in_admin( $uri ) {
+		$permalink = static function ( $url, $post ) use ( $uri ) {
+			return Outbox::POST_TYPE === $post->post_type ? $uri : $url;
+		};
+		\add_filter( 'post_type_link', $permalink, 10, 2 );
+		try {
+			$post_id = $this->with_admin_guid_filters(
+				static function () {
+					$activity = new Activity();
+					$activity->set_type( 'Follow' );
+					$activity->set_object( 'https://example.com/actor' );
+
+					return Outbox::add( $activity, self::$user_id );
+				}
+			);
 		} finally {
 			\remove_filter( 'post_type_link', $permalink, 10 );
 		}

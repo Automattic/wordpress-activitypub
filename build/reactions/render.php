@@ -9,6 +9,7 @@ use Activitypub\Blocks;
 use Activitypub\Collection\Interactions;
 use Activitypub\Comment;
 
+use function Activitypub\encode_shortcode_brackets;
 use function Activitypub\get_post_id;
 use function Activitypub\get_reaction_author_name;
 use function Activitypub\is_activitypub_request;
@@ -134,20 +135,15 @@ $show_avatars = 'facepile' === $attributes['displayStyle'] && get_option( 'show_
 $reactions = array();
 
 foreach ( Comment::get_comment_types() as $_type => $type_object ) {
-	$_comments = get_comments(
-		array(
-			'post_id' => $_post_id,
-			'type'    => $_type,
-			'status'  => 'approve',
-			'parent'  => 0,
-		)
-	);
+	$_query    = Interactions::query_reactions( $_post_id, $_type );
+	$_comments = $_query->comments;
 
 	if ( empty( $_comments ) ) {
 		continue;
 	}
 
-	$count = count( $_comments );
+	// The label shows all reactions, also the ones above the limit.
+	$count = (int) $_query->found_comments;
 	// phpcs:disable WordPress.WP.I18n
 	$label = sprintf(
 		_n(
@@ -191,6 +187,7 @@ if ( $attributes['showActions'] ) {
 	$config['i18n'] = array(
 		'copied'              => __( 'Copied!', 'activitypub' ),
 		'copy'                => __( 'Copy', 'activitypub' ),
+		'copyFailed'          => __( 'Could not copy. Select the text in the field and copy it.', 'activitypub' ),
 		'emptyProfileError'   => __( 'Please enter a profile URL or handle.', 'activitypub' ),
 		'genericError'        => __( 'An error occurred. Please try again.', 'activitypub' ),
 		'intentLabelLike'     => __( 'Like this post', 'activitypub' ),
@@ -214,7 +211,7 @@ $reactions = array_map(
 			$count = 60;
 		}
 
-		$reaction['items'] = array_slice( array_reverse( $reaction['items'] ), 0, $count );
+		$reaction['items'] = array_slice( $reaction['items'], 0, $count );
 
 		return $reaction;
 	},
@@ -253,6 +250,13 @@ $intent_map = array(
 	'quote'  => 'announce',
 );
 
+// Map comment types to the verbs of web actions (https://indieweb.org/webactions).
+$webactions = array(
+	'like'   => 'like',
+	'repost' => 'repost',
+	'quote'  => 'repost',
+);
+
 // Build reactions content.
 ob_start();
 ?>
@@ -261,12 +265,13 @@ ob_start();
 	// First pass: render reaction types that have items (full treatment).
 	foreach ( $reactions as $_type => $reaction ) :
 		/* translators: %s: reaction type. */
-		$aria_label = sprintf( __( 'View all %s', 'activitypub' ), Comment::get_comment_type_attr( $_type, 'label' ) );
+		$aria_label = sprintf( __( 'View %s', 'activitypub' ), Comment::get_comment_type_attr( $_type, 'label' ) );
 		$intent     = isset( $intent_map[ $_type ] ) ? $intent_map[ $_type ] : '';
 		$singular   = $attributes['showActions'] ? Comment::get_comment_type_attr( $_type, 'singular' ) : '';
 		?>
 	<div class="reaction-group" data-reaction-type="<?php echo esc_attr( $_type ); ?>">
 		<?php if ( $attributes['showActions'] && $intent ) : ?>
+		<indie-action do="<?php echo esc_attr( $webactions[ $_type ] ); ?>" with="<?php echo esc_url( $context['postUrl'] ); ?>">
 		<button
 			class="reaction-action-button has-text-color has-background"
 			data-intent="<?php echo esc_attr( $intent ); ?>"
@@ -276,15 +281,25 @@ ob_start();
 		>
 			<?php echo esc_html( $singular ); ?>
 		</button>
+		</indie-action>
 		<?php elseif ( $attributes['showActions'] && $singular ) : ?>
 		<span class="reaction-action-placeholder" aria-hidden="true"><?php echo esc_html( $singular ); ?></span>
 		<?php endif; ?>
 		<div class="reaction-summary">
-		<?php if ( $show_avatars ) : ?>
-		<ul class="reaction-avatars">
-			<template data-wp-each="context.reactions.<?php echo esc_attr( $_type ); ?>.items">
-				<li>
+		<?php
+		if ( $show_avatars ) :
+			$each_path = 'context.reactions.' . $_type . '.items';
+
+			/*
+			 * One avatar, as the template for the browser or, with its data, as rendered on the
+			 * server. The server renders the avatars itself (`data-wp-each-child`), so the names
+			 * from other servers are encoded like other remote text.
+			 */
+			$render_avatar = static function ( $item = null ) use ( $each_path ) {
+				?>
+				<li<?php echo $item ? ' data-wp-each-child="' . esc_attr( 'activitypub/reactions::' . $each_path ) . '"' : ''; ?>>
 					<a
+						<?php echo $item ? 'href="' . esc_url( $item['url'] ) . '" title="' . esc_attr( $item['name'] ) . '"' : ''; ?>
 						data-wp-bind--href="context.item.url"
 						data-wp-bind--title="context.item.name"
 						target="_blank"
@@ -297,12 +312,25 @@ ob_start();
 							class="reaction-avatar"
 							height="32"
 							width="32"
-							src=""
-							alt=""
+							src="<?php echo $item ? esc_url( $item['avatar'] ) : ''; ?>"
+							alt="<?php echo $item ? esc_attr( $item['name'] ) : ''; ?>"
 						/>
 					</a>
 				</li>
+				<?php
+			};
+			?>
+		<ul class="reaction-avatars">
+			<template data-wp-each="<?php echo esc_attr( $each_path ); ?>">
+				<?php $render_avatar(); ?>
 			</template>
+			<?php
+			ob_start();
+			foreach ( $reaction['items'] as $item ) {
+				$render_avatar( $item );
+			}
+			echo encode_shortcode_brackets( ob_get_clean() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in $render_avatar().
+			?>
 		</ul>
 		<?php endif; ?>
 		<button
@@ -329,6 +357,7 @@ ob_start();
 			foreach ( $empty_types as $_type => $intent ) :
 				$singular = Comment::get_comment_type_attr( $_type, 'singular' );
 				?>
+		<indie-action do="<?php echo esc_attr( $webactions[ $_type ] ); ?>" with="<?php echo esc_url( $context['postUrl'] ); ?>">
 		<button
 			class="reaction-action-button has-text-color has-background"
 			data-intent="<?php echo esc_attr( $intent ); ?>"
@@ -338,6 +367,7 @@ ob_start();
 		>
 				<?php echo esc_html( $singular ); ?>
 		</button>
+		</indie-action>
 			<?php endforeach; ?>
 	</div>
 			<?php
@@ -475,7 +505,8 @@ $wrapper_attrs = array(
 	'id'                  => $block_id,
 	'class'               => $attributes['className'] ?? '',
 	'data-wp-interactive' => 'activitypub/reactions',
-	'data-wp-context'     => wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ),
+	// Core runs the content's shortcodes in attributes too; the browser decodes the attribute before reading the JSON.
+	'data-wp-context'     => encode_shortcode_brackets( wp_json_encode( $context, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP ) ),
 	'data-wp-init'        => 'callbacks.initReactions',
 );
 

@@ -63,6 +63,7 @@ class Followers_Controller extends Actors_Controller {
 							'type'        => 'integer',
 							'default'     => 20,
 							'minimum'     => 1,
+							'maximum'     => 100,
 						),
 						'order'    => array(
 							'description' => 'Order sort attribute ascending or descending.',
@@ -164,6 +165,7 @@ class Followers_Controller extends Actors_Controller {
 							'type'        => 'integer',
 							'default'     => 20,
 							'minimum'     => 1,
+							'maximum'     => 100,
 						),
 						'order'     => array(
 							'description' => 'Order sort attribute ascending or descending.',

@@ -7,6 +7,7 @@
 
 namespace Activitypub\Tests;
 
+use function Activitypub\enrich_content_data;
 use function Activitypub\get_meta_ids_by_value;
 
 /**
@@ -395,5 +396,58 @@ class Test_Functions extends \WP_UnitTestCase {
 			$slashed_id = \add_metadata( $meta_type, $object_id, '_activitypub_slashed', 'https://example.com/a\\b' );
 			$this->assertSame( array( $slashed_id ), get_meta_ids_by_value( $meta_type, $object_id, '_activitypub_slashed', 'https://example.com/a\\b' ), $meta_type );
 		}
+	}
+
+	/**
+	 * Closing an inner tag must not expose text inside the outer protected tag.
+	 *
+	 * @covers \Activitypub\enrich_content_data
+	 */
+	public function test_enrich_content_data_skips_nested_protected_text() {
+		$content = '<PRE>x<code>x</code>x</pre><!-- x --><br>x';
+
+		$this->assertSame( '<PRE>x<code>x</code>x</pre><!-- x --><br>', enrich_content_data( $content, '/x/', '__return_empty_string' ) );
+	}
+
+	/**
+	 * A closing tag removes the first matching opening tag and everything above it.
+	 *
+	 * @covers \Activitypub\enrich_content_data
+	 */
+	public function test_enrich_content_data_resumes_after_closing_an_ancestor() {
+		$content = '<div><a>x</span>x<div><code>x</div>x';
+
+		$this->assertSame( '<div><a>x</span>x<div><code>x</div>', enrich_content_data( $content, '/x/', '__return_empty_string' ) );
+	}
+
+	/**
+	 * Only text outside the link should reach the callback, even after many line breaks.
+	 *
+	 * @covers \Activitypub\enrich_content_data
+	 */
+	public function test_enrich_content_data_after_many_line_breaks() {
+		$breaks = \str_repeat( '<br>', 100 );
+		$calls  = array();
+		$result = enrich_content_data(
+			$breaks . '<a>one</a>two',
+			'/\w+/',
+			static function ( $matches ) use ( &$calls ) {
+				$calls[] = $matches[0];
+				return \strtoupper( $matches[0] );
+			}
+		);
+
+		$this->assertSame( array( 'two' ), $calls );
+		$this->assertSame( $breaks . '<a>one</a>TWO', $result );
+	}
+
+	/**
+	 * Test that enrich_content_data() returns a value that is not a string unchanged.
+	 *
+	 * @covers \Activitypub\enrich_content_data
+	 */
+	public function test_enrich_content_data_returns_non_strings_unchanged() {
+		$this->assertSame( array( 'x' ), enrich_content_data( array( 'x' ), '/x/', '__return_empty_string' ) );
+		$this->assertSame( 42, enrich_content_data( 42, '/x/', '__return_empty_string' ) );
 	}
 }

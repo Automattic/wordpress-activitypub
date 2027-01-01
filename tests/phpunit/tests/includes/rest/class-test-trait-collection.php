@@ -349,4 +349,32 @@ class Test_Trait_Collection extends \WP_UnitTestCase {
 		$this->assertStringContainsString( 'per_page=2', $result['last'] );
 		$this->assertStringContainsString( 'page=3', $result['last'] );
 	}
+
+	/**
+	 * Test that every route with a page size accepts at most 100 items per page.
+	 *
+	 * Loops over every route in the namespace, so a new collection is covered as soon as it is added.
+	 *
+	 * @coversNothing
+	 */
+	public function test_every_page_size_has_a_maximum() {
+		$checked = 0;
+
+		foreach ( \rest_get_server()->get_routes( ACTIVITYPUB_REST_NAMESPACE ) as $route => $handlers ) {
+			foreach ( $handlers as $handler ) {
+				if ( ! isset( $handler['args']['per_page'] ) ) {
+					continue;
+				}
+
+				$request = new \WP_REST_Request( 'GET', $route );
+				$request->set_attributes( $handler );
+
+				$this->assertTrue( \rest_validate_request_arg( 100, $request, 'per_page' ), $route );
+				$this->assertWPError( \rest_validate_request_arg( 101, $request, 'per_page' ), $route );
+				++$checked;
+			}
+		}
+
+		$this->assertGreaterThan( 0, $checked );
+	}
 }

@@ -74,7 +74,7 @@ class Mailer {
 		$post = \get_post( $comment->comment_post_ID );
 
 		/* translators: 1: Blog name, 2: Like or Repost, 3: Post title */
-		return \sprintf( \esc_html__( '[%1$s] %2$s: %3$s', 'activitypub' ), \esc_html( \get_option( 'blogname' ) ), \esc_html( $singular ), \esc_html( $post->post_title ) );
+		return \sprintf( \__( '[%1$s] %2$s: %3$s', 'activitypub' ), self::get_blogname(), $singular, $post->post_title );
 	}
 
 	/**
@@ -223,7 +223,10 @@ class Mailer {
 
 		$actor = self::normalize_actor( $actor );
 
-		// Replace emoji in actor name and summary.
+		/* translators: 1: Blog name, 2: Follower name */
+		$subject = \sprintf( \__( '[%1$s] New Follower: %2$s', 'activitypub' ), self::get_blogname(), $actor['name'] );
+
+		// Replace emoji in actor name and summary. The subject is plain text, so it is built before.
 		if ( ! empty( $actor['name'] ) ) {
 			$actor['name'] = Emoji::replace_for_actor( $actor['name'], $actor['url'] );
 		}
@@ -245,21 +248,19 @@ class Mailer {
 		);
 
 		foreach ( $template_args['stats'] as $field => $value ) {
-			if ( empty( $actor[ $field ] ) ) {
+			$collection = object_to_id( $actor[ $field ] ?? null );
+			if ( empty( $collection ) ) {
 				continue;
 			}
 
-			$result = Http::get( $actor[ $field ], array( 'limit_response_size' => Http::SMALL_RESPONSE_SIZE ), true );
+			$result = Http::get( $collection, array( 'limit_response_size' => Http::SMALL_RESPONSE_SIZE ), true );
 			if ( 200 === \wp_remote_retrieve_response_code( $result ) ) {
 				$body = \json_decode( \wp_remote_retrieve_body( $result ), true );
-				if ( isset( $body['totalItems'] ) ) {
-					$template_args['stats'][ $field ] = $body['totalItems'];
+				if ( \is_numeric( $body['totalItems'] ?? null ) ) {
+					$template_args['stats'][ $field ] = (int) $body['totalItems'];
 				}
 			}
 		}
-
-		/* translators: 1: Blog name, 2: Follower name */
-		$subject = \sprintf( \__( '[%1$s] New Follower: %2$s', 'activitypub' ), \get_option( 'blogname' ), $actor['name'] );
 
 		\ob_start();
 		\load_template( ACTIVITYPUB_PLUGIN_DIR . 'templates/emails/new-follower.php', false, $template_args );
@@ -348,7 +349,7 @@ class Mailer {
 			);
 
 			/* translators: 1: Blog name, 2 Actor name */
-			$subject = \sprintf( \esc_html__( '[%1$s] Direct Message from: %2$s', 'activitypub' ), \esc_html( \get_option( 'blogname' ) ), \esc_html( $actor['name'] ) );
+			$subject = \sprintf( \__( '[%1$s] Direct Message from: %2$s', 'activitypub' ), self::get_blogname(), $actor['name'] );
 
 			\ob_start();
 			\load_template( ACTIVITYPUB_PLUGIN_DIR . 'templates/emails/new-dm.php', false, $template_args );
@@ -357,7 +358,7 @@ class Mailer {
 			$alt_function = static function ( $mailer ) use ( $actor, $activity ) {
 				$content = \html_entity_decode(
 					\wp_strip_all_tags(
-						\str_replace( '</p>', PHP_EOL . PHP_EOL, $activity['object']['content'] )
+						\str_replace( '</p>', PHP_EOL . PHP_EOL, string_or_empty( $activity['object']['content'] ?? null ) )
 					),
 					ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401
 				);
@@ -367,7 +368,7 @@ class Mailer {
 				/* translators: Actor name */
 				$message .= \sprintf( \esc_html__( 'From: %s', 'activitypub' ), \esc_html( $actor['name'] ) ) . "\r\n";
 				/* translators: Message URL */
-				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( $activity['object']['id'] ) ) . "\r\n\r\n";
+				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( (string) object_to_id( $activity['object'] ) ) ) . "\r\n\r\n";
 
 				$mailer->{'AltBody'} = $message;
 			};
@@ -441,7 +442,7 @@ class Mailer {
 			);
 
 			/* translators: 1: Blog name, 2 Actor name */
-			$subject = \sprintf( \esc_html__( '[%1$s] Mention from: %2$s', 'activitypub' ), \esc_html( \get_option( 'blogname' ) ), \esc_html( $actor['name'] ) );
+			$subject = \sprintf( \__( '[%1$s] Mention from: %2$s', 'activitypub' ), self::get_blogname(), $actor['name'] );
 
 			\ob_start();
 			\load_template( ACTIVITYPUB_PLUGIN_DIR . 'templates/emails/new-mention.php', false, $template_args );
@@ -450,7 +451,7 @@ class Mailer {
 			$alt_function = static function ( $mailer ) use ( $actor, $activity ) {
 				$content = \html_entity_decode(
 					\wp_strip_all_tags(
-						\str_replace( '</p>', PHP_EOL . PHP_EOL, $activity['object']['content'] )
+						\str_replace( '</p>', PHP_EOL . PHP_EOL, string_or_empty( $activity['object']['content'] ?? null ) )
 					),
 					ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401
 				);
@@ -460,7 +461,7 @@ class Mailer {
 				/* translators: Actor name */
 				$message .= \sprintf( \esc_html__( 'From: %s', 'activitypub' ), \esc_html( $actor['name'] ) ) . "\r\n";
 				/* translators: Message URL */
-				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( $activity['object']['id'] ) ) . "\r\n\r\n";
+				$message .= \sprintf( \esc_html__( 'URL: %s', 'activitypub' ), \esc_url( (string) object_to_id( $activity['object'] ) ) ) . "\r\n\r\n";
 
 				$mailer->{'AltBody'} = $message;
 			};
@@ -524,9 +525,22 @@ class Mailer {
 	}
 
 	/**
+	 * Get the site title for a subject.
+	 *
+	 * WordPress stores the title with HTML codes, and a subject is plain text.
+	 *
+	 * @since 9.6.0
+	 *
+	 * @return string The site title as plain text.
+	 */
+	public static function get_blogname() {
+		return \wp_specialchars_decode( \get_option( 'blogname' ), ENT_QUOTES );
+	}
+
+	/**
 	 * Get the address a recipient's mails go to.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param int $user_id The recipient (or BLOG_USER_ID for the blog actor).
 	 *
@@ -547,7 +561,7 @@ class Mailer {
 	 *
 	 * Sent once per window, for the first mail that is not sent, see maybe_throttle_mail().
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string $email The recipient's address.
 	 * @param int    $limit How many notification mails an address can get in this window.
@@ -559,7 +573,7 @@ class Mailer {
 		return \wp_mail(
 			$email,
 			/* translators: %s: Blog name */
-			\sprintf( \__( '[%s] Notification emails are paused', 'activitypub' ), \get_option( 'blogname' ) ),
+			\sprintf( \__( '[%s] Notification emails are paused', 'activitypub' ), self::get_blogname() ),
 			\sprintf(
 				/* translators: 1: Number of emails, 2: Time of day, 3: Dashboard URL */
 				\_n(
@@ -581,7 +595,7 @@ class Mailer {
 	 * New follower, direct message and mention notifications go through here and share one
 	 * allowance per address, whoever sends them.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string   $email        The recipient's address.
 	 * @param string   $subject      The subject.
@@ -611,7 +625,7 @@ class Mailer {
 	 * allowance. A mail counts even when sending it fails. The first mail that is not sent in a window sends the recipient a
 	 * notice instead, see send_limit_notice().
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string $bucket `mail` for new followers, direct messages and mentions, `comment_mail` for
 	 *                       replies and reactions.
@@ -644,8 +658,20 @@ class Mailer {
 	 * @return array The inflated actor object.
 	 */
 	private static function normalize_actor( $actor ) {
+		// Other servers decide the types in their documents, so the mails use only text as text and links as links.
+		foreach ( array( 'name', 'preferredUsername', 'summary', 'webfinger' ) as $key ) {
+			if ( isset( $actor[ $key ] ) && ! \is_string( $actor[ $key ] ) ) {
+				unset( $actor[ $key ] );
+			}
+		}
+		foreach ( array( 'icon', 'image' ) as $key ) {
+			if ( isset( $actor[ $key ] ) ) {
+				$actor[ $key ] = array( 'url' => object_to_uri( $actor[ $key ] ) );
+			}
+		}
+
 		if ( empty( $actor['name'] ) ) {
-			$actor['name'] = $actor['preferredUsername'];
+			$actor['name'] = $actor['preferredUsername'] ?? '';
 		}
 
 		if ( empty( $actor['url'] ) ) {
@@ -654,8 +680,11 @@ class Mailer {
 		$actor['url'] = object_to_uri( $actor['url'] );
 
 		if ( empty( $actor['webfinger'] ) ) {
-			$actor['webfinger'] = '@' . ( $actor['preferredUsername'] ?? $actor['name'] ) . '@' . \wp_parse_url( $actor['url'], PHP_URL_HOST );
+			$actor['webfinger'] = ( $actor['preferredUsername'] ?? $actor['name'] ) . '@' . \wp_parse_url( $actor['url'], PHP_URL_HOST );
 		}
+
+		// A server gives the address as `user@host` or `acct:user@host`, the mails show it as `@user@host`.
+		$actor['webfinger'] = '@' . Sanitize::webfinger( $actor['webfinger'] );
 
 		return $actor;
 	}
@@ -737,7 +766,7 @@ class Mailer {
 	 * mail that is switched off does not reach this filter. The current user's own address is not
 	 * counted: WordPress drops it afterwards, for example when a post author approves a reply.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string[] $emails     The addresses the mail goes to.
 	 * @param int      $comment_id The comment ID.

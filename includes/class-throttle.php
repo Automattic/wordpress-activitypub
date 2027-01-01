@@ -18,7 +18,7 @@ namespace Activitypub;
  * for an allowance; a side effect that must happen only once claims its unit of work instead,
  * see `Scheduler\Statistics::send_monthly_email()`.
  *
- * @since unreleased
+ * @since 9.5.0
  */
 class Throttle {
 	/**
@@ -36,12 +36,15 @@ class Throttle {
 		/**
 		 * Filters how many uses a caller has per window.
 		 *
+		 * For the `stream` bucket, which `Rest\Event_Stream` asks for, it is how many event streams
+		 * an account may have open at once.
+		 *
 		 * @since 9.4.0
 		 *
 		 * @param int    $limit  The allowance the caller asks for.
 		 * @param string $bucket What is being limited, for example `interactions` (requests per
 		 *                       minute), `mail` or `comment_mail` (notification mails per recipient
-		 *                       and hour).
+		 *                       and hour) or `stream` (see above).
 		 */
 		$limit = (int) \apply_filters( 'activitypub_rate_limit', $limit, $bucket );
 

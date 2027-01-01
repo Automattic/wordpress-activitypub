@@ -51,7 +51,7 @@ function is_remote_url( $url ) {
  * which may be animated, the lower `ACTIVITYPUB_MAX_GIF_PIXELS`.
  * An image whose dimensions cannot be read counts as too large.
  *
- * @since unreleased
+ * @since 9.5.0
  *
  * @param string $file_path The path to the image file.
  *

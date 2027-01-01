@@ -228,7 +228,7 @@ class Move {
 	 *
 	 * `Move::cancel( 'https://example.com/?author=123' );`
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param string $from The account URL.
 	 *
@@ -262,7 +262,7 @@ class Move {
 	 *
 	 * Our users who follow the old actor follow the new one (FEP-7628), and their blocks carry over.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param \WP_Post $origin The stored old actor.
 	 * @param array    $actor  The new actor, fetched and verified.

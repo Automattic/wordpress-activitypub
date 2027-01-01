@@ -1,6 +1,7 @@
 import { store, getContext, getConfig } from '@wordpress/interactivity';
 import { withSyncEvent } from '../with-sync-event';
 import { isSafeUrl } from '../safe-url';
+import { applyDefaultAvatar } from '../apply-default-avatar';
 
 /**
  * Creates and registers an Interactivity API store for actor lists.
@@ -140,7 +141,7 @@ export function createActorListStore( storeName ) {
 			 * @param {Object} event The error event.
 			 */
 			setDefaultAvatar( event ) {
-				event.target.src = getConfig().defaultAvatarUrl;
+				applyDefaultAvatar( event.target, getConfig().defaultAvatarUrl );
 			},
 		},
 	} );

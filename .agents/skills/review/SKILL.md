@@ -1,6 +1,6 @@
 ---
 name: review
-description: Shared base for reviewing a diff, a branch or a PR in this plugin. How to read the diff, which repo guidelines to load for the changed paths, and the shape of a finding. Used by the code-review and security-audit agents.
+description: Shared base for reviewing a diff, a branch or a PR in this plugin. How to read the diff, which repo guidelines to load for the changed paths, and the shape of a finding. Used by the code-review agent.
 ---
 
 # Reviewing changes
@@ -19,7 +19,7 @@ Do not edit files, and do not run a `git` command that writes (`checkout`, `stas
 
 ## Load the guidelines for the changed paths
 
-Repo knowledge lives in `guidelines/`, one file per area: past issues first, then the rules to check. Load each file whose paths match a changed file, and only those. The exact paths are under "Applies to" in each file. When a change touches none of them, no guideline is loaded.
+Repo knowledge lives in `guidelines/`, one file per area with the rules to check. Load each file whose paths match a changed file, and only those. The exact paths are under "Applies to" in each file. When a change touches none of them, no guideline is loaded.
 
 | File | Covers | Load when the change touches |
 |---|---|---|

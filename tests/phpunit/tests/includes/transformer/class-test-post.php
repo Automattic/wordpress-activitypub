@@ -8,6 +8,7 @@
 namespace Activitypub\Tests\Transformer;
 
 use Activitypub\Activity\Base_Object;
+use Activitypub\Collection\Actors;
 use Activitypub\Post_Types;
 use Activitypub\Tests\Equal_Html;
 use Activitypub\Transformer\Post;
@@ -662,6 +663,59 @@ class Test_Post extends \WP_UnitTestCase {
 		);
 
 		\wp_delete_attachment( $attachment_id, true );
+	}
+
+	/**
+	 * An image marked as decorative is not attached, in a block and in classic content.
+	 *
+	 * @covers ::to_object
+	 * @covers ::get_media_from_blocks
+	 * @covers \Activitypub\Transformer\Base::parse_html_images
+	 */
+	public function test_decorative_images_are_not_attached() {
+		$decorative_id = $this->create_upload_object( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		$image_id      = $this->create_upload_object( AP_TESTS_DIR . '/data/assets/test.jpg' );
+		$decorative    = \wp_get_attachment_image_src( $decorative_id )[0];
+		$image         = \wp_get_attachment_image_src( $image_id )[0];
+
+		// The alt text of the media library must not come back for a decorative image.
+		\update_post_meta( $decorative_id, '_wp_attachment_image_alt', 'Alt from the media library' );
+
+		$expected = array(
+			array(
+				'type'      => 'Image',
+				'url'       => $image,
+				'mediaType' => 'image/jpeg',
+			),
+		);
+
+		$contents = array(
+			'block'             => \sprintf(
+				'<!-- wp:image {"id":%1$d,"isDecorative":true} --><figure class="wp-block-image"><img src="%2$s" alt="" class="wp-image-%1$d" role="none"/></figure><!-- /wp:image --><!-- wp:image {"id":%3$d} --><figure class="wp-block-image"><img src="%4$s" alt="" class="wp-image-%3$d"/></figure><!-- /wp:image -->',
+				$decorative_id,
+				$decorative,
+				$image_id,
+				$image
+			),
+			'role none'         => \sprintf( '<p><img src="%s" alt="" role="none"/><img src="%s" alt=""/></p>', $decorative, $image ),
+			'role presentation' => \sprintf( '<p><img src="%s" alt="" role="Presentation"/><img src="%s" alt=""/></p>', $decorative, $image ),
+			'role list'         => \sprintf( '<p><img src="%s" alt="" role="none presentation"/><img src="%s" alt="" role="img presentation"/></p>', $decorative, $image ),
+		);
+
+		foreach ( $contents as $name => $content ) {
+			$post_id = \wp_insert_post(
+				array(
+					'post_author'  => 1,
+					'post_content' => $content,
+					'post_status'  => 'publish',
+				)
+			);
+
+			$this->assertEquals( $expected, Post::transform( \get_post( $post_id ) )->to_object()->get_attachment(), $name );
+		}
+
+		\wp_delete_attachment( $decorative_id, true );
+		\wp_delete_attachment( $image_id, true );
 	}
 
 	/**
@@ -1456,12 +1510,32 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertArrayHasKey( 'canQuote', $policy );
 		$this->assertSame(
 			array(
-				'automaticApproval' => 'https://www.w3.org/ns/activitystreams#Public',
-				'always'            => 'https://www.w3.org/ns/activitystreams#Public',
+				'automaticApproval' => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'always'            => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			),
 			$policy['canQuote'],
 			"'anyone' permission should map to public policy."
 		);
+	}
+
+	/**
+	 * Test that the federated object has a list of IDs in every sub-policy.
+	 *
+	 * @covers ::get_interaction_policy
+	 */
+	public function test_interaction_policy_uses_arrays_in_the_object() {
+		$object = ( new Post( $this->create_test_post() ) )->to_object()->to_array();
+
+		foreach ( array( 'canAnnounce', 'canLike', 'canQuote', 'canReply' ) as $interaction ) {
+			$this->assertSame(
+				array(
+					'automaticApproval' => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+					'always'            => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				),
+				$object['interactionPolicy'][ $interaction ],
+				$interaction . ' should use lists.'
+			);
+		}
 	}
 
 	/**
@@ -1479,8 +1553,8 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertArrayHasKey( 'canQuote', $policy );
 		$this->assertSame(
 			array(
-				'automaticApproval' => 'https://www.w3.org/ns/activitystreams#Public',
-				'always'            => 'https://www.w3.org/ns/activitystreams#Public',
+				'automaticApproval' => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'always'            => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			),
 			$policy['canQuote'],
 			'No meta should fall back to global default (anyone) policy.'
@@ -1504,7 +1578,9 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertIsArray( $policy, 'Should fall back to global default policy when no meta set.' );
 		$this->assertArrayHasKey( 'canQuote', $policy );
 		$this->assertArrayHasKey( 'automaticApproval', $policy['canQuote'] );
-		$this->assertStringContainsString( 'followers', $policy['canQuote']['automaticApproval'], 'Should use global default followers policy.' );
+		$this->assertIsArray( $policy['canQuote']['automaticApproval'], 'Followers policy should be a list.' );
+		$this->assertCount( 1, $policy['canQuote']['automaticApproval'] );
+		$this->assertStringContainsString( 'followers', $policy['canQuote']['automaticApproval'][0], 'Should use global default followers policy.' );
 
 		\delete_option( 'activitypub_default_quote_policy' );
 		Post_Types::register_activitypub_post_meta();
@@ -1525,7 +1601,39 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertIsArray( $policy );
 		$this->assertArrayHasKey( 'canQuote', $policy );
 		$this->assertArrayHasKey( 'automaticApproval', $policy['canQuote'] );
-		$this->assertStringContainsString( '/followers', $policy['canQuote']['automaticApproval'], 'Followers permission should point to followers collection.' );
+		$this->assertIsArray( $policy['canQuote']['automaticApproval'], 'Followers policy should be a list.' );
+		$this->assertCount( 1, $policy['canQuote']['automaticApproval'] );
+		$this->assertStringContainsString( '/followers', $policy['canQuote']['automaticApproval'][0], 'Followers permission should point to followers collection.' );
+	}
+
+	/**
+	 * The 'followers' permission points to the followers of the actor the post is attributed to.
+	 *
+	 * @covers ::get_interaction_policy
+	 */
+	public function test_get_interaction_policy_followers_actor_modes() {
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create( array( 'post_author' => $user_id ) );
+		\update_post_meta( $post_id, 'activitypub_interaction_policy_quote', ACTIVITYPUB_INTERACTION_POLICY_FOLLOWERS );
+
+		$actor_ids = array(
+			ACTIVITYPUB_ACTOR_MODE          => $user_id,
+			ACTIVITYPUB_BLOG_MODE           => Actors::BLOG_USER_ID,
+			ACTIVITYPUB_ACTOR_AND_BLOG_MODE => $user_id,
+		);
+
+		foreach ( $actor_ids as $mode => $actor_id ) {
+			\update_option( 'activitypub_actor_mode', $mode );
+			$policy = ( new Post( \get_post( $post_id ) ) )->get_interaction_policy();
+
+			$this->assertSame(
+				array( Actors::get_by_id( $actor_id )->get_followers() ),
+				$policy['canQuote']['automaticApproval'],
+				'Wrong followers collection for mode ' . $mode
+			);
+		}
+
+		\delete_option( 'activitypub_actor_mode' );
 	}
 
 	/**
@@ -1553,12 +1661,9 @@ class Test_Post extends \WP_UnitTestCase {
 			$this->assertArrayHasKey( 'automaticApproval', $policy['canQuote'] );
 
 			$auto = $policy['canQuote']['automaticApproval'];
-			if ( ACTIVITYPUB_ACTOR_AND_BLOG_MODE === $mode ) {
-				$this->assertIsArray( $auto, 'Actor+Blog mode should return an array of IDs.' );
-				$this->assertCount( 2, $auto, 'Actor+Blog mode should supply two IDs.' );
-			} else {
-				$this->assertIsString( $auto, 'Single mode should return a single ID string.' );
-			}
+			$this->assertIsArray( $auto, 'Policy should be a list of IDs for mode ' . $mode );
+			$this->assertCount( ACTIVITYPUB_ACTOR_AND_BLOG_MODE === $mode ? 2 : 1, $auto, 'Wrong number of IDs for mode ' . $mode );
+			$this->assertContainsOnly( 'string', $auto );
 		}
 
 		// Cleanup.
@@ -1581,8 +1686,8 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertArrayHasKey( 'canQuote', $policy );
 		$this->assertSame(
 			array(
-				'automaticApproval' => 'https://www.w3.org/ns/activitystreams#Public',
-				'always'            => 'https://www.w3.org/ns/activitystreams#Public',
+				'automaticApproval' => array( 'https://www.w3.org/ns/activitystreams#Public' ),
+				'always'            => array( 'https://www.w3.org/ns/activitystreams#Public' ),
 			),
 			$policy['canQuote'],
 			'Invalid permission should fall back to anyone (public) policy.'
@@ -2910,5 +3015,108 @@ class Test_Post extends \WP_UnitTestCase {
 		$this->assertSame( array( $src ), \wp_list_pluck( $attachment, 'url' ) );
 		$this->assertNotEmpty( $names );
 		$this->assertNotContains( null, $names );
+	}
+
+	/**
+	 * Test that post tags and categories are included in the ActivityStreams object.
+	 *
+	 * @covers ::to_object
+	 * @covers ::get_tag
+	 */
+	public function test_post_tags_and_categories_are_included() {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_title'   => 'Test Post',
+				'post_content' => 'Test content',
+				'post_status'  => 'publish',
+			)
+		);
+
+		$tag = self::factory()->term->create_and_get(
+			array(
+				'taxonomy' => 'post_tag',
+				'name'     => 'Test Tag',
+				'slug'     => 'test-tag',
+			)
+		);
+
+		$category = self::factory()->term->create_and_get(
+			array(
+				'taxonomy'    => 'category',
+				'name'        => 'Test Category',
+				'slug'        => 'test-category',
+				'description' => 'Test category description',
+			)
+		);
+
+		\wp_set_post_terms( $post_id, array( $tag->term_id ), 'post_tag' );
+		\wp_set_post_terms( $post_id, array( $category->term_id ), 'category' );
+
+		$object = Post::transform( \get_post( $post_id ) )->to_object();
+		$tags   = $object->get_tag();
+
+		$this->assertNotEmpty( $tags );
+
+		$hashtag = current(
+			array_filter(
+				$tags,
+				static function ( $tag ) {
+					return 'Hashtag' === $tag['type'];
+				}
+			)
+		);
+
+		$category = current(
+			array_filter(
+				$tags,
+				static function ( $tag ) {
+					return 'Category' === $tag['type'];
+				}
+			)
+		);
+
+		$this->assertNotFalse( $hashtag );
+		$this->assertSame( '#TestTag', $hashtag['name'] );
+		$this->assertSame( \get_term_link( $tag ), $hashtag['href'] );
+
+		$this->assertNotFalse( $category );
+		$this->assertSame( 'Test Category', $category['name'] );
+		$this->assertSame( 'Test category description', $category['summary'] );
+	}
+
+	/**
+	 * The default category federates only once it is renamed: "Uncategorized" says nothing.
+	 *
+	 * @covers ::get_tag
+	 */
+	public function test_default_category_only_when_renamed() {
+		$default = (int) \get_option( 'default_category' );
+		$post_id = self::factory()->post->create(
+			array(
+				'post_content'  => 'Test content',
+				'post_status'   => 'publish',
+				'post_category' => array( $default ),
+			)
+		);
+
+		$categories = static function () use ( $post_id ) {
+			$tags = Post::transform( \get_post( $post_id ) )->to_object()->get_tag();
+
+			return \array_column(
+				\array_filter(
+					(array) $tags,
+					static function ( $tag ) {
+						return 'Category' === $tag['type'];
+					}
+				),
+				'name'
+			);
+		};
+
+		\wp_update_term( $default, 'category', array( 'name' => 'Uncategorized' ) );
+		$this->assertSame( array(), $categories(), 'The untouched default category is skipped.' );
+
+		\wp_update_term( $default, 'category', array( 'name' => 'Notes' ) );
+		$this->assertSame( array( 'Notes' ), $categories(), 'A renamed default category federates.' );
 	}
 }

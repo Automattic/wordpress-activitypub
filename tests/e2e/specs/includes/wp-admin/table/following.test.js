@@ -8,8 +8,13 @@ test.describe( 'ActivityPub Following Table Admin UI', () => {
 		// Navigate to the Following page.
 		await admin.visitAdminPage( 'users.php', 'page=activitypub-following-list' );
 
-		// Check if we got a permission error - if so, skip the test.
-		const permissionError = page.locator( 'text=Sorry, you are not allowed to access this page' );
+		/*
+		 * Skip the test when the Following page is not there. WordPress 7.2 and later answer
+		 * that the page does not exist, earlier versions answer with a permission error.
+		 */
+		const permissionError = page.getByText(
+			/Sorry, you are not allowed to access this page|The requested page does not exist/
+		);
 		const hasPermissionError = ( await permissionError.count() ) > 0;
 
 		test.skip( hasPermissionError, 'User does not have permission to access Following page' );

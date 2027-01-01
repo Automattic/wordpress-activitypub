@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+The plain text version of the monthly and yearly stats emails now includes the same numbers as the HTML version.

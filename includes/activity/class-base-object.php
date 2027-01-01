@@ -125,12 +125,20 @@ class Base_Object extends Generic_Object {
 	const JSON_LD_CONTEXT = array(
 		'https://www.w3.org/ns/activitystreams',
 		'https://purl.archive.org/miscellany',
+		'https://w3id.org/fep/2fa1',
 		array(
 			'dcterms'            => 'http://purl.org/dc/terms/',
 			'gts'                => 'https://gotosocial.org/ns#',
 			'schema'             => 'http://schema.org/',
+			'skos'               => 'http://www.w3.org/2004/02/skos/core#',
 			'exifData'           => 'schema:exifData',
 			'PropertyValue'      => 'schema:PropertyValue',
+			// FEP-2fa1 defines categories as SKOS concepts. Inline as well, because its context URL serves no JSON-LD yet.
+			'Category'           => 'skos:Concept',
+			'broader'            => array(
+				'@id'   => 'skos:broader',
+				'@type' => '@id',
+			),
 			'interactionPolicy'  => array(
 				'@id'   => 'gts:interactionPolicy',
 				'@type' => '@id',
@@ -595,7 +603,7 @@ class Base_Object extends Generic_Object {
 	 *
 	 * It is also used by Mastodon to limit the ability to quote posts.
 	 *
-	 * @see https://docs.gotosocial.org/en/latest/federation/interaction_policy/
+	 * @see https://docs.gotosocial.org/en/latest/federation/interaction_controls/
 	 * @see https://blog.joinmastodon.org/2025/09/introducing-quote-posts/
 	 *
 	 * @var array|null

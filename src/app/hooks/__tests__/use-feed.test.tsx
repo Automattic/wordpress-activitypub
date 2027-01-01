@@ -13,6 +13,7 @@ import { useFeed } from '../use-feed';
 import type { FeedQuery } from '../use-feed';
 
 const QUERY: FeedQuery = {
+	context: 'view',
 	per_page: 20,
 	page: 1,
 	orderby: 'date',

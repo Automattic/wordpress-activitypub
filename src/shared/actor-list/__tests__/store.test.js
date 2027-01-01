@@ -10,7 +10,7 @@ jest.mock( '@wordpress/interactivity', () => ( {
 		return definition;
 	},
 	getContext: () => global.__context,
-	getConfig: () => ( { namespace: 'activitypub/v1' } ),
+	getConfig: () => ( { namespace: 'activitypub/v1', defaultAvatarUrl: 'https://site.example/mp.jpg' } ),
 } ) );
 
 jest.mock( '../../with-sync-event', () => ( {
@@ -73,5 +73,19 @@ describe( 'actor list store', () => {
 
 		expect( items[ 0 ].url ).toBe( 'https://remote.example/users/bob' );
 		expect( items[ 1 ].url ).toBe( '' );
+	} );
+
+	test( 'sets the default avatar once when an avatar fails to load', () => {
+		createActorListStore( 'activitypub/followers' );
+
+		const img = document.createElement( 'img' );
+		img.src = 'https://remote.example/avatar.png';
+		const setSrc = jest.spyOn( img, 'src', 'set' );
+
+		registered.callbacks.setDefaultAvatar( { target: img } );
+		registered.callbacks.setDefaultAvatar( { target: img } );
+
+		expect( img.getAttribute( 'src' ) ).toBe( 'https://site.example/mp.jpg' );
+		expect( setSrc ).toHaveBeenCalledTimes( 1 );
 	} );
 } );

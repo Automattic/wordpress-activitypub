@@ -108,6 +108,30 @@ class Test_Blog extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Test the profile URL of a site on the root of a domain ends with a slash, the form a browser resolves a link to.
+	 *
+	 * @covers ::get_url
+	 */
+	public function test_get_url() {
+		$home = static function () {
+			return 'https://example.com';
+		};
+		\add_filter( 'pre_option_home', $home );
+		$url = ( new Blog() )->get_url();
+		\remove_filter( 'pre_option_home', $home );
+		$this->assertSame( 'https://example.com/', $url );
+
+		// A path stays as it is, a browser does not add a slash to it.
+		$home = static function () {
+			return 'https://example.com/blog';
+		};
+		\add_filter( 'pre_option_home', $home );
+		$url = ( new Blog() )->get_url();
+		\remove_filter( 'pre_option_home', $home );
+		$this->assertSame( 'https://example.com/blog', $url );
+	}
+
+	/**
 	 * Test the custom blog name and its fallback to the site title.
 	 *
 	 * @covers ::get_name

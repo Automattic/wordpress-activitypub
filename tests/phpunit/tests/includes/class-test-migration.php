@@ -19,12 +19,14 @@ use Activitypub\Collection\Following;
 use Activitypub\Collection\Outbox;
 use Activitypub\Collection\Remote_Actors;
 use Activitypub\Comment;
+use Activitypub\Handler\Feature_Request;
 use Activitypub\Migration;
 use Activitypub\OAuth\Client;
 use Activitypub\OAuth\Scope;
 use Activitypub\OAuth\Token;
 use Activitypub\Post_Types;
 use Activitypub\Scheduler;
+use Activitypub\Statistics;
 use Activitypub\Tombstone;
 
 /**
@@ -496,7 +498,7 @@ class Test_Migration extends \WP_UnitTestCase {
 	public function test_async_upgrade_multiple_args() {
 		// Test that multiple arguments are passed correctly.
 		Scheduler::async_batch( array( Migration::class, 'update_comment_counts' ), 50, 100 );
-		$scheduled = \wp_next_scheduled( 'activitypub_async_batch', array( array( Migration::class, 'update_comment_counts' ), 50, 150 ) );
+		$scheduled = \wp_next_scheduled( 'activitypub_update_comment_counts', array( 50, 150 ) );
 		$this->assertFalse( $scheduled, 'Should not schedule next batch when no comments found' );
 	}
 
@@ -985,6 +987,61 @@ class Test_Migration extends \WP_UnitTestCase {
 		$this->assertFileDoesNotExist( "{$dir}/{$hash}-2.webp" );
 
 		Avatar::delete_directory( $dir );
+	}
+
+	/**
+	 * The statistics of years before the plugin existed and of months without activity are deleted
+	 * in batches, everything else stays.
+	 *
+	 * @covers ::delete_unused_statistics
+	 */
+	public function test_delete_unused_statistics() {
+		$empty   = array(
+			'posts_count'     => 0,
+			'followers_count' => 0,
+			'followers_total' => 5,
+			'like_count'      => 0,
+		);
+		$active  = \array_merge( $empty, array( 'like_count' => 3 ) );
+		$deleted = array(
+			Statistics::get_monthly_option_name( 0, 1941, 5 ) => $active,
+			Statistics::get_monthly_option_name( 3, 2017, 12 ) => $empty,
+			Statistics::get_annual_option_name( 0, 1941 ) => $active,
+			Statistics::get_monthly_option_name( 0, 2024, 3 ) => $empty,
+		);
+		$kept    = array(
+			Statistics::get_monthly_option_name( 0, Statistics::FIRST_YEAR, 1 ) => $active,
+			// An annual summary stays, whatever it holds.
+			Statistics::get_annual_option_name( 0, Statistics::FIRST_YEAR ) => $empty,
+			// Another option with the same prefix.
+			'activitypub_stats_emailed_0_1941_5' => \time(),
+		);
+
+		foreach ( \array_merge( $deleted, $kept ) as $option_name => $value ) {
+			\update_option( $option_name, $value, false );
+		}
+
+		$next = Migration::delete_unused_statistics( 2 );
+		$runs = 1;
+
+		$this->assertSame( 2, $next[0], 'More than one batch is left.' );
+		$this->assertNotFalse( \get_option( Statistics::get_monthly_option_name( 0, 2024, 3 ) ), 'A run only checks one batch.' );
+
+		while ( $next ) {
+			$next = Migration::delete_unused_statistics( ...$next );
+			++$runs;
+		}
+
+		$this->assertSame( 4, $runs, 'Seven options in batches of two.' );
+
+		foreach ( \array_keys( $deleted ) as $option_name ) {
+			$this->assertFalse( \get_option( $option_name ), $option_name );
+		}
+
+		foreach ( \array_keys( $kept ) as $option_name ) {
+			$this->assertNotFalse( \get_option( $option_name ), $option_name );
+			\delete_option( $option_name );
+		}
 	}
 
 	/**
@@ -1839,5 +1896,58 @@ class Test_Migration extends \WP_UnitTestCase {
 		$token['user_id']   = $user_id;
 
 		return $token;
+	}
+
+	/**
+	 * Tests that the migration moves feature stamps to the site's key on a single site.
+	 *
+	 * @covers ::migrate_feature_stamp_keys
+	 */
+	public function test_migrate_feature_stamp_keys() {
+		if ( \is_multisite() ) {
+			$this->markTestSkipped( 'Single site only.' );
+		}
+
+		$user_id    = self::factory()->user->create( array( 'role' => 'author' ) );
+		$instrument = 'https://remote.example/collections/1';
+		$stamp_id   = \add_user_meta( $user_id, Feature_Request::STAMP_META_KEY, $instrument );
+
+		$this->assertNull( Feature_Request::get_stamp( $user_id, $stamp_id ), 'A stamp without the site prefix is not valid.' );
+
+		Migration::migrate_feature_stamp_keys();
+		$this->assertSame( $instrument, Feature_Request::get_stamp( $user_id, $stamp_id ), 'The stamp keeps its ID.' );
+
+		// A second run leaves the moved stamp alone.
+		Migration::migrate_feature_stamp_keys();
+		$this->assertSame( $instrument, Feature_Request::get_stamp( $user_id, $stamp_id ) );
+	}
+
+	/**
+	 * Tests that the migration deletes feature stamps without a site on a multisite network.
+	 *
+	 * @covers ::migrate_feature_stamp_keys
+	 */
+	public function test_migrate_feature_stamp_keys_multisite() {
+		if ( ! \is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+
+		$other_site = self::factory()->blog->create();
+
+		// Creating a site sets up the rewrite rules for it; go back to those of this site.
+		$GLOBALS['wp_rewrite']->init();
+
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$legacy  = \add_user_meta( $user_id, Feature_Request::STAMP_META_KEY, 'https://remote.example/collections/1' );
+		$current = Feature_Request::add_stamp( $user_id, 'https://remote.example/collections/2' );
+
+		Migration::migrate_feature_stamp_keys();
+
+		$this->assertFalse( \get_metadata_by_mid( 'user', $legacy ), 'A stamp without the site prefix is deleted.' );
+		$this->assertSame( 'https://remote.example/collections/2', Feature_Request::get_stamp( $user_id, $current ), 'A stamp with the site prefix is kept.' );
+
+		\switch_to_blog( $other_site );
+		$this->assertNull( Feature_Request::get_stamp( $user_id, $current ), 'Another site of the network does not have the stamp.' );
+		\restore_current_blog();
 	}
 }

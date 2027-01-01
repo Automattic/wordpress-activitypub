@@ -1,0 +1,42 @@
+name: Deploy readme and assets to WordPress.org
+on:
+  push:
+    branches:
+      - trunk
+    paths:
+      - 'readme.txt'
+      - '.wordpress-org/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy_readme_assets:
+    name: Deploy readme and assets to WP.org
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # A merged release PR sets the new Stable tag before the release creates that tag. Skip until it exists.
+      - name: Check that the Stable tag is released
+        id: stable
+        run: |
+          STABLE_TAG=$(grep -m 1 '^Stable tag:' readme.txt | awk '{print $3}')
+          if git rev-parse -q --verify "refs/tags/${STABLE_TAG}" > /dev/null; then
+            echo "released=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Stable tag ${STABLE_TAG} is not released yet, skipping."
+          fi
+      - name: Install SVN
+        if: steps.stable.outputs.released == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install subversion
+      - name: WordPress.org plugin readme and assets update
+        if: steps.stable.outputs.released == 'true'
+        uses: 10up/action-wordpress-plugin-asset-update@2480306f6f693672726d08b5917ea114cb2825f7 # 2.2.0
+        env:
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+          SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+          SLUG: activitypub
+          IGNORE_OTHER_FILES: true

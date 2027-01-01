@@ -441,6 +441,31 @@ class Test_Search extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * While replies from the Fediverse are off, the comments screen says so and offers no import.
+	 *
+	 * The setting is turned off the way `ACTIVITYPUB_DISABLE_INCOMING_INTERACTIONS` turns it off.
+	 *
+	 * @covers \Activitypub\Search::enhance_admin_comment_search
+	 * @covers \Activitypub\Search::is_importable_reply
+	 */
+	public function test_admin_search_offers_no_import_while_replies_are_off() {
+		$url     = 'https://1.1.1.1/notes/12';
+		$filters = $this->serve_reply( $url );
+		$off     = static function () {
+			return '0';
+		};
+		\add_filter( 'pre_option_activitypub_allow_replies', $off );
+
+		$notice = $this->admin_search_notice( $url );
+
+		\remove_filter( 'pre_option_activitypub_allow_replies', $off );
+		$this->stop_serving( $filters );
+
+		$this->assertStringContainsString( 'This site does not accept replies from the Fediverse.', $notice );
+		$this->assertStringNotContainsString( 'action=activitypub_import_reply', $notice );
+	}
+
+	/**
 	 * A reply to a reaction is not offered for import, the comment list would not show it.
 	 *
 	 * @covers \Activitypub\Search::enhance_admin_comment_search
@@ -740,6 +765,24 @@ class Test_Search extends \WP_UnitTestCase {
 
 		$this->assertFalse( $result );
 		$this->assertEmpty( Comment::url_to_commentid( $url ), 'A refused reply must not be stored.' );
+	}
+
+	/**
+	 * A reply pasted by its web URL leads to the stored reply, which is stored under its ID.
+	 *
+	 * @covers \Activitypub\Search::try_import_activitypub_object
+	 */
+	public function test_import_finds_a_stored_reply_by_its_id() {
+		$url     = 'https://1.1.1.1/@test/8';
+		$filters = $this->serve_reply( $url, array( 'id' => 'https://1.1.1.1/users/test/statuses/8' ) );
+
+		$first  = $this->try_import_activitypub_object_accessible( $url );
+		$second = $this->try_import_activitypub_object_accessible( $url );
+
+		$this->stop_serving( $filters );
+
+		$this->assertIsInt( $first );
+		$this->assertSame( $first, $second, 'The stored reply has to be found, not stored again.' );
 	}
 
 	/**

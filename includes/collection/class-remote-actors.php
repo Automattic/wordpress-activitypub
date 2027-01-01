@@ -21,6 +21,7 @@ use function Activitypub\is_same_host;
 use function Activitypub\is_valid_preferred_username;
 use function Activitypub\object_to_id;
 use function Activitypub\object_to_uri;
+use function Activitypub\string_or_empty;
 use function Activitypub\unescape_guid;
 
 /**
@@ -221,7 +222,7 @@ class Remote_Actors {
 	 * The followers, comments and Reader posts of the old actor go to the new one, and the old post
 	 * is deleted. The follows and blocks of our users do not carry over; use `Move::remote()` for that.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param int $from The post ID of the old actor.
 	 * @param int $to   The post ID of the new actor.
@@ -311,7 +312,7 @@ class Remote_Actors {
 	 *
 	 * The guid of a remote actor post is its actor URI, see get_by_uri().
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param int          $post_id The ID of the remote actor post.
 	 * @param array|string $actor   The actor.
@@ -332,15 +333,16 @@ class Remote_Actors {
 	public static function get_by_uri( $actor_uri ) {
 		global $wpdb;
 
-		list( $inserted, $updated, $raw ) = get_stored_id_forms( $actor_uri );
+		list( $inserted, $updated, $raw, $updated_in_admin ) = get_stored_id_forms( $actor_uri );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$post_id = $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT ID FROM $wpdb->posts WHERE CAST(guid AS BINARY) IN (%s, %s, %s) AND post_type=%s ORDER BY ID ASC",
+				"SELECT ID FROM $wpdb->posts WHERE CAST(guid AS BINARY) IN (%s, %s, %s, %s) AND post_type=%s ORDER BY ID ASC",
 				$inserted,
 				$updated,
 				$raw,
+				$updated_in_admin,
 				self::POST_TYPE
 			)
 		);
@@ -770,8 +772,9 @@ class Remote_Actors {
 		 * Reject non-actor objects here, the single chokepoint every
 		 * create/update/upsert funnels through, so callers do not each have to
 		 * guard against accidentally caching a Note or other non-actor object.
+		 * An actor is stored under its id, and other servers decide the types in their documents.
 		 */
-		if ( ! $actor instanceof Actor || ! is_actor( $actor ) ) {
+		if ( ! $actor instanceof Actor || ! is_actor( $actor ) || ! \is_string( $actor->get_id() ) ) {
 			return new \WP_Error(
 				'activitypub_invalid_actor_data',
 				\__( 'Invalid actor data', 'activitypub' ),
@@ -812,14 +815,17 @@ class Remote_Actors {
 		$emoji_meta = Emoji::prepare_actor_meta( $actor_array );
 		$meta_input = \array_merge( $meta_input, $emoji_meta );
 
+		// Other servers decide the types in their documents, so only strings are stored as text.
+		$name = string_or_empty( $actor->get_name() );
+
 		return array(
 			'guid'         => \esc_url_raw( $actor->get_id() ),
 			'post_name'    => get_id_hash( $actor->get_id() ),
-			'post_title'   => \wp_slash( \wp_strip_all_tags( $actor->get_name() ?: $actor->get_preferred_username() ) ),
+			'post_title'   => \wp_slash( \wp_strip_all_tags( '' !== $name ? $name : $actor->get_preferred_username() ) ),
 			'post_author'  => 0,
 			'post_type'    => self::POST_TYPE,
 			'post_content' => \wp_slash( $actor_json ),
-			'post_excerpt' => \wp_slash( \wp_kses( (string) $actor->get_summary(), 'user_description' ) ),
+			'post_excerpt' => \wp_slash( \wp_kses( string_or_empty( $actor->get_summary() ), 'user_description' ) ),
 			'post_status'  => 'publish',
 			'meta_input'   => $meta_input,
 		);
@@ -1028,7 +1034,7 @@ class Remote_Actors {
 	private static function extract_public_key_pem( $data ) {
 		// Standard actor with nested publicKey.
 		if ( isset( $data['publicKey']['publicKeyPem'] ) ) {
-			return $data['publicKey']['publicKeyPem'];
+			return string_or_empty( $data['publicKey']['publicKeyPem'] );
 		}
 
 		// Actor with publicKey as a URL reference (e.g. tags.pub).
@@ -1057,7 +1063,7 @@ class Remote_Actors {
 			return false;
 		}
 
-		return $key_data['publicKeyPem'];
+		return string_or_empty( $key_data['publicKeyPem'] );
 	}
 
 	/**

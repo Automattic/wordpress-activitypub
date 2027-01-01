@@ -12,6 +12,7 @@ use Activitypub\Emoji;
 use Activitypub\Sanitize;
 use Activitypub\Webfinger;
 
+use function Activitypub\date_to_timestamp;
 use function Activitypub\get_id_hash;
 use function Activitypub\get_quote_url;
 use function Activitypub\get_remote_metadata_by_actor;
@@ -52,6 +53,11 @@ class Interactions {
 		 * genuine author). Local outbox replies ($user_id set) are trusted.
 		 */
 		if ( null === $user_id && ! is_same_host( $activity['actor'] ?? '', object_to_id( $activity['object'] ?? '' ) ) ) {
+			return false;
+		}
+
+		// Remote replies and quotes are only stored while they are allowed, see Options::maybe_disable_interactions().
+		if ( null === $user_id && '1' !== \get_option( 'activitypub_allow_replies', '1' ) ) {
 			return false;
 		}
 
@@ -159,6 +165,18 @@ class Interactions {
 		}
 
 		/*
+		 * A comment that was not received over ActivityPub, such as an imported one, belongs to
+		 * this site and is never updated. Returns a WP_Error, not false, so the Update handler
+		 * does not fall back to Create.
+		 */
+		if ( ! Comment::was_received( $comment ) ) {
+			return new \WP_Error(
+				'activitypub_update_forbidden',
+				\__( 'The target comment was not received over ActivityPub.', 'activitypub' )
+			);
+		}
+
+		/*
 		 * Only the comment's author may update it. The comment maps to the remote actor that
 		 * created it via _activitypub_remote_actor_id; that actor post's guid is the
 		 * (signature-bound) actor URI. The Update's actor must match it, otherwise a remote
@@ -245,6 +263,11 @@ class Interactions {
 			return false;
 		}
 
+		// Each reaction type is only stored while it is allowed, see Options::maybe_disable_interactions().
+		if ( ! Comment::is_comment_type_enabled( $comment_type['type'] ) ) {
+			return false;
+		}
+
 		$comment_data = self::activity_to_comment( $activity );
 		if ( ! $comment_data ) {
 			return false;
@@ -267,7 +290,7 @@ class Interactions {
 	 * @return array The interactions as WP_Comment objects.
 	 */
 	public static function get_by_id( $url ) {
-		// An empty ID would match every interaction stored with an empty source_id or source_url.
+		// An empty ID would match every interaction stored with an empty source_id.
 		if ( ! $url ) {
 			return array();
 		}
@@ -281,18 +304,11 @@ class Interactions {
 					'key'   => 'protocol',
 					'value' => 'activitypub',
 				),
+				// Only the ID identifies a comment; the link (`source_url`) is whatever the remote server sent along.
 				array(
-					'relation' => 'OR',
-					array(
-						'key'   => 'source_url',
-						'value' => $url,
-						'type'  => 'BINARY',
-					),
-					array(
-						'key'   => 'source_id',
-						'value' => $url,
-						'type'  => 'BINARY',
-					),
+					'key'   => 'source_id',
+					'value' => $url,
+					'type'  => 'BINARY',
 				),
 			),
 		);
@@ -443,8 +459,9 @@ class Interactions {
 			return false;
 		}
 
-		$published = $activity['object']['published'] ?? $activity['published'] ?? 'now';
-		$gm_date   = \gmdate( 'Y-m-d H:i:s', \strtotime( $published ) );
+		$published = date_to_timestamp( $activity['object']['published'] ?? null ) ?: date_to_timestamp( $activity['published'] ?? null );
+		// A reply is never dated in the future.
+		$gm_date = \gmdate( 'Y-m-d H:i:s', $published ? \min( $published, \time() ) : \time() );
 
 		return \array_merge(
 			$comment,
@@ -735,6 +752,31 @@ class Interactions {
 		$type   = \sanitize_key( $type );
 
 		return $counts[ $type ] ?? 0;
+	}
+
+	/**
+	 * Query the newest approved reactions of a type on a post, without the ones on its comments.
+	 *
+	 * Loads at most 100. The `found_comments` property of the query has the full number.
+	 *
+	 * @since unreleased
+	 *
+	 * @param int    $post_id The post ID.
+	 * @param string $type    The comment type of the reactions.
+	 *
+	 * @return \WP_Comment_Query The comment query.
+	 */
+	public static function query_reactions( $post_id, $type ) {
+		return new \WP_Comment_Query(
+			array(
+				'post_id'       => $post_id,
+				'type'          => $type,
+				'status'        => 'approve',
+				'parent'        => 0,
+				'number'        => 100,
+				'no_found_rows' => false,
+			)
+		);
 	}
 
 	/**

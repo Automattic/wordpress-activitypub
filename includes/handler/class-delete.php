@@ -265,6 +265,8 @@ class Delete {
 	/**
 	 * Delete a Follower if Actor-URL is a Tombstone.
 	 *
+	 * @since 9.6.0 Requires a stored or a cached copy of the actor.
+	 *
 	 * @param array $activity The delete activity.
 	 *
 	 * @return bool True on success, false otherwise.
@@ -272,15 +274,24 @@ class Delete {
 	public static function maybe_delete_follower( $activity ) {
 		$actor = object_to_id( $activity['actor'] ?? '' );
 
+		if ( ! \is_string( $actor ) || ! $actor ) {
+			return false;
+		}
+
+		$follower = Remote_Actors::get_by_uri( $actor );
+
+		// Without a stored or a cached copy there is nothing to delete, so the actor's host is not asked.
+		if ( \is_wp_error( $follower ) && ! Proxy::has( $actor ) ) {
+			return false;
+		}
+
 		// Confirm at the actor's URI; an inline Tombstone is only an untrusted claim.
-		if ( ! \is_string( $actor ) || ! $actor || ! Tombstone::exists( $actor ) ) {
+		if ( ! Tombstone::exists( $actor ) ) {
 			return false;
 		}
 
 		// The actor is gone from its own host, so the cached copy goes with it.
 		Proxy::purge( $actor );
-
-		$follower = Remote_Actors::get_by_uri( $actor );
 
 		// Only the actor stored under exactly the URL that is gone, not one the lookup also matches.
 		if ( ! \is_wp_error( $follower ) && unescape_guid( $follower->guid ) === $actor ) {
@@ -407,7 +418,8 @@ class Delete {
 	/**
 	 * Delete a post from the Posts collection.
 	 *
-	 * @since unreleased Added the `$post` parameter.
+	 * @since 9.5.0 Added the `$post` parameter.
+	 * @since 9.6.0 Requires a stored or a cached copy of the object.
 	 *
 	 * @param array                   $activity The delete activity.
 	 * @param \WP_Post|\WP_Error|null $post     Optional. The reader post of the object, if already looked up. Default null.
@@ -417,6 +429,11 @@ class Delete {
 	public static function maybe_delete_post( $activity, $post = null ) {
 		$id   = object_to_id( $activity['object'] );
 		$post = $post ?? Remote_Posts::get_by_guid( $id );
+
+		// Without a stored or a cached copy there is nothing to delete, so the object's host is not asked.
+		if ( \is_wp_error( $post ) && ! Proxy::has( $id ) ) {
+			return false;
+		}
 
 		$owner_id = \is_wp_error( $post ) ? 0 : (int) \get_post_meta( $post->ID, '_activitypub_remote_actor_id', true );
 		$signed   = self::is_signed_by_owner( $activity, array( $owner_id ) );
@@ -465,7 +482,7 @@ class Delete {
 	 *
 	 * @since 8.2.0 The `$force_signature` parameter is now respected.
 	 * @since 9.4.0 Limited to POST deliveries to an inbox route.
-	 * @since unreleased Keeps the request of a Delete of an object.
+	 * @since 9.5.0 Keeps the request of a Delete of an object.
 	 *
 	 * @param bool             $defer           Whether to defer signature verification.
 	 * @param \WP_REST_Request $request         The request object.
@@ -511,7 +528,7 @@ class Delete {
 	/**
 	 * Check whether the actor that signed the Delete owns all the objects.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param array $activity  The Delete activity.
 	 * @param int[] $owner_ids The IDs of the remote actors that own the objects.
@@ -537,7 +554,7 @@ class Delete {
 	 *
 	 * The signature is verified on the first call only, and only for the Delete of an object.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param array|string $actor The actor.
 	 *
@@ -559,7 +576,7 @@ class Delete {
 	/**
 	 * Set the request of the current Delete and forget the signer of the previous one.
 	 *
-	 * @since unreleased
+	 * @since 9.5.0
 	 *
 	 * @param \WP_REST_Request|null $request Optional. The request of a Delete of an object. Default null.
 	 *

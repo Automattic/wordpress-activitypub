@@ -3,7 +3,8 @@
  * Fediverse Stats Post starter pattern.
  *
  * This pattern is only registered in December and January, giving users
- * a seasonal nudge to share their annual Fediverse stats.
+ * a seasonal nudge to share their annual Fediverse stats. The editor only
+ * offers it for the first new post on the site, see below.
  *
  * @package Activitypub
  */
@@ -50,6 +51,36 @@ if ( false === $cached ) {
 	\set_transient( $transient, 'show', DAY_IN_SECONDS );
 }
 
+/*
+ * The editor offers a starter pattern for every new post, so this is one for the first new
+ * post on the site only. After that it stays in the inserter.
+ *
+ * The editor loads the patterns in a request of its own, after the new-post screen. So the
+ * first screen only notes that the pattern is on offer, and the second one ends the offer.
+ */
+$seen        = \get_option( 'activitypub_stats_pattern_seen', '' );
+$first       = $stats_year . '-first';
+$done        = $stats_year . '-done';
+$block_types = array();
+
+if ( $done !== $seen ) {
+	$block_types = array( 'core/post-content' );
+	$next        = $first;
+
+	if ( $first === $seen ) {
+		$next = $done;
+	}
+
+	\add_action(
+		'load-post-new.php',
+		static function () use ( $next ) {
+			if ( 'post' === \get_current_screen()->post_type ) {
+				\update_option( 'activitypub_stats_pattern_seen', $next );
+			}
+		}
+	);
+}
+
 \register_block_pattern(
 	'activitypub/stats-post',
 	array(
@@ -63,7 +94,7 @@ if ( false === $cached ) {
 		'description'   => _x( 'Share your annual Fediverse stats as a post.', 'Block pattern description', 'activitypub' ),
 		'viewportWidth' => 1200,
 		'postTypes'     => array( 'post' ),
-		'blockTypes'    => array( 'core/post-content' ),
+		'blockTypes'    => $block_types,
 		'content'       => '<!-- wp:activitypub/stats {"selectedUser":"' . $selected_user . '","year":' . $stats_year . '} /-->',
 	)
 );

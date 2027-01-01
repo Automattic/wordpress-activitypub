@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+The Mastodon import no longer stops at the first post that has a picture but no text.

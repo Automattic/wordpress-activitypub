@@ -342,6 +342,99 @@ class Test_Mailer extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A subject is plain text, so the site title, a post title and a name show without HTML codes.
+	 *
+	 * @covers ::comment_notification_subject
+	 * @covers ::new_follower
+	 * @covers ::get_blogname
+	 */
+	public function test_subjects_have_no_html_codes() {
+		\update_option( 'blogname', "Rob's Club & Friends" );
+		$this->assertStringContainsString( '&#039;', \get_option( 'blogname' ), 'WordPress stores the title with HTML codes.' );
+
+		$post_id    = self::factory()->post->create(
+			array(
+				'post_author' => self::$user_id,
+				'post_title'  => "It's here",
+			)
+		);
+		$comment_id = self::factory()->comment->create(
+			array(
+				'comment_post_ID' => $post_id,
+				'comment_type'    => 'like',
+			)
+		);
+		\update_comment_meta( $comment_id, 'protocol', 'activitypub' );
+
+		$this->assertSame( "[Rob's Club & Friends] Like: It's here", Mailer::comment_notification_subject( 'Default Subject', $comment_id ) );
+
+		$mail = $this->send_new_follower_mail(
+			array(
+				'name'              => "Kim O'Brien",
+				'url'               => 'https://example.com/kim',
+				'preferredUsername' => 'kim',
+			)
+		);
+
+		$this->assertSame( "[Rob's Club & Friends] New Follower: Kim O'Brien", $mail['subject'] );
+	}
+
+	/**
+	 * The new follower email has its styles in the head, the handle with its "@" and the bio
+	 * without extra line breaks.
+	 *
+	 * @covers ::new_follower
+	 */
+	public function test_new_follower_email_markup() {
+		$mail = $this->send_new_follower_mail(
+			array(
+				'name'              => 'Test Follower',
+				'url'               => 'https://example.com/author',
+				'preferredUsername' => 'follower',
+				'webfinger'         => 'follower@example.com',
+				'summary'           => "<p>First paragraph.</p>\n<p>Second paragraph.</p>",
+			)
+		);
+
+		list( $head, $body ) = \explode( '<body>', $mail['message'] );
+
+		$this->assertStringContainsString( '<style>', $head );
+		$this->assertStringNotContainsString( '<style', $body, 'Some mail clients ignore styles in the body.' );
+		$this->assertStringNotContainsString( ' gap:', $mail['message'], 'Some mail clients only know column-gap.' );
+		$this->assertStringContainsString( '>@follower@example.com<', $body );
+		$this->assertStringContainsString( "<p>First paragraph.</p>\n<p>Second paragraph.</p>", $body );
+	}
+
+	/**
+	 * Send the new follower email for a remote actor and return what was handed to wp_mail().
+	 *
+	 * @param array $actor The actor document of the follower.
+	 *
+	 * @return array The wp_mail() arguments.
+	 */
+	private function send_new_follower_mail( $actor ) {
+		$remote_metadata_callback = function () use ( $actor ) {
+			return $actor;
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+
+		$mail             = array();
+		$wp_mail_callback = function ( $args ) use ( &$mail ) {
+			$mail = $args;
+
+			return $args;
+		};
+		\add_filter( 'wp_mail', $wp_mail_callback );
+
+		Mailer::new_follower( array( 'actor' => $actor['url'] ), self::$user_id, true );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		\remove_filter( 'wp_mail', $wp_mail_callback );
+
+		return $mail;
+	}
+
+	/**
 	 * Test that new follower notification is rate-limited within the cooldown period.
 	 *
 	 * Prevents notification spam when a remote actor cycles follow and unfollow (Undo).
@@ -1173,6 +1266,88 @@ class Test_Mailer extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The direct message and mention emails show the post in a card that the email itself styles,
+	 * with no styles in the body.
+	 *
+	 * @covers ::direct_message
+	 * @covers ::mention
+	 */
+	public function test_post_card_is_styled_by_the_email() {
+		$user_id  = self::$user_id;
+		$actor_id = Actors::get_by_id( $user_id )->get_id();
+		\update_user_option( $user_id, 'activitypub_mailer_new_dm', '1' );
+		\update_user_option( $user_id, 'activitypub_mailer_new_mention', '1' );
+
+		$activity = array(
+			'type'   => 'Create',
+			'actor'  => 'https://example.com/author',
+			'to'     => array( $actor_id ),
+			'object' => array(
+				'id'           => 'https://example.com/post/1',
+				'type'         => 'Note',
+				'attributedTo' => 'https://example.com/author',
+				'name'         => 'Test title',
+				'content'      => 'Test content',
+				'attachment'   => array(
+					array(
+						'type'      => 'Image',
+						'mediaType' => 'image/png',
+						'url'       => 'https://example.com/image.png',
+					),
+				),
+				'tag'          => array(
+					array(
+						'type' => 'Mention',
+						'href' => $actor_id,
+						'name' => '@test',
+					),
+				),
+			),
+		);
+
+		$remote_metadata_callback = function () {
+			return array(
+				'type'              => 'Person',
+				'name'              => 'Test Sender',
+				'preferredUsername' => 'sender',
+				'url'               => 'https://example.com/author',
+				'icon'              => array( 'url' => 'https://example.com/avatar.png' ),
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		\add_filter( 'activitypub_pre_http_get_remote_object', $remote_metadata_callback );
+
+		$messages         = array();
+		$wp_mail_callback = function ( $args ) use ( &$messages ) {
+			$messages[] = $args['message'];
+
+			return $args;
+		};
+		\add_filter( 'wp_mail', $wp_mail_callback );
+
+		Mailer::direct_message( $activity, array( $user_id ) );
+		Mailer::mention( $activity, array( $user_id ) );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		\remove_filter( 'activitypub_pre_http_get_remote_object', $remote_metadata_callback );
+		\remove_filter( 'wp_mail', $wp_mail_callback );
+
+		$this->assertCount( 2, $messages );
+
+		foreach ( $messages as $message ) {
+			list( $head, $body ) = \explode( '<body>', $message );
+
+			$this->assertStringNotContainsString( '<style', $body, 'Some mail clients ignore styles in the body.' );
+			$this->assertStringContainsString( '>@sender@example.com<', $body );
+
+			$this->assertStringContainsString( '.activitypub-embed-header {', $head, 'The head has the styles of the post.' );
+			$this->assertStringContainsString( 'class="activitypub-embed-header ', $body );
+			$this->assertLessThan( 8192, \strlen( $head ), 'Gmail ignores a style element that is longer.' );
+			$this->assertDoesNotMatchRegularExpression( '/(?<!-)gap:/', $message, 'Some mail clients only know column-gap.' );
+		}
+	}
+
+	/**
 	 * A recipient gets a limited number of notification mails per hour, whatever causes them, and is told once when more will not be sent.
 	 *
 	 * @covers ::maybe_send_mail
@@ -1799,5 +1974,183 @@ class Test_Mailer extends WP_UnitTestCase {
 		\remove_filter( 'pre_get_remote_metadata_by_actor', $metadata_filter );
 
 		return $count;
+	}
+
+	/**
+	 * Values of the wrong type in the follower's profile are left out of the mail.
+	 *
+	 * @covers ::new_follower
+	 */
+	public function test_new_follower_ignores_values_of_wrong_type() {
+		$activity = array(
+			'type'   => 'Follow',
+			'actor'  => 'https://example.com/author',
+			'object' => 'https://example.com/follow/1',
+		);
+
+		$remote_metadata_callback = static function () {
+			return array(
+				'id'                => 'https://example.com/author',
+				'name'              => array( 'x' ),
+				'preferredUsername' => 'follower',
+				'summary'           => array( 'x' ),
+				'webfinger'         => array( 'x' ),
+				'icon'              => array(
+					'type' => 'Image',
+					'url'  => array( 'https://example.com/icon.png' ),
+				),
+				'image'             => array(
+					'type' => 'Image',
+					'url'  => array( 'https://example.com/header.png' ),
+				),
+				'outbox'            => array( 'https://example.com/outbox' ),
+				'followers'         => 'https://example.com/followers',
+			);
+		};
+		add_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+
+		$outbox_callback = static function ( $pre, $args, $url ) {
+			$bodies = array(
+				'https://example.com/outbox'    => '{"totalItems":7}',
+				'https://example.com/followers' => '{"totalItems":"many"}',
+			);
+			if ( ! isset( $bodies[ $url ] ) ) {
+				return $pre;
+			}
+
+			return array(
+				'headers'  => array(),
+				'body'     => $bodies[ $url ],
+				'response' => array( 'code' => 200 ),
+			);
+		};
+		add_filter( 'pre_http_request', $outbox_callback, 10, 3 );
+
+		$sent             = array();
+		$wp_mail_callback = static function ( $args ) use ( &$sent ) {
+			$sent = $args;
+
+			return $args;
+		};
+		add_filter( 'wp_mail', $wp_mail_callback );
+
+		Mailer::new_follower( $activity, self::$user_id, true );
+
+		remove_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		remove_filter( 'pre_http_request', $outbox_callback, 10 );
+		remove_filter( 'wp_mail', $wp_mail_callback );
+
+		$this->assertStringContainsString( 'follower', $sent['subject'] );
+		$this->assertStringContainsString( '<strong>7</strong>', $sent['message'] );
+		$this->assertStringNotContainsString( 'many', $sent['message'] );
+		$this->assertStringContainsString( 'https://example.com/icon.png', $sent['message'] );
+		$this->assertStringContainsString( 'https://example.com/header.png', $sent['message'] );
+		$this->assertStringContainsString( '@follower@example.com', $sent['message'] );
+	}
+
+	/**
+	 * A direct message or mention whose object id or content is not a string is still mailed.
+	 *
+	 * @covers ::direct_message
+	 * @covers ::mention
+	 */
+	public function test_direct_message_and_mention_ignore_object_id_of_wrong_type() {
+		$local    = Actors::get_by_id( self::$user_id )->get_id();
+		$activity = array(
+			'type'   => 'Create',
+			'actor'  => 'https://example.com/author',
+			'object' => array(
+				'id'      => array( 'https://example.com/post/list' ),
+				'content' => array( 'Test message' ),
+				'tag'     => array(
+					array(
+						'type' => 'Mention',
+						'href' => $local,
+					),
+				),
+			),
+			'to'     => array( $local ),
+		);
+
+		$remote_metadata_callback = static function () {
+			return array(
+				'type' => 'Person',
+				'name' => 'Test Sender',
+				'url'  => 'https://example.com/author',
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+
+		$mock = new \MockAction();
+		\add_filter( 'wp_mail', array( $mock, 'filter' ), 1 );
+
+		Mailer::direct_message( $activity, self::$user_id );
+		Mailer::mention( $activity, self::$user_id );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		\remove_filter( 'wp_mail', array( $mock, 'filter' ), 1 );
+
+		$this->assertSame( 2, $mock->get_call_count() );
+	}
+
+	/**
+	 * Test that the plain text of direct message and mention mails links the post, not its media file.
+	 *
+	 * @covers ::direct_message
+	 * @covers ::mention
+	 */
+	public function test_direct_message_and_mention_link_the_post_in_plain_text() {
+		$local    = Actors::get_by_id( self::$user_id )->get_id();
+		$activity = array(
+			'type'   => 'Create',
+			'actor'  => 'https://example.com/author',
+			'object' => array(
+				'type'    => 'Video',
+				'id'      => 'https://example.com/videos/watch/1',
+				'url'     => 'https://example.com/videos/1.mp4',
+				'content' => 'Test message',
+				'tag'     => array(
+					array(
+						'type' => 'Mention',
+						'href' => $local,
+					),
+				),
+			),
+			'to'     => array( $local ),
+		);
+
+		$remote_metadata_callback = static function () {
+			return array(
+				'type' => 'Person',
+				'name' => 'Test Sender',
+				'url'  => 'https://example.com/author',
+			);
+		};
+		\add_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+
+		// The default From address has no TLD, which PHPMailer rejects before the plain text is set.
+		$from = static function () {
+			return 'wordpress@example.com';
+		};
+		\add_filter( 'wp_mail_from', $from );
+
+		$alt_bodies = array();
+		$capture    = static function ( $mailer ) use ( &$alt_bodies ) {
+			$alt_bodies[] = $mailer->{'AltBody'};
+		};
+		\add_action( 'phpmailer_init', $capture, 11 );
+
+		Mailer::direct_message( $activity, self::$user_id );
+		Mailer::mention( $activity, self::$user_id );
+
+		\remove_filter( 'pre_get_remote_metadata_by_actor', $remote_metadata_callback );
+		\remove_filter( 'wp_mail_from', $from );
+		\remove_action( 'phpmailer_init', $capture, 11 );
+
+		$this->assertCount( 2, $alt_bodies );
+		foreach ( $alt_bodies as $alt_body ) {
+			$this->assertStringContainsString( 'https://example.com/videos/watch/1', $alt_body );
+			$this->assertStringNotContainsString( '1.mp4', $alt_body );
+		}
 	}
 }

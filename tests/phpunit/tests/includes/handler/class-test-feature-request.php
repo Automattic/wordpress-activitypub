@@ -16,6 +16,8 @@ use Activitypub\Handler\Feature_Request;
 use Activitypub\Tests\ActivityPub_Outbox_TestCase;
 use Activitypub\Tests\Uri_Test_Cases;
 
+use function Activitypub\is_activity_public;
+
 /**
  * Test class for Feature Request Handler.
  *
@@ -385,7 +387,7 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 		$this->assertCount( 1, $outbox );
 		$this->assertSame( 'Reject', \json_decode( $outbox[0]->post_content, true )['type'] );
 		$this->assertSame( $recipient, (int) $outbox[0]->post_author );
-		$this->assertEmpty( \get_user_meta( self::$user_id, '_activitypub_featured_by', false ), 'No stamp is stored for the featured actor.' );
+		$this->assertEmpty( \get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false ), 'No stamp is stored for the featured actor.' );
 
 		\delete_option( 'activitypub_default_feature_policy' );
 	}
@@ -521,7 +523,7 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 		$this->assertCount( 1, $outbox );
 		$this->assertSame( $expected, \json_decode( $outbox[0]->post_content, true )['type'] );
 
-		$featured_by = \get_user_meta( self::$user_id, '_activitypub_featured_by', false );
+		$featured_by = \get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false );
 		if ( 'Accept' === $expected ) {
 			$this->assertSame( array( $instrument ), $featured_by );
 		} else {
@@ -573,7 +575,7 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 		Feature_Request::queue_accept( $activity, self::$user_id );
 
 		// Verify usermeta row was created.
-		$stored = get_user_meta( self::$user_id, '_activitypub_featured_by', false );
+		$stored = get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false );
 		$this->assertContains( $activity['instrument'], $stored, 'Instrument URL should be recorded in user meta.' );
 
 		// Verify Accept activity in outbox carries a `result` URL containing actor and stamp params.
@@ -611,7 +613,7 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 		Feature_Request::queue_accept( $activity, self::$user_id );
 		Feature_Request::queue_accept( $activity, self::$user_id );
 
-		$stored = get_user_meta( self::$user_id, '_activitypub_featured_by', false );
+		$stored = get_user_meta( self::$user_id, Feature_Request::get_stamp_key(), false );
 		$this->assertCount( 1, $stored, 'Duplicate FeatureRequests for the same instrument must not produce multiple stamps.' );
 	}
 
@@ -797,12 +799,100 @@ class Test_Feature_Request extends ActivityPub_Outbox_TestCase {
 	 * @param string $requested The instrument of this stamp.
 	 */
 	public function test_add_stamp_reuses_exact_instrument( $stored, $requested ) {
-		$other_id = \add_user_meta( self::$user_id, '_activitypub_featured_by', $stored );
-		$stamp_id = \add_user_meta( self::$user_id, '_activitypub_featured_by', $requested );
+		$other_id = \add_user_meta( self::$user_id, Feature_Request::get_stamp_key(), $stored );
+		$stamp_id = \add_user_meta( self::$user_id, Feature_Request::get_stamp_key(), $requested );
 
 		$this->assertSame( $stamp_id, Feature_Request::add_stamp( self::$user_id, $requested ) );
 		$this->assertSame( $other_id, Feature_Request::add_stamp( self::$user_id, $stored ) );
 
-		\delete_user_meta( self::$user_id, '_activitypub_featured_by' );
+		\delete_user_meta( self::$user_id, Feature_Request::get_stamp_key() );
+	}
+
+	/**
+	 * Test that a stamp only exists on the site that issued it.
+	 *
+	 * @covers ::get_stamp
+	 * @covers ::get_stamp_key
+	 */
+	public function test_get_stamp_is_bound_to_the_site() {
+		$instrument = 'https://remote.example/collections/1';
+		$stamp_id   = Feature_Request::add_stamp( self::$user_id, $instrument );
+
+		$this->assertSame( $instrument, Feature_Request::get_stamp( self::$user_id, $stamp_id ) );
+
+		// The same user's stamps under the key of another site, and without a site.
+		$other_site = \add_user_meta( self::$user_id, 'other_' . Feature_Request::STAMP_META_KEY, $instrument );
+		$no_site    = \add_user_meta( self::$user_id, Feature_Request::STAMP_META_KEY, $instrument );
+
+		$this->assertNull( Feature_Request::get_stamp( self::$user_id, $other_site ) );
+		$this->assertNull( Feature_Request::get_stamp( self::$user_id, $no_site ) );
+		$this->assertSame( $stamp_id, Feature_Request::add_stamp( self::$user_id, $instrument ), 'Only the stamp of this site is reused.' );
+	}
+
+	/**
+	 * Test that every response to a FeatureRequest is addressed only to the requester.
+	 *
+	 * @dataProvider response_methods
+	 * @covers ::queue_accept
+	 * @covers ::queue_reject
+	 *
+	 * @param string $method The responder.
+	 * @param string $type   The response type.
+	 */
+	public function test_response_addresses_only_the_requester( $method, $type ) {
+		$activity           = $this->create_feature_request_activity();
+		$activity['object'] = array(
+			'id'        => Actors::get_by_id( self::$user_id )->get_id(),
+			'type'      => 'Person',
+			'to'        => array( 'https://one.example/users/a' ),
+			'cc'        => array( 'https://www.w3.org/ns/activitystreams#Public', 'https://two.example/users/b' ),
+			'bto'       => array( 'https://four.example/users/d' ),
+			'bcc'       => array( 'https://five.example/users/e' ),
+			'audience'  => array( 'https://six.example/groups/f' ),
+			'inReplyTo' => 'https://seven.example/notes/g',
+		);
+
+		if ( 'queue_accept' === $method ) {
+			Feature_Request::queue_accept( $activity, self::$user_id );
+		} else {
+			Feature_Request::queue_reject( $activity, self::$user_id );
+		}
+
+		$outbox = get_posts(
+			array(
+				'post_type'   => Outbox::POST_TYPE,
+				'post_status' => 'pending',
+				'author'      => self::$user_id,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'meta_query'  => array(
+					array(
+						'key'   => '_activitypub_activity_type',
+						'value' => $type,
+					),
+				),
+			)
+		);
+		$this->assertCount( 1, $outbox );
+
+		$response = json_decode( $outbox[0]->post_content, true );
+		$this->assertSame( array( $activity['actor'] ), $response['to'] );
+		foreach ( array( 'cc', 'bto', 'bcc', 'audience', 'inReplyTo' ) as $property ) {
+			$this->assertArrayNotHasKey( $property, $response, \sprintf( 'The %s must not carry a %s.', $type, $property ) );
+			$this->assertArrayNotHasKey( $property, $response['object'], \sprintf( 'The answered activity must not carry a %s.', $property ) );
+		}
+		$this->assertFalse( is_activity_public( $response ), 'A response is never public.' );
+		$this->assertSame( $activity['id'], $response['object']['id'] );
+	}
+
+	/**
+	 * Every responder of the handler.
+	 *
+	 * @return array[]
+	 */
+	public function response_methods() {
+		return array(
+			'accept' => array( 'queue_accept', 'Accept' ),
+			'reject' => array( 'queue_reject', 'Reject' ),
+		);
 	}
 }

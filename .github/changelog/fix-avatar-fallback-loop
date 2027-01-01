@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+When the default profile picture cannot be loaded either, it is no longer requested again and again.
