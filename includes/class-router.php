@@ -24,6 +24,7 @@ class Router {
 
 		\add_action( 'send_headers', array( self::class, 'add_headers' ) );
 		\add_filter( 'template_include', array( self::class, 'render_activitypub_template' ), 99 );
+		\add_action( 'template_redirect', array( self::class, 'serve_post_before_redirects' ), 0 );
 		\add_action( 'template_redirect', array( self::class, 'template_redirect' ) );
 		\add_filter( 'redirect_canonical', array( self::class, 'redirect_canonical' ), 10, 2 );
 		\add_filter( 'redirect_canonical', array( self::class, 'no_trailing_redirect' ), 10, 2 );
@@ -294,6 +295,41 @@ class Router {
 		}
 
 		return $template;
+	}
+
+	/**
+	 * Serve the ActivityPub version of a post before other code can redirect the request.
+	 *
+	 * A post can be redirected to another site by a theme or plugin on `template_redirect`, which
+	 * runs before the template is chosen. Remote servers then follow the redirect to an HTML page
+	 * instead of getting the post or its quote approval.
+	 *
+	 * @since unreleased
+	 *
+	 * @return void
+	 */
+	public static function serve_post_before_redirects() {
+		$template = self::get_post_template_before_redirects();
+
+		if ( $template ) {
+			require $template;
+			exit;
+		}
+	}
+
+	/**
+	 * Get the ActivityPub template for the requested post, if there is one.
+	 *
+	 * @since unreleased
+	 *
+	 * @return string The template path, or an empty string when the request is not an ActivityPub request for a post.
+	 */
+	public static function get_post_template_before_redirects() {
+		if ( ! is_activitypub_request() || ! Query::get_instance()->get_queried_object() instanceof \WP_Post ) {
+			return '';
+		}
+
+		return (string) self::render_activitypub_template( '' );
 	}
 
 	/**

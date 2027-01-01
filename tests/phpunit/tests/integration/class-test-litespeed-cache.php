@@ -263,6 +263,39 @@ class Test_Litespeed_Cache extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * A post served before `template_redirect` still gets the cache check, when its JSON is built.
+	 *
+	 * @covers ::init
+	 * @covers ::maybe_disable_cache
+	 */
+	public function test_cache_check_runs_when_the_json_is_built() {
+		$plugin_active_filter = function ( $plugins ) {
+			$plugins[] = Litespeed_Cache::$plugin_slug;
+
+			return $plugins;
+		};
+		\add_filter( 'option_active_plugins', $plugin_active_filter );
+
+		Litespeed_Cache::init();
+
+		$this->assertNotFalse( \has_action( 'activitypub_json_pre', array( Litespeed_Cache::class, 'maybe_disable_cache' ) ) );
+
+		Query::get_instance()->__destruct();
+		$_SERVER['HTTP_ACCEPT'] = 'text/html;q=0.5, application/activity+json';
+		$before                 = \did_action( 'litespeed_control_set_nocache' );
+
+		\do_action( 'activitypub_json_pre', new \stdClass() );
+
+		unset( $_SERVER['HTTP_ACCEPT'] );
+		Query::get_instance()->__destruct();
+		\remove_filter( 'option_active_plugins', $plugin_active_filter );
+		\remove_action( 'template_redirect', array( Litespeed_Cache::class, 'maybe_disable_cache' ) );
+		\remove_action( 'activitypub_json_pre', array( Litespeed_Cache::class, 'maybe_disable_cache' ) );
+
+		$this->assertGreaterThan( $before, \did_action( 'litespeed_control_set_nocache' ) );
+	}
+
+	/**
 	 * Test that the option is deleted when rules are removed.
 	 *
 	 * @covers ::remove_htaccess_rules
