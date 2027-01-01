@@ -118,6 +118,9 @@ ENDPRE;
 			'with a katakana middle dot'         => array( 'https://example.com/ジョン・レノン', 'https://example.com/ジョン・レノン', 'example.com/ジョン・レノン', '' ),
 			'ends in parentheses'                => array( 'https://en.wikipedia.org/wiki/Mercury_(planet), text', 'https://en.wikipedia.org/wiki/Mercury_(planet)', 'en.wikipedia.org/wiki/Mercury_', ', text' ),
 			'ends in parentheses in parentheses' => array( '(https://en.wikipedia.org/wiki/Mercury_(planet))', 'https://en.wikipedia.org/wiki/Mercury_(planet)', 'en.wikipedia.org/wiki/Mercury_', ')' ),
+			'ends in nested parentheses'         => array( 'https://example.com/Foo_(bar_(baz)), text', 'https://example.com/Foo_(bar_(baz))', 'example.com/Foo_(bar_(baz))', ', text' ),
+			'nested parentheses in parentheses'  => array( '(https://example.com/Foo_(bar_(baz)))', 'https://example.com/Foo_(bar_(baz))', 'example.com/Foo_(bar_(baz))', ')' ),
+			'full-width text in parentheses'     => array( 'https://example.com/x(注。次)', 'https://example.com/x(注', 'example.com/x(注', '。次)' ),
 			'in parentheses'                     => array( '(https://example.com/page)', 'https://example.com/page', 'example.com/page', ')' ),
 		);
 	}
