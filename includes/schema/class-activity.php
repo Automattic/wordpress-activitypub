@@ -42,6 +42,11 @@ class Activity extends Base_Object {
 	 * @return array|\WP_Error
 	 */
 	public function validate_and_sanitize( $document ) {
+		// Everything after this, from the signature check to the handlers, reads the same single type.
+		if ( \is_array( $document['type'] ?? null ) ) {
+			$document['type'] = Factory::get_type( $document );
+		}
+
 		// The legacy inbox validators considered the literal string '0' an empty activity type.
 		if ( '0' === ( $document['type'] ?? null ) ) {
 			return new \WP_Error( 'rest_invalid_param', \__( 'The activity needs a valid type.', 'activitypub' ), array( 'status' => 400 ) );

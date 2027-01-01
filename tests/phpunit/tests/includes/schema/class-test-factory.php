@@ -142,6 +142,53 @@ class Test_Schema_Factory extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * An activity with several types is handled as the one that says what happened.
+	 *
+	 * @dataProvider type_lists
+	 *
+	 * @covers ::get_type
+	 *
+	 * @param array  $types    The types of the activity.
+	 * @param string $expected The type it is handled as.
+	 */
+	public function test_type_lists( $types, $expected ) {
+		$document = array(
+			'id'     => 'https://remote.example/activity',
+			'type'   => $types,
+			'actor'  => 'https://remote.example/actor',
+			'object' => array(
+				'id'      => 'https://remote.example/note',
+				'type'    => 'Note',
+				'content' => 'Hello',
+			),
+		);
+
+		$schema = Factory::get_schema( $document );
+		$this->assertInstanceOf( Activity::class, $schema );
+		$this->assertSame( 'Create' === $expected, $schema instanceof Create );
+
+		$result = $schema->validate_and_sanitize( $document );
+		$this->assertNotWPError( $result );
+		$this->assertSame( $expected, $result['type'] );
+	}
+
+	/**
+	 * Activities with several types.
+	 *
+	 * @return array[]
+	 */
+	public function type_lists() {
+		return array(
+			'generic type last'   => array( array( 'Create', 'Activity' ), 'Create' ),
+			'generic type first'  => array( array( 'Activity', 'Create' ), 'Create' ),
+			'extension type last' => array( array( 'Like', 'LikeAction' ), 'Like' ),
+			'extension first'     => array( array( 'LikeAction', 'Like' ), 'Like' ),
+			'unregistered type'   => array( array( 'ReadingOffer', 'Activity' ), 'ReadingOffer' ),
+			'one type'            => array( array( 'Create' ), 'Create' ),
+		);
+	}
+
+	/**
 	 * Apply the matching activity type’s requirements.
 	 *
 	 * @dataProvider activity_documents
@@ -176,6 +223,27 @@ class Test_Schema_Factory extends \WP_UnitTestCase {
 			'zero activity type'           => array(
 				array(
 					'type'   => '0',
+					'object' => $id,
+				),
+				false,
+			),
+			'empty type list'              => array(
+				array(
+					'type'   => array(),
+					'object' => $id,
+				),
+				false,
+			),
+			'type list without text'       => array(
+				array(
+					'type'   => array( array( 'Like' ) ),
+					'object' => $id,
+				),
+				false,
+			),
+			'Create in a type list'        => array(
+				array(
+					'type'   => array( 'Activity', 'Create' ),
 					'object' => $id,
 				),
 				false,

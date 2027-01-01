@@ -32,7 +32,7 @@ final class Factory {
 		if ( ! \is_array( $document ) ) {
 			return new \WP_Error( 'rest_invalid_param', \__( 'Expected an ActivityStreams object.', 'activitypub' ), array( 'status' => 400 ) );
 		}
-		$type = \is_string( $document['type'] ?? null ) ? \sanitize_html_class( $document['type'] ) : '';
+		$type = \sanitize_html_class( self::get_type( $document ) );
 
 		/**
 		 * Filters the schema for an ActivityStreams document before the built-in lookup.
@@ -71,5 +71,27 @@ final class Factory {
 
 		// Unregistered activities can still be received by third-party inbox hooks.
 		return isset( $document['actor'], $document['object'] ) ? new Activity() : new Base_Object();
+	}
+
+	/**
+	 * Get the one type that decides how a document is handled.
+	 *
+	 * A document can have several types, for example `[ "Create", "Activity" ]`. The first activity type
+	 * that says what happened wins over the generic ones and over types of extensions.
+	 *
+	 * @param array $document Decoded document.
+	 * @return string The type, or an empty string if there is none.
+	 */
+	public static function get_type( $document ) {
+		$types = $document['type'] ?? '';
+		if ( ! \is_array( $types ) || ! \array_is_list( $types ) ) {
+			return \is_string( $types ) ? $types : '';
+		}
+
+		$types = \array_filter( $types, 'is_string' );
+		$types = \array_diff( $types, array( 'Activity', 'IntransitiveActivity' ) ) ?: $types;
+		$known = \array_filter( $types, 'Activitypub\is_activity' );
+
+		return (string) \current( $known ?: $types );
 	}
 }
