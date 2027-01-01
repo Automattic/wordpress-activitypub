@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+The Fediverse stats no longer repeat some months, skip others and compare the current month with itself on the last days of a month.

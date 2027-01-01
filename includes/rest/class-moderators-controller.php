@@ -57,6 +57,7 @@ class Moderators_Controller extends \WP_REST_Controller {
 							'type'        => 'integer',
 							'default'     => 100,
 							'minimum'     => 1,
+							'maximum'     => 100,
 						),
 						'order'    => array(
 							'description' => 'Order sort attribute ascending or descending.',
@@ -80,7 +81,7 @@ class Moderators_Controller extends \WP_REST_Controller {
 	public function get_items( $request ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable
 		$actors = array();
 
-		foreach ( Actors::get_collection() as $user ) {
+		foreach ( Actors::get_collection( 100 ) as $user ) {
 			$actors[] = $user->get_id();
 		}
 

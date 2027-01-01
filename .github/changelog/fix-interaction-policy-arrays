@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Improve compatibility with GoToSocial by sending the rules for who can quote, reply to, like or boost a post in the format it expects.

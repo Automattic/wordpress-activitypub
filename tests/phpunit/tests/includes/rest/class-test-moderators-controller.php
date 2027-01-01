@@ -119,4 +119,25 @@ class Test_Moderators_Controller extends \Activitypub\Tests\Test_REST_Controller
 	public function test_get_item() {
 		// Controller does not implement get_item().
 	}
+
+	/**
+	 * Test that the number of loaded users is limited.
+	 *
+	 * @covers ::get_items
+	 */
+	public function test_get_items_limits_the_users() {
+		$numbers = array();
+		$capture = static function ( $query ) use ( &$numbers ) {
+			if ( array( 'activitypub' ) === $query->get( 'capability__in' ) ) {
+				$numbers[] = $query->get( 'number' );
+			}
+		};
+		\add_action( 'pre_get_users', $capture );
+
+		\rest_get_server()->dispatch( new \WP_REST_Request( 'GET', '/' . ACTIVITYPUB_REST_NAMESPACE . '/collections/moderators' ) );
+
+		\remove_action( 'pre_get_users', $capture );
+
+		$this->assertSame( array( 100 ), $numbers );
+	}
 }
