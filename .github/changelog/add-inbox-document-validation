@@ -1,0 +1,4 @@
+Significance: patch
+Type: changed
+
+Both inboxes now check that incoming activities include the information needed to process likes, replies, follows, and other interactions. Activities that name more than one type are processed too.
