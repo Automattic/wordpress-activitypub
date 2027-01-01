@@ -1,0 +1,4 @@
+Significance: patch
+Type: fixed
+
+Collections can be requested with at most 100 items per page.

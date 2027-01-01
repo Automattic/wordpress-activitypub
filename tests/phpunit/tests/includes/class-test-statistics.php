@@ -236,4 +236,43 @@ class Test_Statistics extends \WP_UnitTestCase {
 		$this->assertSame( 1, $summary['followers_end'] );
 		$this->assertSame( 0, $summary['followers_net_change'] );
 	}
+
+	/**
+	 * On the last days of a month, the month before is still the calendar month before, and the
+	 * last twelve months have each month once.
+	 *
+	 * @covers ::get_rolling_monthly_breakdown
+	 * @covers ::get_period_comparison
+	 */
+	public function test_months_on_the_last_day_of_a_month() {
+		$user_id = self::factory()->user->create( array( 'role' => 'author' ) );
+
+		foreach ( array( '2026-02-10 12:00:00', '2026-02-20 12:00:00', '2026-03-10 12:00:00' ) as $date ) {
+			self::factory()->post->create(
+				array(
+					'post_author' => $user_id,
+					'post_date'   => $date,
+				)
+			);
+		}
+
+		// Move the current time of the site to March 31, 2026. Queries read the time zone from its name.
+		\update_option( 'timezone_string', 'UTC' );
+		$offset = ( \gmmktime( 12, 0, 0, 3, 31, 2026 ) - \time() ) / HOUR_IN_SECONDS;
+		$filter = static function () use ( $offset ) {
+			return $offset;
+		};
+		\add_filter( 'pre_option_gmt_offset', $filter, 11 );
+
+		$months     = Statistics::get_rolling_monthly_breakdown( $user_id );
+		$comparison = Statistics::get_period_comparison( $user_id );
+
+		\remove_filter( 'pre_option_gmt_offset', $filter, 11 );
+
+		$this->assertSame( array( 4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3 ), \wp_list_pluck( $months, 'month' ) );
+		$this->assertSame( 2025, $months[0]['year'] );
+		$this->assertSame( 2, $months[10]['posts_count'] );
+		$this->assertSame( 1, $comparison['posts']['current'] );
+		$this->assertSame( -1, $comparison['posts']['change'] );
+	}
 }
