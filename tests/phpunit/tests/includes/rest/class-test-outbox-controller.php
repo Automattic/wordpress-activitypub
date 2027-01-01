@@ -224,12 +224,12 @@ class Test_Outbox_Controller extends Test_REST_Controller_Testcase {
 		};
 		\add_filter( 'activitypub_rest_outbox_array', $outbox_array_filter );
 
-		$outbox_pre_action = function () use ( &$pre_called ) {
+		$outbox_pre_action = function () use ( &$pre_called ): void {
 			$pre_called = true;
 		};
 		\add_action( 'activitypub_rest_outbox_pre', $outbox_pre_action );
 
-		$outbox_post_action = function () use ( &$post_called ) {
+		$outbox_post_action = function () use ( &$post_called ): void {
 			$post_called = true;
 		};
 		\add_action( 'activitypub_rest_outbox_post', $outbox_post_action );

@@ -416,7 +416,7 @@ class Proxy {
 		 * on the requested host without mistaking a different host's outage for its own.
 		 */
 		$failure_url    = $url;
-		$track_redirect = static function ( $location, $headers, $data, $options, $redirect_response ) use ( &$failure_url ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- The redirect response is the fifth Requests argument.
+		$track_redirect = static function ( $location, $headers, $data, $options, $redirect_response ) use ( &$failure_url ): void { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- The redirect response is the fifth Requests argument.
 			if ( $failure_url === $redirect_response->url ) {
 				$failure_url = $location;
 			}

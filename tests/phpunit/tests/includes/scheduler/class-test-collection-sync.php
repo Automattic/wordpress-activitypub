@@ -406,7 +406,7 @@ class Test_Collection_Sync extends \WP_UnitTestCase {
 		$hook_user_id = null;
 		$hook_actor   = null;
 
-		$verify_action_fired = function ( $user_id, $actor_url ) use ( &$action_fired, &$hook_user_id, &$hook_actor ) {
+		$verify_action_fired = function ( $user_id, $actor_url ) use ( &$action_fired, &$hook_user_id, &$hook_actor ): void {
 			$action_fired = true;
 			$hook_user_id = $user_id;
 			$hook_actor   = $actor_url;

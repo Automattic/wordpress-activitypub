@@ -110,7 +110,7 @@ class Posts {
 			),
 		);
 
-		$set_status_format = static function ( $post_id ) {
+		$set_status_format = static function ( $post_id ): void {
 			\set_post_format( $post_id, 'status' );
 		};
 

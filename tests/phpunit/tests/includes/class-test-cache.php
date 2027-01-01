@@ -84,7 +84,7 @@ class Test_Cache extends WP_UnitTestCase {
 
 		add_action(
 			'activitypub_register_caches',
-			function () use ( &$action_fired ) {
+			function () use ( &$action_fired ): void {
 				$action_fired = true;
 			}
 		);

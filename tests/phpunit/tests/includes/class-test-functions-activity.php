@@ -1425,7 +1425,7 @@ class Test_Functions_Activity extends \WP_UnitTestCase {
 			$post_id = self::factory()->post->create( array( 'guid' => \esc_url_raw( $id ) ) );
 
 			$this->with_admin_guid_filters(
-				static function () use ( $post_id ) {
+				static function () use ( $post_id ): void {
 					\wp_update_post(
 						array(
 							'ID'         => $post_id,

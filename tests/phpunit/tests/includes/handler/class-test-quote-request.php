@@ -414,7 +414,7 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 	 */
 	public function test_handle_quote_request_owner_reject_fires_action() {
 		$states = array();
-		$record = static function ( $activity, $user_ids, $state ) use ( &$states ) {
+		$record = static function ( $activity, $user_ids, $state ) use ( &$states ): void {
 			$states[] = $state;
 		};
 		\add_action( 'activitypub_handled_quote_request', $record, 10, 3 );
@@ -1006,7 +1006,7 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 
 		// Track outbox activities.
 		$outbox_activities     = array();
-		$track_outbox_callback = function ( $outbox_id, $activity, $user_id, $visibility ) use ( &$outbox_activities ) {
+		$track_outbox_callback = function ( $outbox_id, $activity, $user_id, $visibility ) use ( &$outbox_activities ): void {
 			$outbox_activities[] = array(
 				'outbox_id'  => $outbox_id,
 				'activity'   => $activity,
@@ -1070,7 +1070,7 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 
 		// Track outbox activities.
 		$reject_sent           = false;
-		$track_reject_callback = function ( $outbox_id, $activity ) use ( &$reject_sent ) {
+		$track_reject_callback = function ( $outbox_id, $activity ) use ( &$reject_sent ): void {
 			if ( $activity instanceof Activity ) {
 				$activity_array = $activity->to_array();
 				if ( 'Reject' === $activity_array['type'] ) {
@@ -1171,7 +1171,7 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 
 		// Track outbox activities.
 		$outbox_activities               = array();
-		$track_outbox_for_inbox_callback = function ( $outbox_id, $activity, $user_id, $visibility ) use ( &$outbox_activities ) {
+		$track_outbox_for_inbox_callback = function ( $outbox_id, $activity, $user_id, $visibility ) use ( &$outbox_activities ): void {
 			$outbox_activities[] = array(
 				'outbox_id'  => $outbox_id,
 				'activity'   => $activity,
@@ -1279,7 +1279,7 @@ class Test_Quote_Request extends ActivityPub_Outbox_TestCase {
 		\add_comment_meta( $comment_id, 'source_url', $other_id );
 
 		$instruments = array();
-		$callback    = function ( $deleted_id, $post_id, $instrument ) use ( &$instruments ) {
+		$callback    = function ( $deleted_id, $post_id, $instrument ) use ( &$instruments ): void {
 			$instruments[] = $instrument;
 		};
 		\add_action( 'activitypub_quote_comment_deleted', $callback, 10, 3 );

@@ -83,7 +83,7 @@ class Test_Admin extends \WP_UnitTestCase {
 	 */
 	private function capture_redirect( $handler ) {
 		$captured = '';
-		$redirect = static function ( $location ) use ( &$captured ) {
+		$redirect = static function ( $location ) use ( &$captured ): void {
 			$captured = $location;
 			throw new \Exception( 'redirect' );
 		};
@@ -827,7 +827,7 @@ class Test_Admin extends \WP_UnitTestCase {
 
 		$_POST['_wpnonce'] = \wp_create_nonce( 'bulk-users' );
 
-		$redirect = static function () {
+		$redirect = static function (): void {
 			throw new \Exception( 'redirect' );
 		};
 		\add_filter( 'wp_redirect', $redirect );

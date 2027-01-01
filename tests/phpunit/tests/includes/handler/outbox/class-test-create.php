@@ -319,7 +319,7 @@ class Test_Create extends \WP_UnitTestCase {
 		$user_id = self::factory()->user->create( array( 'role' => 'editor' ) );
 		$fired   = false;
 
-		$callback = function () use ( &$fired ) {
+		$callback = function () use ( &$fired ): void {
 			$fired = true;
 		};
 		\add_action( 'activitypub_outbox_created_post', $callback );

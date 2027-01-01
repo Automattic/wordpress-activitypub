@@ -494,7 +494,7 @@ class Test_Undo extends \WP_UnitTestCase {
 		$user_id_data  = null;
 		$state_data    = null;
 
-		$action_hook_callback = function ( $activity, $user_id, $state ) use ( &$action_fired, &$activity_data, &$user_id_data, &$state_data ) {
+		$action_hook_callback = function ( $activity, $user_id, $state ) use ( &$action_fired, &$activity_data, &$user_id_data, &$state_data ): void {
 			$action_fired  = true;
 			$activity_data = $activity;
 			$user_id_data  = $user_id;

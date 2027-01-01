@@ -1848,7 +1848,7 @@ class Test_Interactions extends \WP_UnitTestCase {
 		$this->assertSame( $quote, (int) \get_comment( $local )->comment_parent, 'A local reply is stored.' );
 
 		// What the quotes-as-comments snippet does.
-		$show_quotes = static function ( $query ) {
+		$show_quotes = static function ( $query ): void {
 			if ( ! empty( $query->query_vars['type__not_in'] ) && \is_array( $query->query_vars['type__not_in'] ) ) {
 				$query->query_vars['type__not_in'] = \array_values( \array_diff( $query->query_vars['type__not_in'], array( 'quote' ) ) );
 			}

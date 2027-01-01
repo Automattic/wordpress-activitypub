@@ -27,7 +27,7 @@ class Test_Announce extends \WP_UnitTestCase {
 		$hook_data = null;
 		$hook_user = null;
 
-		$callback = function ( $object_url, $data, $user_id ) use ( &$fired, &$hook_url, &$hook_data, &$hook_user ) {
+		$callback = function ( $object_url, $data, $user_id ) use ( &$fired, &$hook_url, &$hook_data, &$hook_user ): void {
 			$fired     = true;
 			$hook_url  = $object_url;
 			$hook_data = $data;
@@ -58,7 +58,7 @@ class Test_Announce extends \WP_UnitTestCase {
 	public function test_handle_announce_with_object_array() {
 		$hook_url = null;
 
-		$callback = function ( $object_url ) use ( &$hook_url ) {
+		$callback = function ( $object_url ) use ( &$hook_url ): void {
 			$hook_url = $object_url;
 		};
 		\add_action( 'activitypub_outbox_announce_sent', $callback, 10, 1 );
@@ -86,7 +86,7 @@ class Test_Announce extends \WP_UnitTestCase {
 	public function test_handle_announce_empty_object() {
 		$fired = false;
 
-		$callback = function () use ( &$fired ) {
+		$callback = function () use ( &$fired ): void {
 			$fired = true;
 		};
 		\add_action( 'activitypub_outbox_announce_sent', $callback );
@@ -106,7 +106,7 @@ class Test_Announce extends \WP_UnitTestCase {
 	public function test_handle_announce_missing_object() {
 		$fired = false;
 
-		$callback = function () use ( &$fired ) {
+		$callback = function () use ( &$fired ): void {
 			$fired = true;
 		};
 		\add_action( 'activitypub_outbox_announce_sent', $callback );

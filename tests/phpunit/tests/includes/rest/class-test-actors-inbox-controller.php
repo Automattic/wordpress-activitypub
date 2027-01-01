@@ -763,7 +763,7 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 
 		$captured_context = null;
 
-		$inbox_action = function ( $data, $user_id, $type, $activity, $context ) use ( &$captured_context ) {
+		$inbox_action = function ( $data, $user_id, $type, $activity, $context ) use ( &$captured_context ): void {
 			$captured_context = $context;
 		};
 		\add_action( 'activitypub_inbox', $inbox_action, 10, 5 );
@@ -848,7 +848,7 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 		$handled_count    = 0;
 		$handled_user_ids = array();
 
-		$handled_inbox_action = function ( $data, $user_ids ) use ( &$handled_count, &$handled_user_ids ) {
+		$handled_inbox_action = function ( $data, $user_ids ) use ( &$handled_count, &$handled_user_ids ): void {
 			++$handled_count;
 			$handled_user_ids = $user_ids;
 		};
@@ -884,7 +884,7 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 	public function test_process_create_item_with_non_existent_activity() {
 		$handled_count = 0;
 
-		$handled_inbox_action = function () use ( &$handled_count ) {
+		$handled_inbox_action = function () use ( &$handled_count ): void {
 			++$handled_count;
 		};
 		\add_action( 'activitypub_handled_inbox', $handled_inbox_action );
@@ -919,12 +919,12 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 		$generic_hook_fired = false;
 		$type_hook_fired    = false;
 
-		$generic_hook_action = function () use ( &$generic_hook_fired ) {
+		$generic_hook_action = function () use ( &$generic_hook_fired ): void {
 			$generic_hook_fired = true;
 		};
 		\add_action( 'activitypub_handled_inbox', $generic_hook_action );
 
-		$type_hook_action = function () use ( &$type_hook_fired ) {
+		$type_hook_action = function () use ( &$type_hook_fired ): void {
 			$type_hook_fired = true;
 		};
 		\add_action( 'activitypub_handled_inbox_like', $type_hook_action );
@@ -960,7 +960,7 @@ class Test_Actors_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controll
 		Inbox_Collection::add( $activity, array( self::$user_id ) );
 
 		$dispatches = 0;
-		$counter    = function () use ( &$dispatches ) {
+		$counter    = function () use ( &$dispatches ): void {
 			++$dispatches;
 		};
 		\add_action( 'activitypub_handled_inbox_like', $counter );

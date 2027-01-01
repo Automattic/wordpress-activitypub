@@ -850,7 +850,7 @@ class Test_Query extends \WP_UnitTestCase {
 		$_SERVER['HTTP_ACCEPT'] = 'application/activity+json';
 
 		// Polylang's language filter, with a term_taxonomy_id that happens to equal a category's term ID.
-		$language_query = function ( $query ) use ( $category_id ) {
+		$language_query = function ( $query ) use ( $category_id ): void {
 			if ( $query->is_main_query() ) {
 				$query->set(
 					'tax_query',

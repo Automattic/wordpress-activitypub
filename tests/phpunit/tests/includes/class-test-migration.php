@@ -1229,7 +1229,7 @@ class Test_Migration extends \WP_UnitTestCase {
 
 		// Track action calls.
 		$action_calls   = array();
-		$capture_action = function () use ( &$action_calls ) {
+		$capture_action = function () use ( &$action_calls ): void {
 			$action_calls[] = func_get_args();
 		};
 
@@ -1262,7 +1262,7 @@ class Test_Migration extends \WP_UnitTestCase {
 	public function test_sync_jetpack_following_meta_no_entries() {
 		// Track action calls for the specific meta key we care about.
 		$following_actions = array();
-		$capture_action    = function ( $meta_id, $post_id, $meta_key, $meta_value ) use ( &$following_actions ) {
+		$capture_action    = function ( $meta_id, $post_id, $meta_key, $meta_value ) use ( &$following_actions ): void {
 			if ( Following::FOLLOWING_META_KEY === $meta_key ) {
 				$following_actions[] = array( $meta_id, $post_id, $meta_key, $meta_value );
 			}

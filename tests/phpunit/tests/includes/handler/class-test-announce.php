@@ -1057,7 +1057,7 @@ class Test_Announce extends \WP_UnitTestCase {
 		);
 
 		$actors = array();
-		$inbox  = static function ( $data ) use ( &$actors ) {
+		$inbox  = static function ( $data ) use ( &$actors ): void {
 			$actors[] = $data['actor'];
 		};
 		\add_action( 'activitypub_inbox', $inbox );

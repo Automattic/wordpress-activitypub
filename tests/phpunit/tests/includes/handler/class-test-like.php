@@ -285,7 +285,7 @@ class Test_Like extends \WP_UnitTestCase {
 		);
 
 		$hook_count = 0;
-		$callback   = function () use ( &$hook_count ) {
+		$callback   = function () use ( &$hook_count ): void {
 			++$hook_count;
 		};
 		\add_action( 'activitypub_handled_like', $callback );
@@ -396,7 +396,7 @@ class Test_Like extends \WP_UnitTestCase {
 		$hook_success  = null;
 		$hook_result   = null;
 
-		$handled_like_callback = function ( $activity, $user_id, $success, $result ) use ( &$hook_fired, &$hook_activity, &$hook_user_id, &$hook_success, &$hook_result ) {
+		$handled_like_callback = function ( $activity, $user_id, $success, $result ) use ( &$hook_fired, &$hook_activity, &$hook_user_id, &$hook_success, &$hook_result ): void {
 			$hook_fired    = true;
 			$hook_activity = $activity;
 			$hook_user_id  = $user_id;

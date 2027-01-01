@@ -272,7 +272,7 @@ class Test_Stream_Connector extends \WP_UnitTestCase {
 		$stream_connector->expects( $this->once() )
 			->method( 'log' )
 			->willReturnCallback(
-				function ( $message, $meta, $object_id, $context_type, $action, $user_id ) use ( &$logged_data ) {
+				function ( $message, $meta, $object_id, $context_type, $action, $user_id ) use ( &$logged_data ): void {
 					$logged_data = array(
 						'message'      => $message,
 						'meta'         => $meta,
@@ -322,7 +322,7 @@ class Test_Stream_Connector extends \WP_UnitTestCase {
 		$stream_connector->expects( $this->once() )
 			->method( 'log' )
 			->willReturnCallback(
-				function ( $message, $meta ) use ( &$logged_data ) {
+				function ( $message, $meta ) use ( &$logged_data ): void {
 					$logged_data = array(
 						'message' => $message,
 						'meta'    => $meta,
@@ -363,7 +363,7 @@ class Test_Stream_Connector extends \WP_UnitTestCase {
 		$stream_connector->expects( $this->once() )
 			->method( 'log' )
 			->willReturnCallback(
-				function ( $message, $meta, $object_id, $object_type, $action ) use ( &$logged_data ) {
+				function ( $message, $meta, $object_id, $object_type, $action ) use ( &$logged_data ): void {
 					$logged_data = array(
 						'message'     => $message,
 						'meta'        => $meta,
@@ -416,7 +416,7 @@ class Test_Stream_Connector extends \WP_UnitTestCase {
 		$stream_connector->expects( $this->once() )
 			->method( 'log' )
 			->willReturnCallback(
-				function ( $message, $meta, $object_id, $object_type, $action ) use ( &$logged_data ) {
+				function ( $message, $meta, $object_id, $object_type, $action ) use ( &$logged_data ): void {
 					$logged_data = array(
 						'message'     => $message,
 						'meta'        => $meta,

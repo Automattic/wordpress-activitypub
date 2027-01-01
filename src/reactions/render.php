@@ -295,7 +295,7 @@ ob_start();
 			 * server. The server renders the avatars itself (`data-wp-each-child`), so the names
 			 * from other servers are encoded like other remote text.
 			 */
-			$render_avatar = static function ( $item = null ) use ( $each_path ) {
+			$render_avatar = static function ( $item = null ) use ( $each_path ): void {
 				?>
 				<li<?php echo $item ? ' data-wp-each-child="' . esc_attr( 'activitypub/reactions::' . $each_path ) . '"' : ''; ?>>
 					<a

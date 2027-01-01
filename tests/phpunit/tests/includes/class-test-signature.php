@@ -1117,7 +1117,7 @@ class Test_Signature extends \WP_UnitTestCase {
 		Remote_Actors::upsert( $document( $old['public_key'] ) );
 
 		// Let the next refresh through, as if the throttle had expired.
-		$expire = static function () use ( $id ) {
+		$expire = static function () use ( $id ): void {
 			\delete_transient( 'activitypub_key_refresh_' . \md5( $id ) );
 		};
 

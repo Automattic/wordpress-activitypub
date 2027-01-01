@@ -139,7 +139,7 @@ class Actors_Inbox_Controller extends Actors_Controller {
 				),
 				array(
 					'methods'             => \WP_REST_Server::READABLE,
-					'callback'            => function ( $request ) {
+					'callback'            => function ( $request ): void {
 						$this->stream_collection( $request->get_param( 'user_id' ), 'inbox' );
 					},
 					'permission_callback' => array( $this, 'get_stream_permissions_check' ),

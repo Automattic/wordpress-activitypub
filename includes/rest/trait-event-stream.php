@@ -116,7 +116,7 @@ trait Event_Stream {
 			// The request ends when the stream does, whichever way that happens.
 			\add_action(
 				'shutdown',
-				static function () use ( $key ) {
+				static function () use ( $key ): void {
 					\delete_transient( $key );
 				}
 			);

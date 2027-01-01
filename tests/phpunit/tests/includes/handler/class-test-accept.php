@@ -362,7 +362,7 @@ class Test_Accept extends \WP_UnitTestCase {
 		$before  = $this->count_updates( $post_id );
 
 		$authorized = array();
-		$track      = function ( $accept, $user_ids, $success, $context ) use ( &$authorized ) {
+		$track      = function ( $accept, $user_ids, $success, $context ) use ( &$authorized ): void {
 			if ( $success ) {
 				$authorized[] = array( $context->ID, object_to_uri( $accept['result'] ?? '' ) );
 			}
@@ -429,7 +429,7 @@ class Test_Accept extends \WP_UnitTestCase {
 		$post_id = $this->create_quote_post();
 
 		$handled = array();
-		$track   = function ( $accept, $user_ids, $success, $context ) use ( &$handled ) {
+		$track   = function ( $accept, $user_ids, $success, $context ) use ( &$handled ): void {
 			$handled[] = array( $success, $context instanceof \WP_Post ? $context->ID : null );
 		};
 		\add_action( 'activitypub_handled_accept', $track, 10, 4 );
@@ -453,7 +453,7 @@ class Test_Accept extends \WP_UnitTestCase {
 
 		// A stamp that does not authorize the post is reported through the handler's own action.
 		$invalid = 0;
-		$track   = function ( $accept, $user_ids, $success ) use ( &$invalid ) {
+		$track   = function ( $accept, $user_ids, $success ) use ( &$invalid ): void {
 			if ( ! $success ) {
 				++$invalid;
 			}
@@ -525,7 +525,7 @@ class Test_Accept extends \WP_UnitTestCase {
 		$before  = $this->count_updates( $post_id );
 
 		$authorized = array();
-		$track      = function ( $accept, $user_ids, $success, $context ) use ( &$authorized ) {
+		$track      = function ( $accept, $user_ids, $success, $context ) use ( &$authorized ): void {
 			if ( $success ) {
 				$authorized[] = array( $context->ID, object_to_uri( $accept['result'] ?? '' ) );
 			}
@@ -571,7 +571,7 @@ class Test_Accept extends \WP_UnitTestCase {
 		$before = $this->count_updates( $post_id );
 
 		$authorized = 0;
-		$track      = function ( $accept, $user_ids, $success ) use ( &$authorized ) {
+		$track      = function ( $accept, $user_ids, $success ) use ( &$authorized ): void {
 			if ( $success ) {
 				++$authorized;
 			}

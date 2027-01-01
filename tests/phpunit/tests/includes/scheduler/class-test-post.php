@@ -994,7 +994,7 @@ class Test_Post extends \Activitypub\Tests\ActivityPub_Outbox_TestCase {
 		};
 
 		// Save the post as one that was never federated.
-		$resave = function ( $id ) {
+		$resave = function ( $id ): void {
 			\delete_post_meta( $id, 'activitypub_status' );
 			\wp_update_post(
 				array(

@@ -443,7 +443,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		\add_filter( 'activitypub_pre_http_get_remote_object', $profile, 10, 2 );
 
 		$fired  = array();
-		$record = static function ( $hook ) use ( &$fired ) {
+		$record = static function ( $hook ) use ( &$fired ): void {
 			if ( \preg_match( '/^activitypub_(handled_)?inbox(_|$)/', $hook ) && 'activitypub_inbox_create_item' !== $hook ) {
 				$fired[] = $hook;
 			}
@@ -507,7 +507,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		$this->assertTrue( Moderation::add_user_block( $recipient, Moderation::TYPE_ACTOR, $actor ) );
 
 		$fired  = array();
-		$record = static function ( $hook ) use ( &$fired ) {
+		$record = static function ( $hook ) use ( &$fired ): void {
 			if ( \preg_match( '/^activitypub_(handled_)?inbox_(shared_)?(delete|undo|reject)$/', $hook ) ) {
 				$fired[] = $hook;
 			}
@@ -984,7 +984,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		$user_actor    = \Activitypub\Collection\Actors::get_by_id( self::$user_id );
 		$captured_type = null;
 
-		$capture = function ( $data, $user_id, $type ) use ( &$captured_type ) {
+		$capture = function ( $data, $user_id, $type ) use ( &$captured_type ): void {
 			$captured_type = $type;
 		};
 		\add_action( 'activitypub_inbox', $capture, 10, 3 );
@@ -1423,7 +1423,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 
 		$captured_context = null;
 
-		$inbox_shared_action = function ( $data, $user_ids, $type, $activity, $context ) use ( &$captured_context ) {
+		$inbox_shared_action = function ( $data, $user_ids, $type, $activity, $context ) use ( &$captured_context ): void {
 			$captured_context = $context;
 		};
 		\add_action( 'activitypub_inbox_shared', $inbox_shared_action, 10, 5 );
@@ -1472,7 +1472,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 		$shared_inbox_fired  = false;
 		$captured_recipients = null;
 
-		$inbox_shared_action = function ( $data, $user_ids ) use ( &$shared_inbox_fired, &$captured_recipients ) {
+		$inbox_shared_action = function ( $data, $user_ids ) use ( &$shared_inbox_fired, &$captured_recipients ): void {
 			$shared_inbox_fired  = true;
 			$captured_recipients = $user_ids;
 		};
@@ -1525,7 +1525,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 
 		$inbox_id = null;
 
-		$handled_inbox_action = function ( $data, $user_ids, $type, $activity, $item_id ) use ( &$inbox_id ) {
+		$handled_inbox_action = function ( $data, $user_ids, $type, $activity, $item_id ) use ( &$inbox_id ): void {
 			$inbox_id = $item_id;
 		};
 		\add_action( 'activitypub_handled_inbox', $handled_inbox_action, 10, 5 );
@@ -1580,7 +1580,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 
 		$inbox_contexts = array();
 
-		$inbox_action = function ( $data, $user_id, $type, $activity, $context ) use ( &$inbox_contexts ) {
+		$inbox_action = function ( $data, $user_id, $type, $activity, $context ) use ( &$inbox_contexts ): void {
 			$inbox_contexts[] = $context;
 		};
 		\add_action( 'activitypub_inbox', $inbox_action, 10, 5 );
@@ -2013,7 +2013,7 @@ class Test_Inbox_Controller extends \Activitypub\Tests\Test_REST_Controller_Test
 
 		$captured_data = null;
 
-		$capture_action = function ( $data ) use ( &$captured_data ) {
+		$capture_action = function ( $data ) use ( &$captured_data ): void {
 			$captured_data = $data;
 		};
 		\add_action( 'activitypub_inbox_shared', $capture_action, 10, 1 );

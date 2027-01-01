@@ -34,7 +34,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 \add_action(
 	'pre_get_comments',
-	function ( $query ) {
+	function ( $query ): void {
 		if ( ! $query instanceof \WP_Comment_Query ) {
 			return;
 		}

@@ -62,7 +62,7 @@ class Test_Inbox extends \WP_UnitTestCase {
 
 		// An update wrote the guid back in its esc_url() form.
 		$this->with_rewritten_guid(
-			static function () use ( $inbox_id ) {
+			static function () use ( $inbox_id ): void {
 				\wp_update_post(
 					array(
 						'ID'         => $inbox_id,
@@ -77,7 +77,7 @@ class Test_Inbox extends \WP_UnitTestCase {
 
 		// An update in wp-admin also runs it through wp_kses_data().
 		$this->with_admin_guid_filters(
-			static function () use ( $inbox_id ) {
+			static function () use ( $inbox_id ): void {
 				\wp_update_post(
 					array(
 						'ID'         => $inbox_id,

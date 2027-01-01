@@ -261,7 +261,7 @@ class Test_Update extends \WP_UnitTestCase {
 		$permalink = \get_permalink( $post_id );
 		$fired     = false;
 
-		$callback = function () use ( &$fired ) {
+		$callback = function () use ( &$fired ): void {
 			$fired = true;
 		};
 		\add_action( 'activitypub_outbox_updated_post', $callback );
